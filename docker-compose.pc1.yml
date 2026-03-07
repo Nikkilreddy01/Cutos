@@ -593,12 +593,13 @@ services:
       - clif-backend
 
   # =========================================================================
-  # Consumer 1 (Redpanda → ClickHouse pipeline)
+  # Go Consumer 1 (Redpanda → ClickHouse pipeline — Go rewrite)
   # ── LOCAL to both Redpanda and ClickHouse: zero network hops ──
+  # ── Go eliminates Python GIL: parallel JSON parse + row building ──
   # =========================================================================
   clif-consumer:
     build:
-      context: ./consumer
+      context: ./consumer-go
       dockerfile: Dockerfile
     container_name: clif-consumer
     hostname: clif-consumer
@@ -611,10 +612,10 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
       CONSUMER_GROUP_ID: ${CONSUMER_GROUP_ID:-clif-clickhouse-consumer}
-      CONSUMER_BATCH_SIZE: ${CONSUMER_BATCH_SIZE:-200000}
+      CONSUMER_BATCH_SIZE: ${CONSUMER_BATCH_SIZE:-500000}
       CONSUMER_FLUSH_INTERVAL_SEC: ${CONSUMER_FLUSH_INTERVAL_SEC:-0.5}
       CONSUMER_MAX_RETRIES: ${CONSUMER_MAX_RETRIES:-5}
-      CONSUMER_POLL_BATCH: ${CONSUMER_POLL_BATCH:-10000}
+      CONSUMER_POLL_BATCH: ${CONSUMER_POLL_BATCH:-50000}
       CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-4}
       LOG_LEVEL: INFO
     depends_on:
@@ -628,7 +629,7 @@ services:
       - clif-backend
       - clif-storage
     healthcheck:
-      test: ["CMD-SHELL", "python -c 'import socket; s=socket.socket(); s.settimeout(2); s.connect((\"clickhouse01\",9000)); s.close()' || exit 1"]
+      test: ["CMD-SHELL", "nc -z clickhouse01 9000 || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -639,18 +640,18 @@ services:
       resources:
         limits:
           cpus: '1.25'
-          memory: 625M
+          memory: 512M
         reservations:
           cpus: '0.5'
-          memory: 256M
+          memory: 128M
 
   # =========================================================================
-  # Consumer 2 (horizontal scaling — same consumer group)
+  # Go Consumer 2 (horizontal scaling — same consumer group)
   # 12 partitions / 2 consumers = 6 partitions each (optimal)
   # =========================================================================
   clif-consumer-2:
     build:
-      context: ./consumer
+      context: ./consumer-go
       dockerfile: Dockerfile
     container_name: clif-consumer-2
     hostname: clif-consumer-2
@@ -663,10 +664,10 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
       CONSUMER_GROUP_ID: ${CONSUMER_GROUP_ID:-clif-clickhouse-consumer}
-      CONSUMER_BATCH_SIZE: ${CONSUMER_BATCH_SIZE:-200000}
+      CONSUMER_BATCH_SIZE: ${CONSUMER_BATCH_SIZE:-500000}
       CONSUMER_FLUSH_INTERVAL_SEC: ${CONSUMER_FLUSH_INTERVAL_SEC:-0.5}
       CONSUMER_MAX_RETRIES: ${CONSUMER_MAX_RETRIES:-5}
-      CONSUMER_POLL_BATCH: ${CONSUMER_POLL_BATCH:-10000}
+      CONSUMER_POLL_BATCH: ${CONSUMER_POLL_BATCH:-50000}
       CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-4}
       LOG_LEVEL: INFO
     depends_on:
@@ -680,7 +681,7 @@ services:
       - clif-backend
       - clif-storage
     healthcheck:
-      test: ["CMD-SHELL", "python -c 'import socket; s=socket.socket(); s.settimeout(2); s.connect((\"clickhouse01\",9000)); s.close()' || exit 1"]
+      test: ["CMD-SHELL", "nc -z clickhouse01 9000 || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 5
@@ -691,7 +692,7 @@ services:
       resources:
         limits:
           cpus: '1.25'
-          memory: 625M
+          memory: 512M
         reservations:
           cpus: '0.5'
-          memory: 256M
+          memory: 128M

@@ -35,6 +35,7 @@ COPY drain3_miner.py .
 COPY feature_extractor.py .
 COPY model_ensemble.py .
 COPY score_fusion.py .
+COPY shap_explainer.py .
 COPY app.py .
 COPY drain3.ini .
 

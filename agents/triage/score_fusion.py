@@ -65,6 +65,8 @@ class TriageResult:
     features_stale: int
     model_version: str
     disagreement_flag: int
+    shap_top_features: str = ""
+    shap_summary: str = ""
 
 
 class SourceThresholdCache:

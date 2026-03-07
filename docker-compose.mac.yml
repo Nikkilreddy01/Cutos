@@ -530,6 +530,49 @@ services:
           memory: 128M
 
   # =========================================================================
+  # XAI Backend Service — SHAP explainability API for the dashboard (port 8200)
+  # =========================================================================
+  clif-xai-service:
+    container_name: clif-xai-service
+    hostname: clif-xai-service
+    build:
+      context: ./agents/xai-service
+      dockerfile: Dockerfile
+    environment:
+      MODEL_DIR: /models
+      MODEL_LGBM_PATH: /models/lgbm_v6.0.0.onnx
+      FEATURE_COLS_PATH: /models/feature_cols.pkl
+      MANIFEST_PATH: /models/manifest.json
+      LGBM_TXT_PATH: /models/lgbm_v6.0.0.txt
+      SHAP_TOP_K: "10"
+      XAI_HOST: "0.0.0.0"
+      XAI_PORT: "8200"
+      LOG_LEVEL: INFO
+    ports:
+      - "8200:8200"
+    volumes:
+      - ./agents/triage/models:/models:ro
+    networks:
+      - clif-backend
+      - clif-frontend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8200/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
+
+  # =========================================================================
   # Merkle Evidence Chain Service
   # =========================================================================
   clif-merkle:

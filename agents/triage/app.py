@@ -49,6 +49,7 @@ from drain3_miner import Drain3Miner
 from feature_extractor import ConnectionTracker, FeatureExtractor, FEATURE_NAMES
 from model_ensemble import ModelEnsemble
 from score_fusion import AllowlistChecker, IOCLookup, ScoreFusion, TriageResult
+from shap_explainer import FeatureAttributor
 
 # ── Deterministic event_id from Kafka coordinates ────────────────────────────
 # Must use the SAME namespace as consumer/app.py so that
@@ -281,6 +282,11 @@ class TriageProcessor:
         version = self._ensemble.manifest.get("version", "unknown")
         self._fusion._model_version = version
 
+        # SHAP feature attribution for escalated events
+        self._attributor = FeatureAttributor(
+            self._ensemble._lgbm, FEATURE_NAMES
+        )
+
         # ─── Startup self-test ─────────────────────────────────────────
         if config.SELFTEST_ENABLED:
             self._run_selftest()
@@ -492,6 +498,13 @@ class TriageProcessor:
         # ── Step 3: Score fusion + routing ──────────────────────────────
         valid_events = [events[i] for i in valid_indices]
         results = self._fusion.fuse_batch(model_scores, features_list, valid_events)
+
+        # ── Step 3b: SHAP attribution for escalated events ─────────────
+        actions = [r.action for r in results]
+        shap_results = self._attributor.explain_batch_escalated(X, actions)
+        for r, (shap_json, shap_text) in zip(results, shap_results):
+            r.shap_top_features = shap_json
+            r.shap_summary = shap_text
 
         # ── Step 4: Write to arf_replay_buffer + online ARF learning ───
         if results and self._ch_client is not None:

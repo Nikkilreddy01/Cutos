@@ -5,11 +5,14 @@
 #
 # ┌─────────────────────────────────────────────────────────────────────────┐
 # │  Resource Budget  (i5-13420H: 8C/12T, 16 GB)                         │
-# │  CPUs:  11.6 / 12 logical cores                                       │
-# │  RAM:   13.1G limits / 7.0G reservations (16 GB available)            │
+# │  CPUs:  10.1 / 12 logical cores                                       │
+# │  RAM:   12.4G limits / 6.4G reservations (16 GB available)            │
 # │                                                                        │
 # │  KEY WIN: The ENTIRE ingestion pipeline (Vector → Redpanda → Consumer │
 # │  → ClickHouse INSERT) runs with ZERO cross-machine network hops.      │
+# │                                                                        │
+# │  CPU REBALANCE v2: Vector 1.5→3.0 cores (was bottleneck at 8.5K/core)│
+# │  Freed CPU from over-provisioned MinIO, Keeper, Consumers, CH02, RP  │
 # └─────────────────────────────────────────────────────────────────────────┘
 #
 # Usage:
@@ -79,7 +82,7 @@ services:
       # LOCAL Redpanda brokers via Docker network — no WAN hop!
       VECTOR_KAFKA_BROKERS: "redpanda01:9092,redpanda02:9092,redpanda03:9092"
       VECTOR_LOG: ${VECTOR_LOG_LEVEL:-info}
-      VECTOR_THREADS: ${VECTOR_THREADS:-4}
+      VECTOR_THREADS: ${VECTOR_THREADS:-6}
     volumes:
       - vector_data:/var/lib/vector
     depends_on:
@@ -98,10 +101,10 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.5'
+          cpus: '3.0'
           memory: 1G
         reservations:
-          cpus: '0.5'
+          cpus: '1.5'
           memory: 512M
 
   # =========================================================================
@@ -129,10 +132,10 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.5'
+          cpus: '0.3'
           memory: 512M
         reservations:
-          cpus: '0.25'
+          cpus: '0.15'
           memory: 256M
 
   # =========================================================================
@@ -235,7 +238,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.75'
+          cpus: '0.5'
           memory: 1.5G
         reservations:
           cpus: '0.25'
@@ -282,7 +285,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.25'
+          cpus: '1.0'
           memory: 1.75G
         reservations:
           cpus: '0.5'
@@ -332,7 +335,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.25'
+          cpus: '1.0'
           memory: 1.75G
         reservations:
           cpus: '0.5'
@@ -382,7 +385,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.25'
+          cpus: '1.0'
           memory: 1.75G
         reservations:
           cpus: '0.5'
@@ -417,10 +420,10 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.2'
+          cpus: '0.1'
           memory: 375M
         reservations:
-          cpus: '0.1'
+          cpus: '0.05'
           memory: 128M
 
   # =========================================================================
@@ -449,10 +452,10 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.2'
+          cpus: '0.1'
           memory: 375M
         reservations:
-          cpus: '0.1'
+          cpus: '0.05'
           memory: 128M
 
   # =========================================================================
@@ -481,10 +484,10 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.2'
+          cpus: '0.1'
           memory: 375M
         reservations:
-          cpus: '0.1'
+          cpus: '0.05'
           memory: 128M
 
   # =========================================================================
@@ -639,10 +642,10 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.25'
+          cpus: '0.5'
           memory: 512M
         reservations:
-          cpus: '0.5'
+          cpus: '0.25'
           memory: 128M
 
   # =========================================================================
@@ -691,8 +694,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.25'
+          cpus: '0.5'
           memory: 512M
         reservations:
-          cpus: '0.5'
+          cpus: '0.25'
           memory: 128M

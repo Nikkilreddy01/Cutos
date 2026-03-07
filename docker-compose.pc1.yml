@@ -1,14 +1,14 @@
 # =============================================================================
-# CLIF — PC1 Data & Message Tier (Right-Sized for 6C/12T, 16 GB)
+# CLIF — PC1 Data & Ingestion Tier (i5-13420H: 8C/12T, 16 GB)
 # =============================================================================
-# Runs: Redpanda ×3, ClickHouse ×2 + Keeper, MinIO ×3, Consumer ×2
+# Runs: Vector, Redpanda ×3, ClickHouse ×2 + Keeper, MinIO ×3, Consumer ×2
 #
 # ┌─────────────────────────────────────────────────────────────────────────┐
-# │  Resource Budget                                                       │
-# │  CPUs:  11.75 / 12 logical cores                                      │
-# │  RAM:   14.6G limits / 6.6G reservations (16 GB available)            │
+# │  Resource Budget  (i5-13420H: 8C/12T, 16 GB)                         │
+# │  CPUs:  11.6 / 12 logical cores                                       │
+# │  RAM:   13.1G limits / 7.0G reservations (16 GB available)            │
 # │                                                                        │
-# │  KEY WIN: The entire consumer drain loop (Redpanda read → transform   │
+# │  KEY WIN: The ENTIRE ingestion pipeline (Vector → Redpanda → Consumer │
 # │  → ClickHouse INSERT) runs with ZERO cross-machine network hops.      │
 # └─────────────────────────────────────────────────────────────────────────┘
 #
@@ -44,6 +44,7 @@ volumes:
   clickhouse01_data:
   clickhouse02_data:
   clickhouse_keeper_data:
+  vector_data:
   redpanda01_data:
   redpanda02_data:
   redpanda03_data:
@@ -52,6 +53,56 @@ volumes:
   minio3_data:
 
 services:
+
+  # =========================================================================
+  # Vector — Log Aggregation & CCS Normalization Pipeline
+  # =========================================================================
+  # LOCAL to Redpanda: zero network hops on the ingestion hot path!
+  # Ingests logs via syslog, HTTP, TCP NDJSON → normalizes → Redpanda.
+  # =========================================================================
+  clif-vector:
+    build:
+      context: ./vector
+      dockerfile: Dockerfile
+      target: development
+    container_name: clif-vector
+    hostname: clif-vector
+    ports:
+      - "${VECTOR_SYSLOG_PORT:-1514}:1514"       # Syslog TCP+UDP
+      - "${VECTOR_SYSLOG_PORT:-1514}:1514/udp"
+      - "${VECTOR_API_PORT:-8686}:8686"           # Vector API
+      - "${VECTOR_HTTP_PORT:-8687}:8687"          # HTTP JSON ingest
+      - "9514:9514"                                # TCP NDJSON
+      - "${VECTOR_STATSD_PORT:-8125}:8125/udp"   # StatsD metrics
+      - "${VECTOR_PROM_PORT:-9598}:9598"          # Prometheus exporter
+    environment:
+      # LOCAL Redpanda brokers via Docker network — no WAN hop!
+      VECTOR_KAFKA_BROKERS: "redpanda01:9092,redpanda02:9092,redpanda03:9092"
+      VECTOR_LOG: ${VECTOR_LOG_LEVEL:-info}
+      VECTOR_THREADS: ${VECTOR_THREADS:-4}
+    volumes:
+      - vector_data:/var/lib/vector
+    depends_on:
+      redpanda01:
+        condition: service_healthy
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8686/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.5'
+          memory: 1G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
 
   # =========================================================================
   # ClickHouse Keeper (lightweight ZooKeeper replacement for replication)
@@ -132,10 +183,10 @@ services:
       resources:
         limits:
           cpus: '2'
-          memory: 3G
+          memory: 2.5G
         reservations:
-          cpus: '1'
-          memory: 1536M
+          cpus: '0.75'
+          memory: 1G
 
   # =========================================================================
   # ClickHouse Node 2 (shard_01 / replica_02) — Async replica
@@ -184,11 +235,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1'
-          memory: 2G
+          cpus: '0.75'
+          memory: 1.5G
         reservations:
-          cpus: '0.5'
-          memory: 1G
+          cpus: '0.25'
+          memory: 512M
 
   # =========================================================================
   # Redpanda Broker 1 (seed node)
@@ -231,11 +282,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.5'
-          memory: ${REDPANDA_MEM_LIMIT:-2G}
+          cpus: '1.25'
+          memory: 1.75G
         reservations:
-          cpus: '0.75'
-          memory: ${REDPANDA_MEMORY:-1500M}
+          cpus: '0.5'
+          memory: 1.25G
 
   # =========================================================================
   # Redpanda Broker 2
@@ -281,11 +332,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.5'
-          memory: ${REDPANDA_MEM_LIMIT:-2G}
+          cpus: '1.25'
+          memory: 1.75G
         reservations:
-          cpus: '0.75'
-          memory: ${REDPANDA_MEMORY:-1500M}
+          cpus: '0.5'
+          memory: 1.25G
 
   # =========================================================================
   # Redpanda Broker 3
@@ -331,11 +382,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.5'
-          memory: ${REDPANDA_MEM_LIMIT:-2G}
+          cpus: '1.25'
+          memory: 1.75G
         reservations:
-          cpus: '0.75'
-          memory: ${REDPANDA_MEMORY:-1500M}
+          cpus: '0.5'
+          memory: 1.25G
 
   # =========================================================================
   # MinIO Node 1 (S3-compatible cold storage for ClickHouse)
@@ -366,8 +417,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.25'
-          memory: 512M
+          cpus: '0.2'
+          memory: 375M
         reservations:
           cpus: '0.1'
           memory: 128M
@@ -398,8 +449,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.25'
-          memory: 512M
+          cpus: '0.2'
+          memory: 375M
         reservations:
           cpus: '0.1'
           memory: 128M
@@ -430,8 +481,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.25'
-          memory: 512M
+          cpus: '0.2'
+          memory: 375M
         reservations:
           cpus: '0.1'
           memory: 128M
@@ -587,8 +638,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.5'
-          memory: 768M
+          cpus: '1.25'
+          memory: 625M
         reservations:
           cpus: '0.5'
           memory: 256M
@@ -639,8 +690,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.5'
-          memory: 768M
+          cpus: '1.25'
+          memory: 625M
         reservations:
           cpus: '0.5'
           memory: 256M

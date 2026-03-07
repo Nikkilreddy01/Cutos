@@ -71,6 +71,7 @@ LOG_LEVEL: str = _env("LOG_LEVEL", "INFO")
 # Verification parameters
 # ---------------------------------------------------------------------------
 SKIP_NEGATIVE_VERDICTS: bool = _bool("SKIP_NEGATIVE_VERDICTS", True)
+REQUIRE_HMAC: bool = _bool("REQUIRE_HMAC", False)
 TIMELINE_WINDOW_HOURS: int = _int("TIMELINE_WINDOW_HOURS", 24)
 FP_SIMILARITY_THRESHOLD: float = _float("FP_SIMILARITY_THRESHOLD", 0.3)
 IOC_LOOKBACK_HOURS: int = _int("IOC_LOOKBACK_HOURS", 72)

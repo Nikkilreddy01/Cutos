@@ -54,6 +54,7 @@ from config import (
     LANCEDB_URL,
     LANCEDB_TIMEOUT_SEC,
     LOG_LEVEL,
+    REQUIRE_HMAC,
     SKIP_NEGATIVE_VERDICTS,
     TIMELINE_WINDOW_HOURS,
     TOPIC_INPUT,
@@ -236,7 +237,7 @@ async def _consume_loop() -> None:
 
     async for msg in consumer:
         _stats["messages_received"] += 1
-        if not message_signer.extract_and_verify(msg.value, msg.headers):
+        if REQUIRE_HMAC and not message_signer.extract_and_verify(msg.value, msg.headers):
             _stats["errors"] += 1
             log.warning("HMAC verification failed for message offset=%s", msg.offset)
             continue

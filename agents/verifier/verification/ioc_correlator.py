@@ -66,8 +66,8 @@ async def correlate(
         join_query = (
             "SELECT ne.dst_ip, ne.dst_port, ic.confidence, ic.source "
             "FROM network_events ne "
-            "INNER JOIN ioc_cache ic ON ne.dst_ip = ic.ioc_value "
-            f"WHERE ne.src_ip = '{source_ip}' "
+            "INNER JOIN ioc_cache ic ON toString(ne.dst_ip) = ic.ioc_value "
+            f"WHERE ne.src_ip = IPv4StringToNum('{source_ip}') "
             f"  AND ne.timestamp >= now() - INTERVAL {int(lookback_hours)} HOUR "
             "  AND ic.ioc_type = 'ip' "
             "  AND ic.expires_at > now() "
@@ -88,7 +88,7 @@ async def correlate(
         flow_query = (
             "SELECT count() "
             "FROM network_events "
-            f"WHERE src_ip = '{source_ip}' "
+            f"WHERE toString(src_ip) = '{source_ip}' "
             f"  AND timestamp >= now() - INTERVAL {int(lookback_hours)} HOUR"
         )
         flow_rows = await loop.run_in_executor(None, partial(ch.query, flow_query))

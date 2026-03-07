@@ -176,7 +176,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         auto_offset_reset=KAFKA_AUTO_OFFSET_RESET,
         max_poll_records=KAFKA_MAX_POLL_RECORDS,
         enable_auto_commit=True,
-        value_deserializer=lambda v: json.loads(v.decode("utf-8")),
     )
     await consumer.start()
     _state["consumer"] = consumer
@@ -235,18 +234,30 @@ async def ready() -> JSONResponse:
 async def _consume_loop() -> None:
     consumer: AIOKafkaConsumer = _state["consumer"]
 
-    async for msg in consumer:
-        _stats["messages_received"] += 1
-        if REQUIRE_HMAC and not message_signer.extract_and_verify(msg.value, msg.headers):
-            _stats["errors"] += 1
-            log.warning("HMAC verification failed for message offset=%s", msg.offset)
-            continue
+    while True:
         try:
-            await _process_message(msg.value)
-            _stats["messages_processed"] += 1
+            async for msg in consumer:
+                _stats["messages_received"] += 1
+                if REQUIRE_HMAC and not message_signer.extract_and_verify(msg.value, msg.headers):
+                    _stats["errors"] += 1
+                    log.warning("HMAC verification failed for message offset=%s", msg.offset)
+                    continue
+                try:
+                    payload = json.loads(msg.value.decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    _stats["errors"] += 1
+                    log.warning("Skipping malformed message offset=%s: %s", msg.offset, exc)
+                    continue
+                try:
+                    await _process_message(payload)
+                    _stats["messages_processed"] += 1
+                except Exception as exc:  # noqa: BLE001
+                    _stats["errors"] += 1
+                    log.error("Error processing message: %s", exc, exc_info=True)
         except Exception as exc:  # noqa: BLE001
             _stats["errors"] += 1
-            log.error("Error processing message: %s", exc, exc_info=True)
+            log.error("Consume loop error (restarting in 2s): %s", exc, exc_info=True)
+            await asyncio.sleep(2)
 
 
 # ---------------------------------------------------------------------------

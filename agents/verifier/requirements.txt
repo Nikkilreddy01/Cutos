@@ -4,6 +4,7 @@ uvicorn==0.27.0
 
 # ── Async Kafka client ───────────────────────────────────────────────────────
 aiokafka==0.10.0
+python-snappy==0.7.3
 
 # ── ClickHouse client (HTTP-based, same version as consumer) ─────────────────
 clickhouse-connect==0.7.0

@@ -186,7 +186,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         auto_offset_reset=KAFKA_AUTO_OFFSET_RESET,
         max_poll_records=KAFKA_MAX_POLL_RECORDS,
         enable_auto_commit=True,
-        value_deserializer=lambda v: json.loads(v.decode("utf-8")),
     )
     await consumer.start()
     _state["consumer"] = consumer
@@ -282,20 +281,34 @@ async def _consume_loop() -> None:
     consumer: AIOKafkaConsumer = _state["consumer"]
     pending: list = []
 
-    async for msg in consumer:
-        _stats["messages_received"] += 1
+    while True:
+        try:
+            async for msg in consumer:
+                _stats["messages_received"] += 1
 
-        # --- Dedup check ---
-        if _is_duplicate(msg.value):
-            _stats["messages_skipped_dedup"] += 1
-            continue
+                # --- Deserialize value ---
+                try:
+                    payload = json.loads(msg.value.decode("utf-8"))
+                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    _stats["errors"] += 1
+                    log.warning("Skipping malformed message offset=%s: %s", msg.offset, exc)
+                    continue
 
-        # Launch bounded-concurrent investigation
-        task = asyncio.create_task(_guarded_process(msg.value))
-        pending.append(task)
+                # --- Dedup check ---
+                if _is_duplicate(payload):
+                    _stats["messages_skipped_dedup"] += 1
+                    continue
 
-        # Reap finished tasks to avoid unbounded growth
-        pending = [t for t in pending if not t.done()]
+                # Launch bounded-concurrent investigation
+                task = asyncio.create_task(_guarded_process(payload))
+                pending.append(task)
+
+                # Reap finished tasks to avoid unbounded growth
+                pending = [t for t in pending if not t.done()]
+        except Exception as exc:  # noqa: BLE001
+            _stats["errors"] += 1
+            log.error("Consume loop error (restarting in 2s): %s", exc, exc_info=True)
+            await asyncio.sleep(2)
 
 
 # ---------------------------------------------------------------------------

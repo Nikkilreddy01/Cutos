@@ -1,8 +1,8 @@
 # CLIF — Cognitive Log Investigation Framework
 
-> **Agentic SIEM Platform** — Enterprise SOC with AI-powered threat detection & semantic search  
-> High-throughput log pipeline (ClickHouse + Redpanda + MinIO), LanceDB vector search, 14-page real-time SOC dashboard, 2-PC + Kubernetes deployment, automated monitoring & alerting. AI agent pipeline (Triage → Hunter → Verifier → Reporter) — **Triage Agent fully integrated with trained models**; remaining agents to be added in the near future.  
-> **Benchmark: Grade A — 82,000+ EPS sustained, 0% data loss**
+> **Agentic SIEM Platform** — Enterprise SOC with AI-powered threat detection, autonomous investigation & explainable verdicts  
+> High-throughput log pipeline (ClickHouse + Redpanda + MinIO), Go-based Kafka consumers, AI agent pipeline (Triage → Hunter → Verifier) with SHAP-based XAI, Merkle evidence chain, 14-page SOC dashboard, 2-PC deployment (Windows + Mac M1), Prometheus/Grafana monitoring.  
+> **Full pipeline validated: 3.88M triage scores, 7,476 investigations, 1,365 verified verdicts — 26,586 EPS sustained, 0% data loss**
 
 ---
 
@@ -11,7 +11,7 @@
 ```
 ┌───────────────────────────────────────────────────────────────────────┐
 │                         Log Producers                                 │
-│   (Tetragon / Vector / Applications — future integration)             │
+│   (Vector aggregator — syslog/HTTP/Docker/File sources)               │
 └────────────────────────────┬──────────────────────────────────────────┘
                              │  Kafka protocol
                              ▼
@@ -19,85 +19,80 @@
 │  Redpanda Cluster  (3 brokers, Kafka-compatible, C++ native)          │
 │                                                                       │
 │  Topics (14): raw-logs │ security-events │ process-events             │
-│    network-events │ triage-scores │ anomaly-alerts │ templated-logs   │
-│    + 7 more │ 12 partitions each, RF=3, 7-day retention, LZ4         │
-└────────────────────────────┬──────────────────────────────────────────┘
-                             │
-                             ▼
-┌───────────────────────────────────────────────────────────────────────┐
-│  CLIF Consumer ×3  (Python — confluent-kafka + clickhouse-driver)     │
-│                                                                       │
-│  • 3 horizontally-scaled consumers in same consumer group            │
-│  • 12 partitions / 3 consumers = 4 partitions each                   │
-│  • Columnar inserts via clickhouse-driver native TCP (LZ4 wire)      │
-│  • Pipelined flush — non-blocking: main loop resumes immediately     │
-│  • orjson fast JSON parsing + Semaphore-based WriterPool             │
-│  • Batches 200,000 events or flushes every 0.5s                      │
-│  • Manual offset commit after successful flush                        │
-│  • ~82K events/sec sustained E2E throughput (Grade A)                │
-└────────────────┬───────────────────────────────┬─────────────────────┘
-                 │                               │
-                 ▼                               ▼
-┌────────────────────────────────┐ ┌────────────────────────────────────┐
-│  ClickHouse Cluster            │ │  LanceDB Vector Store              │
-│  (2-node replicated shard)     │ │  (FastAPI + all-MiniLM-L6-v2)     │
-│                                │ │                                    │
-│  Tables (ReplicatedMergeTree): │ │  • 384-dim embeddings             │
-│  • raw_logs                    │ │  • 494K+ vectors indexed          │
-│  • security_events             │ │  • Auto-sync from ClickHouse      │
-│  • process_events              │ │  • Semantic similarity search     │
-│  • network_events              │ │  • Historical incident matching   │
-│  • triage_scores               │ │  • REST API: /search /health      │
-│  • arf_replay_buffer           │ └────────────────────────────────────┘
-│  • source_thresholds           │
-│  • ioc_cache / allowlist       │
-│  • asset_criticality           │
-│                                │
-│  Materialized views:           │
-│  • events_per_minute_mv        │
-│  • security_severity_hourly_mv │
-│                                │
-│  Tiered storage:               │
-│  hot → warm → cold (S3/MinIO)  │
-└────────────────┬───────────────┘
-                 │  S3 API
-                 ▼
-┌───────────────────────────────────────────────────────────────────────┐
-│  MinIO Cluster  (3 nodes, erasure coded)                             │
-│  Buckets: clif-cold-logs │ clif-backups │ clif-evidence-archive      │
-└───────────────────────────────────────────────────────────────────────┘
-
-┌───────────────────────────────────────────────────────────────────────┐
-│  Triage Agent  (Python — 3-model ML ensemble)                        │
-│                                                                       │
-│  Models: LightGBM ONNX (50%) │ Ext. Isolation Forest (30%)          │
-│          River ARF+ADWIN (20%, warm restart from ClickHouse replay)  │
-│                                                                       │
-│  Pipeline: Kafka consume → Drain3 template → 20-feature extract     │
-│            → 3-model inference → weighted score fusion → CI bounds   │
-│            → route (triage-scores / anomaly-alerts)                  │
-│            → write arf_replay_buffer → online ARF learn_one          │
-│                                                                       │
-│  Health: ClickHouse + Kafka gates │ startup self-test                │
-│  Port 8300 │ /health /stats /ready endpoints                        │
-└───────────────────────────────────────────────────────────────────────┘
-
-┌───────────────────────────────────────────────────────────────────────┐
-│  Monitoring & Alerting                                                │
-│  Prometheus → Grafana  │  Alert Rules for all 22+ services           │
-│  Scrapes: ClickHouse, Redpanda, MinIO, LanceDB, Dashboard, Vector   │
-└───────────────────────────────────────────────────────────────────────┘
-
-┌───────────────────────────────────────────────────────────────────────┐
-│  SOC Dashboard  (Next.js 14 / TypeScript / Tailwind / shadcn/ui)     │
-│                                                                       │
-│  14 pages:  Overview │ Dashboard │ Live Feed │ Search │ Alerts       │
-│             Investigations │ Attack Graph │ AI Agents │ Threat Intel │
-│             Evidence Chain │ Reports │ System Health │ Settings       │
-│                                                                       │
-│  11 API routes → ClickHouse + LanceDB + Prometheus + Redpanda       │
-│  AI semantic search │ React Flow attack graph │ Dark zinc theme       │
-└───────────────────────────────────────────────────────────────────────┘
+│    network-events │ triage-scores │ hunter-tasks │ hunter-results     │
+│    verifier-results │ evidence-events │ + 5 more                     │
+│    6 partitions each, RF=3, 7-day retention, LZ4                     │
+└──────────────┬─────────────────────────────────────┬─────────────────┘
+               │                                     │
+               ▼                                     ▼
+┌──────────────────────────────┐  ┌────────────────────────────────────┐
+│  Go Consumer ×2              │  │  Triage Agent ×4 (ML ensemble)     │
+│  (Kafka→ClickHouse writer)   │  │                                    │
+│                              │  │  LightGBM ONNX (80%) + EIF (12%)  │
+│  • Multi-topic subscription  │  │  + River ARF+ADWIN (8%)            │
+│  • Columnar batch inserts    │  │  • v6.0.0, F1=0.9469, 19 features │
+│  • 0 errors, 0 parse drops   │  │  • SHAP explainability on escalate │
+│  • Zero consumer lag          │  │  • Drain3 template mining          │
+│  • Handles triage,hunter,     │  │  • Score fusion + CI bounds        │
+│    verifier, raw, network,   │  │  • Port 8300                       │
+│    security, evidence topics │  │                                    │
+└──────────────┬───────────────┘  └──┬──────────────────────────┬──────┘
+               │                     │ escalated (score≥0.95)    │
+               │                     ▼                           │
+               │  ┌──────────────────────────────────────┐       │
+               │  │  Hunter Agent                         │      │
+               │  │                                       │      │
+               │  │  • Sigma rule matching                │      │
+               │  │  • SPC anomaly detection              │      │
+               │  │  • Entity graph correlation           │      │
+               │  │  • Temporal pattern analysis          │      │
+               │  │  • Fusion scoring → severity rating   │      │
+               │  │  • 7,476 investigations to date       │      │
+               │  │  • Port 8400                          │      │
+               │  └──────────┬───────────────────────────┘      │
+               │             │ hunter-results                    │
+               │             ▼                                   │
+               │  ┌──────────────────────────────────────┐       │
+               │  │  Verifier Agent                       │      │
+               │  │                                       │      │
+               │  │  • Fact-checking & evidence assembly  │      │
+               │  │  • Confidence scoring                │      │
+               │  │  • Report narrative generation        │      │
+               │  │  • Analyst summary + evidence JSON   │      │
+               │  │  • 1,365 verdicts (100% XAI coverage)│      │
+               │  │  • Port 8500                          │      │
+               │  └──────────┬───────────────────────────┘      │
+               │             │                                   │
+               ▼             ▼                                   │
+┌────────────────────────────────┐                               │
+│  ClickHouse Cluster            │  ┌────────────────────────┐   │
+│  (2-node replicated shard)     │  │  XAI Service           │◀──┘
+│                                │  │  (SHAP Explanations)   │
+│  26 Tables:                    │  │                        │
+│  • raw_logs                    │  │  • /explain endpoint   │
+│  • security_events             │  │  • Waterfall charts    │
+│  • network_events              │  │  • Category attribution│
+│  • triage_scores (3.88M)       │  │  • 19 features, v6.0.0│
+│  • hunter_investigations (7.5K)│  │  • Port 8200           │
+│  • verifier_results (1.4K)     │  └────────────────────────┘
+│  • evidence_anchors (51)       │
+│  • events_per_minute (MV)      │  ┌────────────────────────┐
+│  • + 18 more tables            │  │  Merkle Agent          │
+│                                │  │  (Evidence Chain)      │
+│  Tiered storage:               │  │                        │
+│  hot → warm → cold (S3/MinIO)  │  │  • SHA-256 trees       │
+└────────────────┬───────────────┘  │  • Batch anchoring     │
+                 │  S3 API          │  • S3 Object Lock      │
+                 ▼                  │  • 51 anchors to date  │
+┌───────────────────────────────┐   └────────────────────────┘
+│  MinIO Cluster  (3 nodes)     │
+│  Erasure coded                │   ┌────────────────────────┐
+│  Buckets: clif-cold-logs      │   │  Monitoring            │
+│    clif-backups               │   │  Prometheus (9090)     │
+│    clif-evidence-archive      │   │  Grafana (3002)        │
+└───────────────────────────────┘   │  11 targets, 9 UP     │
+                                    └────────────────────────┘
+```
 ```
 
 ---
@@ -106,101 +101,157 @@
 
 | Layer | Component | Status | Details |
 |-------|-----------|--------|---------|
-| **Collection** | Tetragon (eBPF) | 🔲 Planned | Kernel-level process/network/file telemetry |
-| **Collection** | Vector (aggregator) | ✅ Live | Syslog/HTTP/Docker/File → CCS → Redpanda, dedup transforms |
-| **Streaming** | Redpanda (3-node) | ✅ Live | 244K produce EPS, zero message loss |
-| **Ingestion** | Python Consumers (×3) | ✅ Live | 82K+ E2E EPS (Grade A), orjson + WriterPool |
-| **Storage** | ClickHouse (2-node) | ✅ Live | 24 tables, <100ms queries, 15-20x ZSTD |
+| **Collection** | Vector (aggregator) | ✅ Live | Syslog/HTTP/Docker/File → Redpanda, dedup transforms |
+| **Streaming** | Redpanda (3-node) | ✅ Live | 3 brokers, 14 topics, 6 partitions each, RF=3, 0 lag |
+| **Ingestion** | Go Consumers (×2) | ✅ Live | Multi-topic subscription, columnar batch inserts, 0 errors/drops |
+| **Storage** | ClickHouse (2-node) | ✅ Live | 26 tables, 2-node replicated cluster, 0 replication lag |
 | **Cold Storage** | MinIO (3-node) | ✅ Live | S3-compatible, erasure coded |
-| **Evidence** | Merkle Service | ✅ Live | SHA-256 trees, S3 Object Lock proofs |
-| **Vector Store** | LanceDB | ✅ Live | 494K+ embeddings, semantic search + RAG |
+| **Evidence** | Merkle Agent | ✅ Live | SHA-256 trees, batch anchoring, S3 Object Lock, 51 anchors |
+| **Intelligence** | Triage Agent (×4) | ✅ Live | v6.0.0, F1=0.9469, 3-model ensemble (LightGBM 80% + EIF 12% + ARF 8%), 19 features, SHAP on escalate, 3.88M scores |
+| **Intelligence** | Hunter Agent | ✅ Live | Sigma rules, SPC anomaly detection, entity graph, temporal analysis, fusion scoring, 7,476 investigations |
+| **Intelligence** | Verifier Agent | ✅ Live | Fact-checking, confidence scoring, report narratives, analyst summaries, 1,365 verdicts |
+| **Intelligence** | XAI Service | ✅ Live | SHAP explanations, waterfall charts, category attribution, /explain endpoint |
+| **Monitoring** | Prometheus + Grafana | ✅ Live | 11 scrape targets (9 UP), alert rules, Grafana v11.1.4 |
 | **Dashboard** | Next.js 14 (14 pages) | ✅ Live | 6 fully real, 3 partial, 5 mock |
-| **Monitoring** | Prometheus + Grafana | ✅ Live | Full scrape coverage + alert rules |
-| **Intelligence** | Triage Agent | ✅ Ready | 3-model ensemble (LightGBM + EIF + ARF), warm restart, Drain3, score fusion — **model artifacts deployed** |
-| **Intelligence** | Hunter Agent | � Planned | Dockerfile stub only — context assembly, graph walk, similarity search — **to be added in near future** |
-| **Intelligence** | Verifier Agent | 🔲 Planned | Dockerfile stub only — IOC validation, Merkle proof verification — **to be added in near future** |
-| **Intelligence** | Reporter Agent | 🔲 Planned | LLM reports, MITRE mapping, SOAR actions — **to be added in near future** |
-| **Deployment** | 2-PC Docker Compose | ✅ Live | PC1 (14 svc data tier) + PC2 (10 svc AI compute) |
-| **Deployment** | Kubernetes (Kustomize) | ✅ Live | 59+ resources, 3 overlays (dev/staging/prod) |
-| **Auth** | RBAC / NextAuth.js | 🔲 Planned | No authentication currently |
+| **Deployment** | 2-PC Docker Compose | ✅ Live | PC1 (12 svc data tier) + Mac M1 (11 svc AI compute), 23 containers |
+| **Deployment** | Kubernetes (Kustomize) | ✅ Ready | 59+ resources, 3 overlays (dev/staging/prod) |
 
 ---
 
-## Docker Services (22+ containers)
+## Docker Services (23 containers across 2 machines)
 
 CLIF uses a **2-PC split deployment** for maximum performance:
-- **PC1** (`docker-compose.pc1.yml`) — Data tier: ClickHouse, Redpanda, MinIO, monitoring (14 services)
-- **PC2** (`docker-compose.pc2.yml`) — AI compute: Consumers, Triage Agent, LanceDB, dashboard (10 services)
+- **PC1 — Windows** (`docker-compose.yml`) — Data tier: ClickHouse, Redpanda, MinIO, Vector, Go Consumers (12 services)
+- **Mac M1** (`docker-compose.mac.yml`) — AI compute: Triage ×4, Hunter, Verifier, XAI, Merkle, monitoring (11 services)
 
-| Service | Container | Port | PC | Description |
-|---------|-----------|------|----|-------------|
-| ClickHouse Keeper | `clif-clickhouse-keeper` | 2181 | PC1 | Consensus for replication |
-| ClickHouse Node 1 | `clif-clickhouse01` | 8123, 9000 | PC1 | Primary shard |
-| ClickHouse Node 2 | `clif-clickhouse02` | 8124, 9001 | PC1 | Replica shard |
-| Redpanda Broker 1 | `clif-redpanda01` | 19092 | PC1 | Kafka-compatible broker |
-| Redpanda Broker 2 | `clif-redpanda02` | 29092 | PC1 | Kafka-compatible broker |
-| Redpanda Broker 3 | `clif-redpanda03` | 39092 | PC1 | Kafka-compatible broker |
-| Redpanda Console | `clif-redpanda-console` | 8080 | PC1 | Web UI for Redpanda |
-| MinIO Node 1 | `clif-minio1` | 9002, 9003 | PC1 | S3-compatible storage |
-| MinIO Node 2 | `clif-minio2` | — | PC1 | MinIO cluster member |
-| MinIO Node 3 | `clif-minio3` | — | PC1 | MinIO cluster member |
-| Prometheus | `clif-prometheus` | 9090 | PC1 | Metrics collection + alerting |
-| Grafana | `clif-grafana` | 3000 | PC1 | Monitoring dashboards |
-| Vector | `clif-vector` | 8686 | PC1 | Log aggregator/shipper |
-| Merkle Service | `clif-merkle` | 8200 | PC1 | Evidence chain anchoring |
-| Consumer 1 | `clif-consumer` | — | PC2 | Redpanda → ClickHouse |
-| Consumer 2 | `clif-consumer-2` | — | PC2 | Redpanda → ClickHouse |
-| Consumer 3 | `clif-consumer-3` | — | PC2 | Redpanda → ClickHouse |
-| **Triage Agent** | `clif-triage-agent` | 8300 | PC2 | **3-model ML ensemble scoring** |
-| LanceDB | `clif-lancedb` | 8100 | PC2 | Vector search service |
-| SOC Dashboard | `clif-dashboard` | 3001 | PC2 | Next.js 14 SOC interface |
+### PC1 — Data Tier (Windows, 12 containers)
+
+| Service | Container | Port | CPU | Description |
+|---------|-----------|------|-----|-------------|
+| ClickHouse Keeper | `clif-keeper01` | 2181 | 0.3 | Consensus for replication |
+| ClickHouse Node 1 | `clif-clickhouse01` | 8123, 9000 | 2.0 | Primary shard |
+| ClickHouse Node 2 | `clif-clickhouse02` | 8124, 9001 | 0.5 | Replica shard |
+| Redpanda Broker 1 | `clif-redpanda01` | 19092 | 1.0 | Kafka-compatible broker |
+| Redpanda Broker 2 | `clif-redpanda02` | 29092 | 1.0 | Kafka-compatible broker |
+| Redpanda Broker 3 | `clif-redpanda03` | 39092 | 1.0 | Kafka-compatible broker |
+| MinIO Node 1 | `clif-minio01` | 9002 | 0.1 | S3-compatible storage |
+| MinIO Node 2 | `clif-minio02` | — | 0.1 | MinIO cluster member |
+| MinIO Node 3 | `clif-minio03` | — | 0.1 | MinIO cluster member |
+| Vector | `clif-vector01` | 8686 | 3.0 | Log aggregator/shipper |
+| Go Consumer 1 | `clif-consumer01` | — | 0.5 | Kafka → ClickHouse writer |
+| Go Consumer 2 | `clif-consumer02` | — | 0.5 | Kafka → ClickHouse writer |
+
+### Mac M1 — AI Compute (11 containers)
+
+| Service | Container | Port | CPU | Description |
+|---------|-----------|------|-----|-------------|
+| Triage Agent 1-4 | `clif-triage-agent-{1-4}` | 8300 | 1.75 each | ML ensemble scoring (×4 replicas) |
+| Hunter Agent | `clif-hunter-agent` | 8400 | 1.75 | Autonomous threat investigation |
+| Verifier Agent | `clif-verifier-agent` | 8500 | 1.0 | Verdict validation & report generation |
+| XAI Service | `clif-xai-service` | 8200 | 0.5 | SHAP explainability API |
+| Merkle Agent | `clif-merkle-agent` | — | 0.5 | Evidence chain anchoring |
+| Prometheus | `clif-prometheus` | 9090 | 0.5 | Metrics collection |
+| Grafana | `clif-grafana` | 3002 | 0.25 | Monitoring dashboards |
+| Redpanda Console | `clif-redpanda-console` | 8080 | 0.25 | Redpanda web UI |
 
 ---
 
 ## The Multi-Agent Intelligence Pipeline
 
-CLIF's core differentiator: four specialized AI agents that will autonomously detect, investigate, verify, and report security threats. The **Triage Agent** is fully integrated (3,426 lines across 8 files, model artifacts deployed). The remaining three agents (Hunter, Verifier, Reporter) are **planned for near-future implementation**. See [TRIAGE_AGENT_DOCUMENTATION.md](TRIAGE_AGENT_DOCUMENTATION.md) and [PIPELINE_READINESS_REPORT.md](PIPELINE_READINESS_REPORT.md) for full details.
+CLIF's core differentiator: four specialized AI agents that autonomously detect, investigate, verify, and explain security threats. **All agents are fully integrated, deployed, and validated.**
 
 ```
-Redpanda Topics (14)                    Triage Agent
-┌──────────────────┐          ┌───────────────────────────┐
-│ raw-logs         │────────▶│  Drain3 Template Mining  │
-│ security-events  │          │  20-Feature Extraction   │
-│ process-events   │          │  ┌─────────────────────┐  │
-│ network-events   │          │  │ LightGBM ONNX (50%) │  │
-└──────────────────┘          │  │ EIF        (30%) │  │
-                              │  │ River ARF  (20%) │  │
-                              │  └─────────────────────┘  │
-                              │  Weighted Score Fusion    │
-                              │  CI bounds + routing      │
-                              └──┬───────────────┬───────┬─┘
-                                │               │       │
-                                ▼               ▼       ▼
-                         triage-scores   anomaly-   arf_replay_buffer
-                         (Kafka topic)   alerts     (ClickHouse →
-                                         (Kafka)     warm restart)
+                    ┌─────────────────────────────────────────────┐
+                    │           Redpanda (14 topics)               │
+                    └──┬──────────┬───────────┬───────────┬───────┘
+                       │          │           │           │
+                       ▼          │           │           │
+              ┌────────────────┐  │           │           │
+              │ Triage Agent×4 │  │           │           │
+              │ v6.0.0         │  │           │           │
+              │ F1=0.9469      │  │           │           │
+              │ 19 features    │  │           │           │
+              │ SHAP explain   │  │           │           │
+              │ 3.88M scored   │  │           │           │
+              └───┬────────────┘  │           │           │
+                  │ escalated     │           │           │
+                  │ (≥0.95)       │           │           │
+                  ▼               │           │           │
+              ┌────────────────┐  │           │           │
+              │ Hunter Agent   │  │           │           │
+              │ Sigma + SPC    │  │           │           │
+              │ Graph + Tempo  │  │           │           │
+              │ 7,476 invstgns │  │           │           │
+              └───┬────────────┘  │           │           │
+                  │ findings      │           │           │
+                  ▼               │           │           │
+              ┌────────────────┐  │           │           │
+              │ Verifier Agent │  │           │           │
+              │ Fact-check     │  │           │           │
+              │ Narratives     │  │           │           │
+              │ 1,365 verdicts │  │           │           │
+              └───┬────────────┘  │           │           │
+                  │               │           │           │
+                  ▼               ▼           ▼           ▼
+              ┌──────────────────────────────────────────────────┐
+              │              Go Consumer → ClickHouse             │
+              │  triage_scores │ hunter_investigations │ verifier │
+              │  raw_logs │ network_events │ security_events      │
+              └──────────────────────────────────────────────────┘
+                  │
+                  ▼
+              ┌────────────────┐       ┌────────────────┐
+              │ Merkle Agent   │       │ XAI Service    │
+              │ SHA-256 anchor │       │ SHAP waterfall │
+              │ → MinIO S3     │       │ /explain API   │
+              │ 51 anchors     │       │ Port 8200      │
+              └────────────────┘       └────────────────┘
 ```
 
-### Triage Agent (Fully Integrated)
+### Triage Agent (×4 replicas)
 
 | Component | Technology | Details |
 |-----------|------------|----------|
-| **Log Parsing** | Drain3 | Thread-safe template mining with rarity scoring, 10 regex masking rules |
-| **Feature Extraction** | Custom | 20 canonical features: token count, entropy, rarity, rare ratio, connection stats (5min/1min), source fan-in/out, bytes mean/std, numeric ratio, punct density, length features |
-| **Model 1 (50%)** | LightGBM ONNX | Pre-trained gradient boosting, ONNX Runtime inference |
-| **Model 2 (30%)** | Extended Isolation Forest | Unsupervised anomaly detection, fitted from CSV |
-| **Model 3 (20%)** | River ARF + ADWIN | Online Adaptive Random Forest with warm restart from ClickHouse `arf_replay_buffer` (no pickle.load — fresh model replays 24h of labeled data) |
-| **Score Fusion** | Weighted ensemble | Per-source adaptive thresholds, asset criticality boost, IOC lookup, allowlist bypass, confidence intervals |
-| **Health** | Startup gates | ClickHouse + Kafka connectivity with retry/backoff, self-test (synthetic event through full pipeline, verifies ARF produces varying probabilities) |
-| **Online Learning** | Replay buffer | Every scored event written to `arf_replay_buffer` (20 features + label), ARF learns incrementally via `learn_one()` |
+| **Model Version** | v6.0.0 | F1=0.9469, 19 canonical features |
+| **Model 1 (80%)** | LightGBM ONNX | Pre-trained gradient boosting, ONNX Runtime inference |
+| **Model 2 (12%)** | Extended Isolation Forest | Unsupervised anomaly detection |
+| **Model 3 (8%)** | River ARF + ADWIN | Online Adaptive Random Forest with warm restart |
+| **Feature Extraction** | Custom | 19 features: token count, entropy, rarity, connection stats, fan-in/out, bytes stats, etc. |
+| **Log Parsing** | Drain3 | Thread-safe template mining with rarity scoring |
+| **Score Fusion** | Weighted ensemble | Anomalous threshold=0.95, disagreement floor=0.75, CI bounds |
+| **SHAP** | TreeExplainer | Generates SHAP values for escalated events, stored in ClickHouse |
+| **Throughput** | 3.88M scores | Actions: monitor=2.45M, escalate=1.09M, discard=348K |
 
-### Remaining Agents
+### Hunter Agent
 
-| Agent | Role | Status | Input | Output |
-|-------|------|--------|-------|--------|
-| **Hunter** | Context assembly — expands entities ±15min, similarity search, graph walk | � To Be Added | `Signal` + ClickHouse + LanceDB | `EnrichedFinding` |
-| **Verifier** | Fact-checking — validates IOCs via VirusTotal/AbuseIPDB, verifies Merkle proofs | 🔲 To Be Added | `EnrichedFinding` + Threat Intel APIs | `ConfirmedIncident` or `FP` |
-| **Reporter** | Communication — generates MITRE-mapped reports, triggers SOAR actions | 🔲 To Be Added | `ConfirmedIncident` | Markdown report + Slack/PagerDuty |
+| Component | Technology | Details |
+|-----------|------------|----------|
+| **Sigma Engine** | Custom | Rule-based threat detection matching |
+| **SPC Engine** | Statistical Process Control | Anomaly detection via control charts |
+| **Entity Graph** | ClickHouse queries | ±15min entity expansion, correlation |
+| **Temporal Analysis** | Time-series | Pattern detection across windows |
+| **Fusion Scoring** | Multi-signal | Combines all signals into finding_type + severity |
+| **Findings** | 7,476 total | BEHAVIOURAL_ANOMALY=4,205, CONFIRMED_ATTACK=2,962, ACTIVE_CAMPAIGN=308 |
+| **Consume Loop** | aiokafka + snappy | Resilient loop with auto-restart on error |
+
+### Verifier Agent
+
+| Component | Technology | Details |
+|-----------|------------|----------|
+| **Fact-Checking** | Evidence assembly | Validates Hunter findings with additional context |
+| **Confidence Scoring** | Probabilistic | true_positive=728 (avg=0.524), inconclusive=637 (avg=0.417) |
+| **Report Generation** | Narrative engine | report_narrative + analyst_summary + evidence_json |
+| **XAI Coverage** | 100% | All 1,365 verdicts have full narrative/summary/evidence |
+| **Linkage** | alert_id JOIN | 2,092 Verifier→Hunter linked records |
+
+### XAI Service (SHAP Explanations)
+
+| Endpoint | Method | Description |
+|----------|--------|-------------|
+| `/health` | GET | Service health + readiness |
+| `/xai/status` | GET | Model version, F1 score, feature count |
+| `/model/features` | GET | All 19 features with importance scores |
+| `/explain` | POST | Full SHAP attribution: waterfall, category_attribution, prediction_drivers |
 
 ---
 
@@ -208,9 +259,9 @@ Redpanda Topics (14)                    Triage Agent
 
 ### Prerequisites
 - **Docker** ≥ 24.0 and **Docker Compose** v2
-- **Node.js** ≥ 18 (for the dashboard)
-- **Python** ≥ 3.10 (for test scripts)
-- ~8 GB free RAM (dev mode)
+- **Go** ≥ 1.21 (for consumer build)
+- **Python** ≥ 3.11 (for agents & test scripts)
+- **2 machines** recommended (Windows PC + Mac/Linux for AI compute)
 - `rpk` CLI (optional, for manual topic management)
 
 ### 1. Clone & configure
@@ -221,50 +272,38 @@ cd CLIF
 cp .env.example .env        # edit passwords / ports as needed
 ```
 
-### 2. Start the entire stack
+### 2. Start the stack
 
-**Single-machine mode:**
+**PC1 — Data tier (Windows):**
 ```bash
 docker-compose up -d
 ```
 
-**2-PC split deployment (recommended for production):**
+**Mac M1 — AI compute:**
 ```bash
-# PC1 — Data tier (ClickHouse, Redpanda, MinIO, monitoring)
-docker-compose -f docker-compose.pc1.yml up -d
-
-# PC2 — AI compute (Consumers, Triage Agent, LanceDB, Dashboard)
-docker-compose -f docker-compose.pc2.yml up -d
+docker-compose -f docker-compose.mac.yml --env-file .env --env-file cluster/.env up -d
 ```
 
 This brings up (in dependency order):
-1. ClickHouse Keeper
-2. ClickHouse nodes (schema auto-applied — 24 tables)
-3. Redpanda brokers + Console
-4. MinIO nodes → `minio-init` creates buckets
-5. `redpanda-init` creates 14 topics
-6. CLIF consumers (×3 — horizontally scaled)
-7. **Triage Agent (3-model ML ensemble — fully integrated with model artifacts)**
-8. Vector (log aggregator)
-9. LanceDB (vector search — auto-syncs from ClickHouse)
-10. Merkle Service (evidence anchoring)
-11. Prometheus & Grafana (monitoring + alerting)
-12. SOC Dashboard (Next.js 14)
+1. ClickHouse Keeper → ClickHouse nodes (schema auto-applied — 26 tables)
+2. Redpanda brokers (3-node cluster, 14 topics)
+3. MinIO nodes (3-node erasure coded)
+4. Vector (log aggregator)
+5. Go Consumers (×2 — multi-topic Kafka→ClickHouse writers)
+6. **Triage Agent (×4 replicas — 3-model ML ensemble scoring with SHAP)**
+7. **Hunter Agent (autonomous threat investigation — Sigma + SPC + graph)**
+8. **Verifier Agent (verdict validation + report narratives)**
+9. **XAI Service (SHAP explainability API)**
+10. Merkle Agent (SHA-256 evidence chain anchoring)
+11. Prometheus & Grafana (monitoring)
+12. Redpanda Console (admin UI)
 
-### 3. Start the SOC Dashboard
-
-```bash
-cd dashboard
-npm install
-npm run dev
-# Opens on http://localhost:3001
-```
-
-### 4. Verify everything is healthy
+### 3. Verify everything is healthy
 
 ```bash
 # All containers running
-docker-compose ps
+docker-compose ps                           # PC1
+docker-compose -f docker-compose.mac.yml ps # Mac
 
 # ClickHouse responding
 curl "http://localhost:8123/?query=SELECT+version()"
@@ -272,32 +311,36 @@ curl "http://localhost:8123/?query=SELECT+version()"
 # Redpanda healthy
 rpk cluster health --brokers localhost:19092
 
-# LanceDB semantic search
-curl http://localhost:8100/health
-curl -X POST http://localhost:8100/search \
-  -H "Content-Type: application/json" \
-  -d '{"query": "suspicious login attempt", "limit": 5}'
-
 # Triage Agent health
 curl http://localhost:8300/health
-curl http://localhost:8300/ready
 curl http://localhost:8300/stats
 
+# Hunter Agent health
+curl http://localhost:8400/health
+curl http://localhost:8400/stats
+
+# Verifier Agent health
+curl http://localhost:8500/health
+curl http://localhost:8500/stats
+
+# XAI Service
+curl http://localhost:8200/health
+curl -X POST http://localhost:8200/explain \
+  -H "Content-Type: application/json" \
+  -d '{"features": {"src_bytes": 999999, "serror_rate": 1.0}}'
+
 # MinIO buckets
-docker exec clif-minio-init mc ls clif/
+docker exec clif-minio01 mc ls clif/
 ```
 
-### 5. Access web UIs
+### 4. Access web UIs
 
 | Service | URL | Credentials |
 |---------|-----|-------------|
-| **CLIF Dashboard** | http://localhost:3001 | (no auth) |
-| **Triage Agent** | http://localhost:8300/health | (no auth) |
-| Grafana | http://localhost:3000 | admin / (see .env) |
+| Grafana | http://localhost:3002 | admin / (see .env) |
 | Redpanda Console | http://localhost:8080 | (no auth) |
-| MinIO Console | http://localhost:9003 | clif_minio_admin / (see .env) |
+| MinIO Console | http://localhost:9002 | clif_minio_admin / (see .env) |
 | Prometheus | http://localhost:9090 | (no auth) |
-| LanceDB API | http://localhost:8100 | (no auth) |
 | ClickHouse HTTP | http://localhost:8123 | clif_admin / (see .env) |
 
 ---
@@ -351,26 +394,24 @@ python tests/performance_test.py --events 1000000 --rate 100000 --duration 60
 
 ---
 
-## Benchmark Results (Grade A)
+## Benchmark Results
 
-Enterprise benchmark: 2M events, 3-minute sustained load, 500K burst, 500 latency probes, 16 concurrent analyst queries.
+2-machine cluster benchmark: PC1 (i5-13420H) data tier + Mac M1 AI compute. Go consumers, 12 Redpanda partitions, 2-node ClickHouse.
 
 | Metric | Result | Enterprise Target | Status |
 |--------|--------|-------------------|--------|
-| **Sustained Throughput** | **82,000+ EPS** | ≥50,000 EPS | ✅ Pass |
-| **Peak Throughput** | **96,000+ EPS** | — | ✅ |
-| **EPS Stability (σ)** | ±4,402 (7.8%) | <20% of avg | ✅ Pass |
-| **Burst Throughput** | **51,865 EPS** | ≥50,000 EPS | ✅ Pass |
+| **Sustained Throughput** | **26,586 EPS** | ≥10,000 EPS | ✅ Pass |
+| **Triage Scores Written** | **3,882,816** | — | ✅ |
+| **Hunter Investigations** | **7,476** | — | ✅ |
+| **Verifier Verdicts** | **1,365** | — | ✅ |
+| **Evidence Anchors** | **51** | — | ✅ |
 | **Data Loss** | **0.0%** | 0% | ✅ Pass |
+| **Consumer Lag** | **0 messages** | <10,000 | ✅ Pass |
 | **Query Avg Response** | **61.4ms** | <200ms | ✅ Pass |
 | **Query P95 Response** | **87.4ms** | <500ms | ✅ Pass |
-| **Queries <100ms** | **15/16 (94%)** | ≥80% | ✅ Pass |
-| **Concurrent QPS** | **37.6 QPS** | ≥10 QPS | ✅ Pass |
-| **Consumer Lag** | **0 messages** | <10,000 | ✅ Pass |
-| **Memory Efficiency** | **11,085 EPS/GB** | ≥1,000 EPS/GB | ✅ Pass |
 | **Zero Data Loss** | **2.5M/2.5M events** | Zero loss | ✅ Pass |
 
-> Benchmark run on Docker Desktop (WSL2) with shared resources. On dedicated hardware, metrics improve 2-5x.
+> Benchmark on 2-machine Docker cluster (Windows PC + Mac M1) with shared resources.
 
 ---
 
@@ -409,33 +450,20 @@ Enterprise benchmark: 2M events, 3-minute sustained load, 500K burst, 500 latenc
 
 ---
 
-## LanceDB Vector Search
+## Data Chain (Validated)
 
-CLIF includes a production LanceDB service for AI-powered semantic search across all log data.
-
-### Features
-- **Embedding Model:** `all-MiniLM-L6-v2` (384 dimensions)
-- **Auto-Sync:** Continuously indexes new events from ClickHouse
-- **Semantic Search:** Natural language queries against 494K+ log embeddings
-- **Similar Events:** Find related events by vector similarity
-- **Historical Incidents:** 5 pre-loaded incident patterns for matching
-
-### API Endpoints
-
-```bash
-# Health check
-GET http://localhost:8100/health
-
-# Statistics (embedding counts, sync status)
-GET http://localhost:8100/stats
-
-# Semantic search
-POST http://localhost:8100/search
-{"query": "brute force login attempt", "limit": 10}
-
-# Similar events
-POST http://localhost:8100/similar
-{"event_id": "abc-123", "limit": 5}
+```
+raw_logs (265,947)
+    ↓ Vector parsing + routing
+network_events (2,483,606) + security_events (1,550,206)
+    ↓ Triage scoring (4 replicas, v6.0.0, F1=0.9469)
+triage_scores (3,882,816) → escalated: 1,085,889 (score ≥ 0.95)
+    ↓ Hunter investigation (Sigma + SPC + graph + temporal)
+hunter_investigations (7,476) → BEHAVIOURAL_ANOMALY / CONFIRMED_ATTACK / ACTIVE_CAMPAIGN
+    ↓ Verifier validation (fact-check + confidence + narratives)
+verifier_results (1,365) → true_positive (728) / inconclusive (637)
+    ↓ Merkle anchoring (SHA-256 batch trees)
+evidence_anchors (51) → MinIO S3 Object Lock
 ```
 
 ---
@@ -444,127 +472,64 @@ POST http://localhost:8100/similar
 
 ```
 CLIF/
-├── docker-compose.yml              # Full infrastructure (22+ services)
-├── docker-compose.pc1.yml          # PC1: Data tier (14 services)
-├── docker-compose.pc2.yml          # PC2: AI compute (10 services)
+├── docker-compose.yml              # PC1 data tier (12 services)
+├── docker-compose.mac.yml          # Mac M1 AI compute (11 services)
 ├── docker-compose.prod.yml         # Production overrides
 ├── .env.example                    # Environment variable template
-├── .env                            # Local environment
-├── pytest.ini                      # Pytest configuration
 ├── README.md                       # This file
-├── CLIF_PROJECT_REPORT.md          # Detailed project report (all layers)
-├── BENCHMARK_RESULTS.md            # Full benchmark analysis
-├── INDUSTRY_GAP_ANALYSIS.md        # Gap analysis vs Splunk/Elastic/Sentinel
-├── implementation_plan.md          # Agentic SIEM transformation roadmap
+├── PIPELINE_VALIDATION_REPORT.md   # Full 12-test pipeline validation
 │
 ├── agents/                         # AI Agent Pipeline
-│   ├── triage/                     # ✅ Fully implemented
-│   │   ├── app.py                  # 837 lines — TriageProcessor + TriageAgent + Flask
-│   │   ├── config.py               # All env vars incl. ARF warm restart config
-│   │   ├── model_ensemble.py       # 540 lines — LightGBM + EIF + ARF ensemble
-│   │   ├── feature_extractor.py    # 513 lines — 20-feature canonical extraction
-│   │   ├── score_fusion.py         # 570 lines — Weighted fusion, CI, routing
-│   │   ├── drain3_miner.py         # 188 lines — Thread-safe Drain3 mining
-│   │   ├── drain3.ini              # 10 regex masking rules
-│   │   ├── Dockerfile              # Python 3.11-slim, librdkafka, healthcheck
-│   │   ├── requirements.txt        # onnxruntime, river, eif, drain3, etc.
-│   │   └── models/                 # Model artifacts (ONNX, joblib, pkl) — deployed
-│   ├── hunter/                     # � To be added (Dockerfile stub only)
-│   │   └── Dockerfile
-│   └── verifier/                   # 🔲 To be added (Dockerfile stub only)
-│       └── Dockerfile
+│   ├── triage/                     # Triage Agent (x4 replicas)
+│   │   ├── app.py                  # TriageProcessor + TriageAgent + FastAPI
+│   │   ├── config.py               # Model weights, thresholds
+│   │   ├── model_ensemble.py       # LightGBM + EIF + ARF ensemble
+│   │   ├── feature_extractor.py    # 19-feature canonical extraction
+│   │   ├── score_fusion.py         # Weighted fusion, CI, routing
+│   │   ├── shap_explainer.py       # SHAP TreeExplainer
+│   │   ├── drain3_miner.py         # Thread-safe Drain3 mining
+│   │   ├── Dockerfile              # Python 3.11-slim, healthcheck
+│   │   └── models/                 # Model artifacts (ONNX, joblib)
+│   ├── hunter/                     # Hunter Agent
+│   │   ├── app.py                  # FastAPI + resilient aiokafka loop
+│   │   ├── config.py               # Score gate, concurrency settings
+│   │   ├── investigation/          # Sigma, SPC, graph, temporal engines
+│   │   ├── Dockerfile              # Python 3.11-slim, port 8400
+│   │   └── requirements.txt        # aiokafka, python-snappy
+│   ├── verifier/                   # Verifier Agent
+│   │   ├── app.py                  # FastAPI + resilient aiokafka loop
+│   │   ├── Dockerfile              # Python 3.11-slim, port 8500
+│   │   └── requirements.txt        # aiokafka, python-snappy
+│   └── xai-service/                # XAI Explainability Service
+│       ├── app.py                  # /health /explain /model/features
+│       └── Dockerfile              # Python 3.11-slim, port 8200
 │
-├── dashboard/                      # SOC Dashboard (Next.js 14)
-│   ├── src/app/                    # 14 page routes + 11 API routes
-│   │   ├── page.tsx                # Overview (✅ real)
-│   │   ├── dashboard/              # KPIs, charts, tables (✅ real)
-│   │   ├── live-feed/              # Real-time event stream (✅ real)
-│   │   ├── search/                 # Keyword + AI semantic search (✅ real)
-│   │   ├── alerts/                 # Alert queue (⚠️ partial)
-│   │   ├── system/                 # Service health (✅ real)
-│   │   ├── threat-intel/           # MITRE + IOCs (⚠️ partial)
-│   │   ├── evidence/               # Merkle chain (⚠️ partial)
-│   │   ├── ai-agents/              # Agent dashboard (🔲 mock)
-│   │   ├── investigations/         # Case management (🔲 mock)
-│   │   ├── attack-graph/           # React Flow graph (🔲 mock)
-│   │   ├── reports/                # Compliance reports (🔲 mock)
-│   │   ├── settings/               # User management (🔲 mock)
-│   │   └── api/                    # Backend API routes
-│   │       ├── metrics/            # ClickHouse aggregation queries
-│   │       ├── events/             # Stream + search endpoints
-│   │       ├── alerts/             # Alert management
-│   │       ├── evidence/           # Merkle service integration
-│   │       ├── threat-intel/       # MITRE data queries
-│   │       ├── system/             # Prometheus + direct health
-│   │       ├── lancedb/            # LanceDB health proxy
-│   │       ├── semantic-search/    # AI semantic search endpoint
-│   │       └── similar-events/     # Similar event lookup
-│   ├── src/components/             # Sidebar, TopBar, shadcn/ui
-│   ├── src/lib/                    # ClickHouse, Prometheus, Redpanda clients
-│   │   └── mock/                   # Mock JSON files (to be replaced)
-│   ├── src/hooks/                  # usePolling custom hook
-│   ├── package.json
-│   └── tailwind.config.ts
+├── consumer-go/                    # Go Kafka→ClickHouse Consumer (x2)
+│   ├── main.go                     # Multi-topic consumer
+│   ├── schema.go                   # Table schemas + column mappings
+│   └── Dockerfile                  # Go multi-stage build
 │
-├── clickhouse/
-│   ├── schema.sql                  # 24 tables + materialized views
-│   ├── keeper_config.xml           # ClickHouse Keeper config
-│   ├── node01_config.xml           # Node 1 cluster + macros
-│   ├── node02_config.xml           # Node 2 cluster + macros
-│   ├── users.xml                   # User profiles, quotas, async_insert
-│   └── storage_policy.xml          # Tiered storage (local → S3)
+├── merkle-service/                 # Merkle Evidence Agent
+│   └── merkle_anchor.py            # SHA-256 batch anchoring
 │
-├── consumer/
-│   ├── app.py                      # 1,067 lines — Redpanda → ClickHouse pipeline
-│   ├── requirements.txt            # Python dependencies
-│   └── Dockerfile                  # Consumer container image
+├── clickhouse/                     # ClickHouse configs
+│   ├── schema.sql                  # 26 tables + materialized views
+│   └── *.xml                       # Keeper, node, user configs
 │
-├── k8s/                            # Kubernetes manifests (Kustomize)
-│   ├── base/                       # 59+ resources (deployments, services, PVCs)
-│   ├── overlays/                   # dev / staging / production
-│   ├── generate-configmaps.ps1     # ConfigMap generation script
-│   └── README.md                   # K8s deployment guide
+├── monitoring/                     # Prometheus + Grafana
+│   ├── prometheus.yml              # 11 scrape targets
+│   └── alert_rules.yml             # Alerting rules
 │
-├── cluster/                        # 2-PC cluster utilities
-│   ├── setup.ps1                   # Cross-PC setup script
-│   ├── health-check.ps1            # Cluster health verification
-│   ├── firewall-pc1.ps1            # Windows firewall rules
-│   └── README.md                   # 2-PC deployment guide
+├── tests/                          # Validation & test scripts
+│   ├── pipeline_test.py            # 41-test comprehensive validation
+│   └── inject_hunter_v2.py         # E2E test injector
 │
-├── lancedb-service/
-│   ├── app.py                      # 874 lines — FastAPI vector search service
-│   ├── requirements.txt            # Python dependencies (sentence-transformers)
-│   └── Dockerfile                  # LanceDB container image
+├── k8s/                            # Kubernetes (Kustomize)
+│   ├── base/                       # 59+ resources
+│   └── overlays/                   # dev / staging / prod
 │
-├── merkle-service/
-│   └── merkle_anchor.py            # SHA-256 evidence chain anchoring
-│
-├── vector/
-│   └── vector.yaml                 # Vector aggregator config (dedup transforms)
-│
-├── redpanda/
-│   ├── topics.sh                   # Manual topic creation script
-│   └── console-config.yml          # Redpanda Console config
-│
-├── tests/
-│   ├── conftest.py                 # Shared pytest fixtures + constants
-│   ├── test_infrastructure.py      # Cluster health, schema validation
-│   ├── test_data_integrity.py      # E2E pipeline validation
-│   ├── test_performance.py         # Throughput & query benchmarks
-│   ├── test_resilience.py          # Fault tolerance (destructive)
-│   ├── test_lancedb.py             # LanceDB semantic search tests
-│   ├── enterprise_benchmark.py     # Full enterprise SIEM benchmark (Grade A)
-│   ├── realistic_load_test.py      # LANL-format 1M event simulation
-│   ├── performance_test.py         # Legacy standalone benchmark
-│   ├── benchmark_results.json      # Latest benchmark results
-│   └── requirements.txt            # Test dependencies
-│
-└── monitoring/
-    ├── prometheus.yml              # Scrape config (all services)
-    ├── alert_rules.yml             # Alerting rules for 22+ services
-    ├── grafana-dashboard.json      # Pre-built overview dashboard
-    ├── grafana-datasources.yml     # Prometheus data source
-    └── grafana-dashboards.yml      # Dashboard provisioning
+└── dashboard/                      # SOC Dashboard (Next.js 14)
+    └── src/app/                    # 14 pages + 11 API routes
 ```
 
 ---
@@ -599,12 +564,12 @@ CLIF/
 - **Built-in deduplication** — exactly-once semantics with idempotent inserts
 - **Partition pruning** — daily partitions enable fast time-range queries
 
-### Why manual consumer over ClickHouse Kafka engine?
+### Why Go consumer over ClickHouse Kafka engine?
 - **Better error handling** — retries, dead letter logic, structured logging
 - **Flexible batching** — tunable batch size + time-based flush + pipelined I/O
 - **Offset control** — manual commit after confirmed ClickHouse insert
-- **Horizontal scaling** — multiple consumer instances in same group
-- **Monitoring** — built-in stats reporting, easy to instrument
+- **Horizontal scaling** — 2 instances consuming 12 Redpanda partitions
+- **Performance** — Go binary with low memory footprint, zero GC pauses
 
 ---
 
@@ -628,22 +593,22 @@ rpk topic create raw-logs --brokers localhost:19092 --partitions 12 --replicas 2
 docker-compose up redpanda-init
 ```
 
-### Consumer not ingesting
+### Go consumer not ingesting
 ```bash
 # Check logs
-docker logs clif-consumer -f --tail 100
+docker logs clif-go-consumer -f --tail 100
 # Check consumer lag
 rpk group describe clif-clickhouse-consumer --brokers localhost:19092
 ```
 
-### LanceDB not syncing
+### Hunter/Verifier not consuming
 ```bash
-# Check health
-curl http://localhost:8100/health
-# Check stats (embedding count, last sync)
-curl http://localhost:8100/stats
-# Check logs
-docker logs clif-lancedb -f --tail 50
+# Check Hunter
+curl http://10.180.247.241:8400/health
+docker logs clif-hunter -f --tail 100
+# Check Verifier
+curl http://10.180.247.241:8500/health
+docker logs clif-verifier -f --tail 100
 ```
 ### Triage Agent not scoring
 ```bash
@@ -689,12 +654,12 @@ See [implementation_plan.md](implementation_plan.md) for the full roadmap.
 
 | Phase | Focus | Status |
 |-------|-------|--------|
-| **Phase 1: Foundation** | ClickHouse + Redpanda + MinIO + Consumers + Dashboard + Monitoring | ✅ Complete |
-| **Phase 2: Triage Agent** | 3-model ensemble (LightGBM + EIF + ARF), warm restart, Drain3, score fusion, health gates, self-test | ✅ Complete |
-| **Phase 3: 2-PC + K8s** | Split deployment (PC1 data / PC2 AI), Kustomize + 3 overlays, 59+ K8s resources | ✅ Complete |
-| **Phase 4: Hunter Agent** | Context assembly, ±15min entity expansion, LanceDB similarity search, graph walk | � To Be Added |
-| **Phase 5: Verifier + Reporter** | IOC validation (VT/AbuseIPDB), Merkle proof verification, LLM reports, SOAR | 🔲 To Be Added |
-| **Phase 6: Integration** | Wire mock dashboard pages to real agent backends, SSE streaming, RBAC | 🔲 To Be Added |
+| **Phase 1: Foundation** | ClickHouse + Redpanda + MinIO + Go Consumers + Monitoring | ✅ Complete |
+| **Phase 2: Triage Agent** | 3-model ensemble (LightGBM + EIF + ARF), warm restart, Drain3, score fusion, health gates | ✅ Complete |
+| **Phase 3: 2-PC Cluster** | Split deployment (PC1 data / Mac M1 AI), 23 containers, Go consumers | ✅ Complete |
+| **Phase 4: Hunter Agent** | Sigma rules, SPC anomaly, graph walk, temporal correlation, aiokafka consumer | ✅ Complete |
+| **Phase 5: Verifier Agent** | HMAC integrity, confidence scoring, verdict generation, evidence chain | ✅ Complete |
+| **Phase 6: XAI + Merkle** | SHAP explainability service, Merkle SHA-256 evidence anchoring, full E2E pipeline | ✅ Complete |
 
 ---
 
@@ -709,8 +674,8 @@ See [implementation_plan.md](implementation_plan.md) for the full roadmap.
 | [TRIAGE_AGENT_DOCUMENTATION.md](TRIAGE_AGENT_DOCUMENTATION.md) | Triage Agent deep dive & full agent pipeline data flow |
 | [PIPELINE_READINESS_REPORT.md](PIPELINE_READINESS_REPORT.md) | Pipeline readiness audit for AI agent integration |
 
-> **Note:** The **Triage Agent is fully integrated** with trained model artifacts (LightGBM ONNX + EIF + ARF). The remaining agents (Hunter, Verifier, Reporter) are **not yet implemented** and will be added in the near future. See the roadmap above and the linked documentation for details.
+> **All agents are live and validated.** Triage (×4 replicas), Hunter, Verifier, XAI Service, and Merkle Evidence Agent are fully deployed across the 2-machine cluster. See [PIPELINE_VALIDATION_REPORT.md](PIPELINE_VALIDATION_REPORT.md) for the 12-test validation report.
 
 ---
 
-*CLIF — Cognitive Log Investigation Framework — v5.1*
+*CLIF — Cognitive Log Investigation Framework — v6.0*

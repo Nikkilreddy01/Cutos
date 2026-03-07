@@ -37,7 +37,15 @@ CONSUMER_GROUP_ID: str = _env("CONSUMER_GROUP_ID", "clif-hunter-agent")
 TOPIC_HUNTER_TASKS: str = _env("TOPIC_HUNTER_TASKS", "hunter-tasks")
 TOPIC_HUNTER_RESULTS: str = _env("TOPIC_HUNTER_RESULTS", "hunter-results")
 KAFKA_AUTO_OFFSET_RESET: str = _env("KAFKA_AUTO_OFFSET_RESET", "earliest")
-KAFKA_MAX_POLL_RECORDS: int = _int("KAFKA_MAX_POLL_RECORDS", 10)
+KAFKA_MAX_POLL_RECORDS: int = _int("KAFKA_MAX_POLL_RECORDS", 100)
+
+# ---------------------------------------------------------------------------
+# Concurrency & Dedup
+# ---------------------------------------------------------------------------
+# Max concurrent investigations (semaphore-bounded)
+HUNTER_CONCURRENCY: int = _int("HUNTER_CONCURRENCY", 8)
+# Dedup window: skip same (hostname, source_type) within this many seconds
+DEDUP_WINDOW_SEC: int = _int("DEDUP_WINDOW_SEC", 300)
 
 # ---------------------------------------------------------------------------
 # ClickHouse

@@ -539,7 +539,7 @@ class ScoreFusion:
             disagreement = 1 if float(std_devs[i]) >= config.DISAGREEMENT_THRESHOLD else 0
 
             # Disagreement with high combined → force escalate
-            if disagreement and action == "monitor" and adjusted >= 0.5:
+            if disagreement and action == "monitor" and adjusted >= config.DISAGREEMENT_ESCALATION_FLOOR:
                 action = "escalate"
 
             # ── MITRE tags (from original event if present) ─────────────

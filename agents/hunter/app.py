@@ -42,6 +42,8 @@ from config import (
     CLICKHOUSE_PORT,
     CLICKHOUSE_USER,
     CONSUMER_GROUP_ID,
+    DEDUP_WINDOW_SEC,
+    HUNTER_CONCURRENCY,
     HUNTER_PORT,
     HUNTER_SCORE_GATE,
     KAFKA_AUTO_OFFSET_RESET,
@@ -93,10 +95,17 @@ _stats: Dict[str, Any] = {
     "messages_received": 0,
     "messages_processed": 0,
     "messages_skipped_gate": 0,
+    "messages_skipped_dedup": 0,
     "fast_path_count": 0,
     "errors": 0,
     "started_at": None,
 }
+
+# Concurrency semaphore — limits parallel investigations
+_sem: asyncio.Semaphore = asyncio.Semaphore(HUNTER_CONCURRENCY)
+
+# Dedup cache: (hostname, source_type) → last_investigation_epoch
+_dedup_cache: Dict[tuple, float] = {}
 
 
 def _new_ch_client():
@@ -231,17 +240,62 @@ async def stats() -> JSONResponse:
 # Main Kafka consume loop
 # ---------------------------------------------------------------------------
 
-async def _consume_loop() -> None:
-    consumer: AIOKafkaConsumer = _state["consumer"]
+def _dedup_key(payload: Dict[str, Any]) -> tuple:
+    """Build dedup key from hostname + source_type."""
+    return (
+        str(payload.get("hostname", "")),
+        str(payload.get("source_type", "")),
+    )
 
-    async for msg in consumer:
-        _stats["messages_received"] += 1
+
+def _is_duplicate(payload: Dict[str, Any]) -> bool:
+    """Check if this (hostname, source_type) was investigated recently."""
+    if DEDUP_WINDOW_SEC <= 0:
+        return False
+    key = _dedup_key(payload)
+    now = time.monotonic()
+    last = _dedup_cache.get(key)
+    if last is not None and (now - last) < DEDUP_WINDOW_SEC:
+        return True
+    _dedup_cache[key] = now
+    # Evict stale entries periodically (keep cache bounded)
+    if len(_dedup_cache) > 10_000:
+        cutoff = now - DEDUP_WINDOW_SEC
+        stale = [k for k, v in _dedup_cache.items() if v < cutoff]
+        for k in stale:
+            del _dedup_cache[k]
+    return False
+
+
+async def _guarded_process(payload: Dict[str, Any]) -> None:
+    """Run a single investigation under the concurrency semaphore."""
+    async with _sem:
         try:
-            await _process_message(msg.value)
+            await _process_message(payload)
             _stats["messages_processed"] += 1
         except Exception as exc:  # noqa: BLE001
             _stats["errors"] += 1
             log.error("Error processing message: %s", exc, exc_info=True)
+
+
+async def _consume_loop() -> None:
+    consumer: AIOKafkaConsumer = _state["consumer"]
+    pending: list = []
+
+    async for msg in consumer:
+        _stats["messages_received"] += 1
+
+        # --- Dedup check ---
+        if _is_duplicate(msg.value):
+            _stats["messages_skipped_dedup"] += 1
+            continue
+
+        # Launch bounded-concurrent investigation
+        task = asyncio.create_task(_guarded_process(msg.value))
+        pending.append(task)
+
+        # Reap finished tasks to avoid unbounded growth
+        pending = [t for t in pending if not t.done()]
 
 
 # ---------------------------------------------------------------------------

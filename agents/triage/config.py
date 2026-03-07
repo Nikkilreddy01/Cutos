@@ -73,16 +73,23 @@ for pair in _raw_weights.split(","):
 # Training: 175,478 samples, 12 datasets, F1=0.9469, Prec=0.9848, Rec=0.9117.
 # LGBM: normal=0.0699, mal=0.9329 | EIF: normal=0.4853, mal=0.6478 (flipped).
 # suspicious=0.39 → detect=93.8%, FPR=4.82%  (flags known-attacks early)
-# anomalous=0.89  → high-confidence escalation only (matches v3/v4 deploy)
-#   Lowering to 0.70 caused 70%+ escalation rate; 0.89 keeps escalation
-#   for truly high-confidence detections only.
+# anomalous=0.95  → high-confidence escalation only
+#   0.89 caused ~30% escalation rate (~8K EPS into Hunter, which processes
+#   ~1-2 msg/s).  0.95 reduces escalation to ~3-5%.
 DEFAULT_SUSPICIOUS_THRESHOLD = float(
     os.getenv("DEFAULT_SUSPICIOUS_THRESHOLD", "0.39")
 )
 DEFAULT_ANOMALOUS_THRESHOLD = float(
-    os.getenv("DEFAULT_ANOMALOUS_THRESHOLD", "0.89")
+    os.getenv("DEFAULT_ANOMALOUS_THRESHOLD", "0.95")
 )
 DISAGREEMENT_THRESHOLD = float(os.getenv("DISAGREEMENT_THRESHOLD", "0.30"))
+
+# Floor for disagreement-forced escalation (monitor events forced to escalate
+# when model disagreement is high).  0.50 was too aggressive — raised to 0.75
+# to reduce unnecessary escalations.
+DISAGREEMENT_ESCALATION_FLOOR = float(
+    os.getenv("DISAGREEMENT_ESCALATION_FLOOR", "0.75")
+)
 
 # ── Operational ─────────────────────────────────────────────────────────────
 

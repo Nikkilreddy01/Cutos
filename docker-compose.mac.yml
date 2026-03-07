@@ -1,8 +1,8 @@
 # =============================================================================
 # CLIF — MacBook M1 Pure ML & Presentation Tier (8 CPU cores, 16 GB RAM)
 # =============================================================================
-# Runs: Triage Agent ×4, Hunter Agent, Merkle, Redpanda Console,
-#       Prometheus, Grafana.  Optional: LanceDB (--profile full)
+# Runs: Triage Agent ×4, Hunter Agent, Verifier Agent, Merkle,
+#       Redpanda Console, Prometheus, Grafana.  Optional: LanceDB (--profile full)
 #
 # ┌─────────────────────────────────────────────────────────────────────────┐
 # │  Resource Budget  (Apple M1: 8 cores, 16 GB)                          │
@@ -471,6 +471,56 @@ services:
         reservations:
           cpus: '0.5'
           memory: 512M
+
+  # =========================================================================
+  # Verifier Agent — Forensic Verification & Explainability AI (XAI)
+  # =========================================================================
+  clif-verifier-agent:
+    container_name: clif-verifier-agent
+    hostname: clif-verifier-agent
+    build:
+      context: ./agents/verifier
+      dockerfile: Dockerfile
+    <<: *pc1-hosts
+    environment:
+      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      CONSUMER_GROUP_ID: "clif-verifier-agent"
+      TOPIC_INPUT: "hunter-results"
+      TOPIC_OUTPUT: "verifier-results"
+      CLIF_HMAC_KEY: ${CLIF_HMAC_KEY:-clif-default-hmac-key-change-me}
+      CLICKHOUSE_HOST: ${DATA_IP}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-Cl1f_Ch@ngeM3_2026!}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DB:-clif_logs}
+      LANCEDB_URL: "http://lancedb:8100"
+      VERIFIER_PORT: "8500"
+      SKIP_NEGATIVE_VERDICTS: "true"
+      TIMELINE_WINDOW_HOURS: "24"
+      FP_SIMILARITY_THRESHOLD: "0.3"
+      IOC_LOOKBACK_HOURS: "72"
+      EVIDENCE_LOOKBACK_HOURS: "2"
+      LOG_LEVEL: INFO
+    ports:
+      - "8500:8500"
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8500/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
 
   # =========================================================================
   # Merkle Evidence Chain Service

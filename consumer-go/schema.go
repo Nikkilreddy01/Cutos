@@ -114,6 +114,7 @@ var verifierResultsCols = []string{
 	"verdict", "confidence", "evidence_verified", "merkle_batch_ids",
 	"timeline_json", "ioc_correlations",
 	"priority", "recommended_action", "analyst_summary",
+	"report_narrative", "evidence_json",
 }
 
 var feedbackLabelsCols = []string{
@@ -293,6 +294,8 @@ func buildVerifierResultRow(v *fastjson.Value) []any {
 		safeStr(v, "priority", "P4"),             // priority (Enum8)
 		safeStr(v, "recommended_action", ""),     // recommended_action
 		safeStr(v, "analyst_summary", ""),         // analyst_summary
+		safeStr(v, "report_narrative", ""),         // report_narrative
+		safeStr(v, "evidence_json", ""),            // evidence_json
 	}
 }
 

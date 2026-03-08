@@ -81,7 +81,7 @@ export async function rpGet<T = unknown>(path: string): Promise<T | null> {
 }
 
 export async function getClusterHealth() {
-  return rpGet<{ is_healthy: boolean }>("/v1/cluster/health");
+  return rpGet<{ is_healthy: boolean }>("/v1/cluster/health_overview");
 }
 
 export async function getBrokers() {

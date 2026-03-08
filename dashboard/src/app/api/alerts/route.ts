@@ -8,16 +8,17 @@ export const dynamic = "force-dynamic";
 
 /** Explicit columns — never SELECT * in production */
 const ALERT_COLUMNS = [
-  "toString(event_id) AS event_id",
-  "timestamp",
-  "severity",
-  "category",
-  "source",
-  "description",
-  "hostname",
-  "user_id",
-  "mitre_tactic",
-  "mitre_technique",
+  "toString(se.event_id) AS event_id",
+  "se.timestamp",
+  "se.severity",
+  "se.category",
+  "se.source AS log_source",
+  "se.description AS event_type",
+  "se.hostname",
+  "se.user_id",
+  "se.mitre_tactic",
+  "se.mitre_technique",
+  "coalesce(ts.adjusted_score, 0) AS confidence",
 ].join(", ");
 
 export async function GET(request: Request) {
@@ -37,10 +38,16 @@ export async function GET(request: Request) {
         ),
         queryClickHouse(
           `SELECT ${ALERT_COLUMNS}
-           FROM clif_logs.security_events
-           WHERE severity >= 2
-             AND timestamp >= now() - INTERVAL 24 HOUR
-           ORDER BY timestamp DESC
+           FROM clif_logs.security_events AS se
+           LEFT JOIN (
+             SELECT event_id, argMax(adjusted_score, timestamp) AS adjusted_score
+             FROM clif_logs.triage_scores
+             WHERE timestamp >= now() - INTERVAL 25 HOUR
+             GROUP BY event_id
+           ) AS ts ON ts.event_id = se.event_id
+           WHERE se.severity >= 2
+             AND se.timestamp >= now() - INTERVAL 24 HOUR
+           ORDER BY se.timestamp DESC
            LIMIT 100`
         ),
       ]);

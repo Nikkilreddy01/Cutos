@@ -14,7 +14,7 @@ export async function GET(request: Request) {
 
   try {
     const data = await cached("threat-intel:dashboard", 15_000, async () => {
-      const [mitreStats, topIOCs, recentAttacks] = await Promise.allSettled([
+      const [mitreStats, topIOCs, recentAttacks, iocTable] = await Promise.allSettled([
         // MITRE technique distribution from security_events
         queryClickHouse<{
           technique: string;
@@ -71,6 +71,36 @@ export async function GET(request: Request) {
            ORDER BY hour DESC
            LIMIT 50`
         ),
+        // Detailed IOCs for table view (IPs + hostnames)
+        queryClickHouse<{
+          indicator: string;
+          ioc_type: string;
+          source_type: string;
+          technique: string;
+          tactic: string;
+          cnt: string;
+          max_sev: number;
+          first_seen: string;
+          last_seen: string;
+        }>(
+          `SELECT
+             IPv4NumToString(toUInt32(ip_address)) AS indicator,
+             'IPv4' AS ioc_type,
+             source AS source_type,
+             mitre_technique AS technique,
+             mitre_tactic AS tactic,
+             count() AS cnt,
+             max(severity) AS max_sev,
+             min(timestamp) AS first_seen,
+             max(timestamp) AS last_seen
+           FROM clif_logs.security_events
+           WHERE severity >= 2
+             AND ip_address != toIPv4('0.0.0.0')
+             AND timestamp >= now() - INTERVAL 24 HOUR
+           GROUP BY ip_address, source, mitre_technique, mitre_tactic
+           ORDER BY cnt DESC
+           LIMIT 30`
+        ),
       ]);
 
       return {
@@ -98,6 +128,20 @@ export async function GET(request: Request) {
                 hour: r.hour,
                 technique: r.technique,
                 count: Number(r.cnt),
+              }))
+            : [],
+        iocTable:
+          iocTable.status === "fulfilled"
+            ? iocTable.value.data.map((r) => ({
+                indicator: r.indicator,
+                type: r.ioc_type,
+                source: r.source_type,
+                technique: r.technique,
+                tactic: r.tactic,
+                hits: Number(r.cnt),
+                maxSeverity: r.max_sev,
+                firstSeen: r.first_seen,
+                lastSeen: r.last_seen,
               }))
             : [],
       };

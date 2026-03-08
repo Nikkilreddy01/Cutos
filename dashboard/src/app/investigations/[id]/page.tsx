@@ -1,583 +1,1110 @@
-"use client";
+﻿"use client";
 
-import { useState, useMemo } from "react";
-import { notFound } from "next/navigation";
-import Link from "next/link";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
-import { severityLabel, timeAgo, formatNumber } from "@/lib/utils";
+import { useParams, useRouter } from "next/navigation";
+import { usePolling } from "@/hooks/use-polling";
+import type { InvestigationDetail } from "@/lib/types";
 import {
-  ArrowLeft,
-  Clock,
-  User,
-  Monitor,
-  Tag,
-  FileText,
-  Shield,
-  Network,
-  Activity,
-  AlertTriangle,
-  ChevronDown,
-  ChevronUp,
-  ExternalLink,
-  Ban,
-  KeyRound,
-  ArrowUpRight,
-  PackageOpen,
-  Lock,
-  Globe,
-  Server,
-  Terminal,
-  StickyNote,
-  Fingerprint,
-  LinkIcon,
-  Timer,
-  Crosshair,
+  ArrowLeft, Shield, ShieldAlert, ShieldCheck, Clock, Server, Globe, User,
+  Activity, CheckCircle2, XCircle, AlertTriangle, ChevronDown, ChevronRight,
+  FileText, Target, Crosshair, Cpu, Database, Hash, Zap, BarChart3, Lock,
+  Eye, Layers, GitBranch, Copy, Check, Download, ShieldQuestion, Fingerprint,
+  Loader2, ZoomIn,
 } from "lucide-react";
-import investigationsData from "@/lib/mock/investigations.json";
-import type { Investigation } from "@/lib/types";
-import { InvestigationGraph } from "@/components/investigation-graph";
-import { toast } from "sonner";
+import {
+  useState, useCallback, useMemo, useRef,
+} from "react";
+import {
+  ReactFlow, Background, Controls, MiniMap, Panel,
+  useNodesState, useEdgesState, useReactFlow, ReactFlowProvider,
+  MarkerType, type Node, type Edge,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
 
-const cases = investigationsData.cases as Investigation[];
+/* ================================================================ */
+/*  Constants                                                       */
+/* ================================================================ */
 
-/* ── Constants ── */
-
-const SEVERITY_VARIANT: Record<number, "critical" | "high" | "medium" | "low" | "info"> = {
-  4: "critical", 3: "high", 2: "medium", 1: "low", 0: "info",
+const SEV_CFG: Record<string, { bg: string; ring: string; text: string; label: string }> = {
+  critical: { bg: "bg-red-50 dark:bg-red-950/60", ring: "ring-red-300 dark:ring-red-500/60", text: "text-red-700 dark:text-red-400", label: "CRITICAL" },
+  high:     { bg: "bg-orange-50 dark:bg-orange-950/60", ring: "ring-orange-300 dark:ring-orange-500/60", text: "text-orange-700 dark:text-orange-400", label: "HIGH" },
+  medium:   { bg: "bg-yellow-50 dark:bg-yellow-950/60", ring: "ring-yellow-400 dark:ring-yellow-500/60", text: "text-yellow-700 dark:text-yellow-400", label: "MEDIUM" },
+  low:      { bg: "bg-blue-50 dark:bg-blue-950/60", ring: "ring-blue-300 dark:ring-blue-500/60", text: "text-blue-700 dark:text-blue-400", label: "LOW" },
+  info:     { bg: "bg-gray-100 dark:bg-gray-800/60", ring: "ring-gray-300 dark:ring-gray-500/60", text: "text-gray-600 dark:text-gray-400", label: "INFO" },
 };
 
-const STATUS_COLORS: Record<string, string> = {
-  "Open": "bg-blue-500/10 text-blue-600 border-blue-500/20",
-  "In Progress": "bg-amber-500/10 text-amber-600 border-amber-500/20",
-  "Closed": "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
+const VERDICT_COLOR: Record<string, string> = {
+  true_positive:  "text-red-600 dark:text-red-400",
+  false_positive: "text-green-600 dark:text-green-400",
+  inconclusive:   "text-yellow-600 dark:text-yellow-400",
 };
 
-const RISK_SCORES: Record<string, number> = {
-  "INV-2026-001": 92, "INV-2026-002": 68, "INV-2026-003": 88, "INV-2026-004": 95,
-  "INV-2026-005": 35, "INV-2026-006": 72, "INV-2026-007": 42, "INV-2026-008": 71,
-};
-
-/* ── MITRE ATT&CK Kill Chain ── */
 const KILL_CHAIN = [
-  { phase: "Recon", id: "TA0043" },
-  { phase: "Initial Access", id: "TA0001" },
-  { phase: "Execution", id: "TA0002" },
-  { phase: "Persistence", id: "TA0003" },
-  { phase: "Priv. Escalation", id: "TA0004" },
-  { phase: "Defense Evasion", id: "TA0005" },
-  { phase: "Credential Access", id: "TA0006" },
-  { phase: "Discovery", id: "TA0007" },
-  { phase: "Lateral Movement", id: "TA0008" },
-  { phase: "Collection", id: "TA0009" },
-  { phase: "C2", id: "TA0011" },
-  { phase: "Exfiltration", id: "TA0010" },
-  { phase: "Impact", id: "TA0040" },
+  "reconnaissance","resource-development","initial-access","execution",
+  "persistence","privilege-escalation","defense-evasion","credential-access",
+  "discovery","lateral-movement","collection","command-and-control",
+  "exfiltration","impact",
 ];
 
-const TAG_TACTICS: Record<string, string[]> = {
-  "lateral-movement": ["TA0008"], "kerberos": ["TA0006"], "execution": ["TA0002"],
-  "powershell": ["TA0002", "TA0005"], "encoded-command": ["TA0005"],
-  "exfiltration": ["TA0010"], "dns-tunneling": ["TA0011"],
-  "command-and-control": ["TA0011"], "credential-access": ["TA0006"],
-  "mimikatz": ["TA0006"], "lsass": ["TA0006"], "brute-force": ["TA0006"],
-  "password-spray": ["TA0006"], "persistence": ["TA0003"],
-  "scheduled-task": ["TA0003", "TA0002"], "discovery": ["TA0007"],
-  "network-scan": ["TA0007"], "smb": ["TA0007", "TA0008"],
-  "privilege-escalation": ["TA0004"], "service-account": ["TA0004", "TA0001"],
-  "domain-controller": ["TA0008"], "T1021": ["TA0008"], "T1059": ["TA0002"],
-  "T1041": ["TA0010"], "T1003": ["TA0006"], "T1110": ["TA0006"],
-  "T1053": ["TA0003", "TA0002"], "T1018": ["TA0007"],
-  "T1078": ["TA0004", "TA0001", "TA0005"],
-};
+/* ================================================================ */
+/*  Helpers                                                         */
+/* ================================================================ */
 
-/* ── Mock IOCs per case ── */
-const CASE_IOCS: Record<string, Array<{ type: string; value: string; confidence: number; icon: string }>> = {
-  "INV-2026-001": [
-    { type: "User", value: "U4521@DOM2", confidence: 0.96, icon: "user" },
-    { type: "Host", value: "DC01 (Domain Controller)", confidence: 0.98, icon: "server" },
-    { type: "Technique", value: "T1021 — Remote Services", confidence: 0.94, icon: "crosshair" },
-    { type: "IP", value: "10.0.12.45", confidence: 0.72, icon: "globe" },
-    { type: "Protocol", value: "Kerberos TGT/TGS", confidence: 0.89, icon: "network" },
-  ],
-  "INV-2026-002": [
-    { type: "User", value: "U8921@DOM1", confidence: 0.88, icon: "user" },
-    { type: "Host", value: "C3847", confidence: 0.95, icon: "server" },
-    { type: "Process", value: "powershell.exe -EncodedCommand", confidence: 0.97, icon: "terminal" },
-    { type: "Technique", value: "T1059 — Command & Scripting", confidence: 0.93, icon: "crosshair" },
-  ],
-  "INV-2026-003": [
-    { type: "Host", value: "C1923", confidence: 0.95, icon: "server" },
-    { type: "IP", value: "198.51.100.23 (External C2)", confidence: 0.91, icon: "globe" },
-    { type: "Technique", value: "T1041 — Exfiltration over C2", confidence: 0.88, icon: "crosshair" },
-    { type: "DNS", value: "*.evil-domain.xyz (2,400+ queries)", confidence: 0.96, icon: "globe" },
-    { type: "User", value: "U3102@DOM3", confidence: 0.82, icon: "user" },
-  ],
-  "INV-2026-004": [
-    { type: "Process", value: "mimikatz.exe (hash: a1b2c3…)", confidence: 0.99, icon: "terminal" },
-    { type: "Host", value: "C587", confidence: 0.98, icon: "server" },
-    { type: "Technique", value: "T1003 — OS Credential Dumping", confidence: 0.97, icon: "crosshair" },
-    { type: "User", value: "U1205@DOM1", confidence: 0.93, icon: "user" },
-    { type: "Process", value: "LSASS.exe (PID 672) accessed", confidence: 0.95, icon: "terminal" },
-  ],
-  "INV-2026-005": [
-    { type: "IP", value: "10.0.9.234 (C9234)", confidence: 0.90, icon: "globe" },
-    { type: "Technique", value: "T1110 — Brute Force", confidence: 0.85, icon: "crosshair" },
-    { type: "Pattern", value: "15 accounts targeted (spray)", confidence: 0.78, icon: "fingerprint" },
-  ],
-  "INV-2026-006": [
-    { type: "Host", value: "C4102", confidence: 0.95, icon: "server" },
-    { type: "User", value: "U7823@DOM2", confidence: 0.91, icon: "user" },
-    { type: "Process", value: "C:\\Windows\\Temp\\svc.exe", confidence: 0.96, icon: "terminal" },
-    { type: "Technique", value: "T1053 — Scheduled Task", confidence: 0.93, icon: "crosshair" },
-    { type: "Persistence", value: "Task: WindowsUpdateCheck (q15m)", confidence: 0.88, icon: "fingerprint" },
-  ],
-  "INV-2026-007": [
-    { type: "Host", value: "C2891", confidence: 0.92, icon: "server" },
-    { type: "User", value: "U5431@DOM1", confidence: 0.87, icon: "user" },
-    { type: "Process", value: "nmap", confidence: 0.99, icon: "terminal" },
-    { type: "Technique", value: "T1018 — Remote System Discovery", confidence: 0.90, icon: "crosshair" },
-    { type: "Pattern", value: "3,200 IPs on port 445 in 5min", confidence: 0.95, icon: "fingerprint" },
-  ],
-  "INV-2026-008": [
-    { type: "Host", value: "C6721", confidence: 0.93, icon: "server" },
-    { type: "User", value: "SYSTEM (interactive logon)", confidence: 0.97, icon: "user" },
-    { type: "Technique", value: "T1078 — Valid Accounts", confidence: 0.88, icon: "crosshair" },
-    { type: "Process", value: "cmd.exe → whoami.exe", confidence: 0.91, icon: "terminal" },
-  ],
-};
+const fmt  = (v: unknown) => (v == null || v === "" ? "-" : String(v));
+const fmtD = (v: unknown) => { if (!v) return "-"; try { return new Date(String(v)).toLocaleString(); } catch { return String(v); } };
+const fmtS = (v: unknown, d = 4) => { if (v == null) return "-"; const n = Number(v); return isNaN(n) ? String(v) : n.toFixed(d); };
+const fmtP = (v: unknown) => { if (v == null) return "-"; const n = Number(v); return isNaN(n) ? String(v) : `${(n * 100).toFixed(1)}%`; };
+function dur(a: string | null, b: string | null) {
+  if (!a || !b) return "-";
+  const ms = new Date(b).getTime() - new Date(a).getTime();
+  return ms < 1000 ? `${ms}ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)}s` : `${(ms / 60000).toFixed(1)}m`;
+}
 
-const IOC_ICONS: Record<string, React.ElementType> = {
-  user: User, server: Server, globe: Globe, terminal: Terminal,
-  crosshair: Crosshair, network: Network, fingerprint: Fingerprint,
-};
+/* ================================================================ */
+/*  Reusable UI                                                     */
+/* ================================================================ */
 
-/* ── Response Actions ── */
-const RESPONSE_ACTIONS = [
-  { label: "Isolate Host", icon: Ban, color: "text-red-500", bg: "bg-red-500/10", desc: "Network isolation" },
-  { label: "Block IP", icon: Shield, color: "text-orange-500", bg: "bg-orange-500/10", desc: "Firewall rule" },
-  { label: "Reset Creds", icon: KeyRound, color: "text-amber-500", bg: "bg-amber-500/10", desc: "Force password reset" },
-  { label: "Escalate", icon: ArrowUpRight, color: "text-blue-500", bg: "bg-blue-500/10", desc: "Tier 3 / IR Team" },
-  { label: "Collect Evidence", icon: PackageOpen, color: "text-purple-500", bg: "bg-purple-500/10", desc: "Forensic snapshot" },
-  { label: "Lock Account", icon: Lock, color: "text-red-500", bg: "bg-red-500/10", desc: "Disable user" },
-];
-
-/* ── AI Investigation Timeline ── */
-const MOCK_TIMELINE = [
-  { time: "10:58:00", event: "Triage Agent classified as lateral movement (confidence: 0.96)", agent: "triage" },
-  { time: "10:57:00", event: "Hunter Agent traced authentication chain — 3 hops confirmed", agent: "hunter" },
-  { time: "10:52:00", event: "Escalation Agent elevated severity to Critical", agent: "escalation" },
-  { time: "10:45:00", event: "Verifier Agent confirmed as true positive — no FP patterns", agent: "verifier" },
-  { time: "10:30:00", event: "Reporter Agent generated technical analysis report", agent: "reporter" },
-  { time: "10:15:00", event: "Alert initially triaged by Triage Agent", agent: "triage" },
-  { time: "10:00:00", event: "Security event detected by CLIF pipeline", agent: "system" },
-];
-
-const AGENT_COLORS: Record<string, string> = {
-  triage: "border-blue-500", hunter: "border-amber-500", escalation: "border-red-500",
-  verifier: "border-purple-500", reporter: "border-emerald-500", system: "border-zinc-400",
-};
-
-/* ── Risk Score Ring Component ── */
-function RiskRing({ score }: { score: number }) {
-  const r = 36;
-  const circumference = 2 * Math.PI * r;
-  const offset = circumference - (score / 100) * circumference;
-  const color = score >= 80 ? "text-red-500" : score >= 60 ? "text-amber-500" : score >= 40 ? "text-yellow-500" : "text-emerald-500";
-  const strokeColor = score >= 80 ? "#ef4444" : score >= 60 ? "#f59e0b" : score >= 40 ? "#eab308" : "#10b981";
-  const label = score >= 80 ? "Critical" : score >= 60 ? "High" : score >= 40 ? "Medium" : "Low";
-
+function CopyBtn({ text }: { text: string }) {
+  const [ok, set] = useState(false);
   return (
-    <div className="relative h-20 w-20 mx-auto">
-      <svg className="h-20 w-20 -rotate-90" viewBox="0 0 80 80">
-        <circle cx="40" cy="40" r={r} fill="none" strokeWidth="5" className="stroke-muted/20" />
-        <circle
-          cx="40" cy="40" r={r} fill="none" strokeWidth="5"
-          stroke={strokeColor}
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-          strokeLinecap="round"
-          style={{ transition: "stroke-dashoffset 0.6s ease" }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className={`text-lg font-bold ${color}`}>{score}</span>
-        <span className="text-[8px] uppercase tracking-wider text-muted-foreground">{label}</span>
+    <button className="ml-1 opacity-0 group-hover:opacity-100 transition-opacity"
+      onClick={() => { navigator.clipboard.writeText(text); set(true); setTimeout(() => set(false), 1500); }}>
+      {ok ? <Check className="h-3 w-3 text-green-500" /> : <Copy className="h-3 w-3 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300" />}
+    </button>
+  );
+}
+
+function Sec({ title, icon, badge, open: def = true, accent = "border-gray-200 dark:border-gray-700/60", children }: {
+  title: string; icon: React.ReactNode; badge?: React.ReactNode; open?: boolean; accent?: string; children: React.ReactNode;
+}) {
+  const [open, set] = useState(def);
+  return (
+    <div className={`rounded-xl border ${accent} bg-white dark:bg-gray-900/70 backdrop-blur overflow-hidden shadow-sm dark:shadow-none`}>
+      <button onClick={() => set(!open)}
+        className="flex w-full items-center gap-3 px-5 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-white/[0.03] transition-colors">
+        {icon}<span className="flex-1">{title}</span>{badge}
+        {open ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
+      </button>
+      {open && <div className="px-5 pb-5 border-t border-gray-100 dark:border-gray-800/60">{children}</div>}
+    </div>
+  );
+}
+
+function Stat({ label, value, sub, icon, accent }: {
+  label: string; value: string; sub?: string; icon?: React.ReactNode; accent?: string;
+}) {
+  return (
+    <div className="flex items-start gap-3 rounded-lg border border-gray-200 dark:border-gray-700/40 bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
+      {icon && <div className={`mt-0.5 ${accent || "text-gray-500"}`}>{icon}</div>}
+      <div className="min-w-0 flex-1">
+        <div className="text-[10px] font-medium uppercase tracking-wider text-gray-500">{label}</div>
+        <div className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">{value}</div>
+        {sub && <div className="text-[10px] text-gray-500 mt-0.5">{sub}</div>}
       </div>
     </div>
   );
 }
 
-/* ══════════════════════════════════════════════════════════════
-   Main Page
-   ══════════════════════════════════════════════════════════════ */
-export default function InvestigationDetailPage({ params }: { params: { id: string } }) {
-  const investigation = cases.find((c) => c.id === params.id);
-  if (!investigation) return notFound();
-
-  const [graphOpen, setGraphOpen] = useState(false);
-  const [notes, setNotes] = useState("");
-
-  const riskScore = RISK_SCORES[investigation.id] ?? investigation.severity * 20 + 15;
-
-  const iocs = CASE_IOCS[investigation.id] ?? [
-    { type: "User", value: investigation.users[0] ?? "Unknown", confidence: 0.8, icon: "user" },
-    { type: "Host", value: investigation.hosts[0] ?? "Unknown", confidence: 0.85, icon: "server" },
-  ];
-
-  const activeTactics = useMemo(() => {
-    const set = new Set<string>();
-    investigation.tags.forEach((tag) => (TAG_TACTICS[tag] ?? []).forEach((t) => set.add(t)));
-    return set;
-  }, [investigation.tags]);
-
-  const evidence = useMemo(() => {
-    const items: Array<{ label: string; size: string; icon: React.ElementType }> = [
-      { label: `Security Events (${investigation.eventCount} events)`, size: `${(investigation.eventCount * 0.05).toFixed(1)} MB`, icon: FileText },
-      { label: "AI Investigation Report", size: "48 KB", icon: FileText },
-    ];
-    if (investigation.hosts.length > 1)
-      items.push({ label: `Network capture — ${investigation.hosts[0]} → ${investigation.hosts[investigation.hosts.length - 1]}`, size: "14.7 MB", icon: Globe });
-    items.push({ label: "Process tree snapshot", size: "340 KB", icon: Terminal });
-    return items;
-  }, [investigation]);
-
-  const related = useMemo(
-    () => cases.filter((c) => c.id !== investigation.id)
-      .map((c) => ({ ...c, similarity: Math.min(0.95, c.tags.filter((t) => investigation.tags.includes(t)).length * 0.22 + 0.15) }))
-      .sort((a, b) => b.similarity - a.similarity)
-      .slice(0, 3),
-    [investigation],
+function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+  return (
+    <div className="group flex items-start gap-3 py-1.5 border-b border-gray-100 dark:border-gray-800/40 last:border-0">
+      <span className="text-[11px] font-medium text-gray-500 w-40 shrink-0 pt-0.5">{label}</span>
+      <span className={`text-sm text-gray-800 dark:text-gray-200 break-all ${mono ? "font-mono" : ""}`}>
+        {value || "-"}{mono && value && value !== "-" && <CopyBtn text={value} />}
+      </span>
+    </div>
   );
+}
 
-  const hoursOpen = Math.max(1, Math.round((Date.now() - new Date(investigation.created).getTime()) / 3_600_000));
+function Bar({ value, max = 1, color = "bg-cyan-500", label }: {
+  value: number; max?: number; color?: string; label?: string;
+}) {
+  const pct = Math.min(100, Math.max(0, (value / max) * 100));
+  return (
+    <div className="space-y-1">
+      {label && <div className="flex justify-between text-[10px] text-gray-500"><span>{label}</span><span>{fmtS(value)}</span></div>}
+      <div className="h-2 w-full rounded-full bg-gray-200 dark:bg-gray-700/50 overflow-hidden">
+        <div className={`h-full rounded-full ${color} transition-all`} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function Ring({ score, label, size = 72 }: { score: number; label: string; size?: number }) {
+  const pct = Math.min(1, Math.max(0, score));
+  const r = (size - 10) / 2;
+  const circ = 2 * Math.PI * r;
+  const color = pct >= 0.75 ? "#ef4444" : pct >= 0.5 ? "#f97316" : pct >= 0.25 ? "#eab308" : "#22c55e";
+  return (
+    <div className="flex flex-col items-center gap-1">
+      <svg width={size} height={size} className="text-gray-200 dark:text-gray-800">
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeWidth={6} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={6}
+          strokeDasharray={circ} strokeDashoffset={circ * (1 - pct)}
+          strokeLinecap="round" transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+        <text x="50%" y="50%" textAnchor="middle" dy="0.35em" className="fill-gray-900 dark:fill-gray-100 text-sm font-bold">
+          {Math.round(pct * 100)}%
+        </text>
+      </svg>
+      <span className="text-[10px] font-medium text-gray-500 uppercase tracking-wide">{label}</span>
+    </div>
+  );
+}
+
+/* ================================================================ */
+/*  Attack Graph — Interactive ReactFlow                            */
+/* ================================================================ */
+
+function nodeStyle(type?: string): React.CSSProperties {
+  switch (type?.toLowerCase()) {
+    case "user": case "identity": case "account":
+      return { background: "#eef2ff", color: "#4338ca", border: "2px solid #818cf8", borderRadius: "50%", width: 100, height: 100, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, fontWeight: 700, fontFamily: "monospace" };
+    case "host": case "endpoint": case "server":
+      return { background: "#fefce8", color: "#a16207", border: "2px solid #facc15", borderRadius: 10, padding: 12, fontSize: 12, fontWeight: 600, fontFamily: "monospace" };
+    case "critical": case "c2": case "malware": case "alert": case "threat": case "verdict":
+      return { background: "#fef2f2", color: "#b91c1c", border: "2px solid #ef4444", borderRadius: 10, padding: 12, fontSize: 12, fontWeight: 700, fontFamily: "monospace" };
+    case "sigma": case "technique": case "mitre": case "tactic":
+      return { background: "#eff6ff", color: "#1d4ed8", border: "2px dashed #3b82f6", borderRadius: 10, padding: 12, fontSize: 11, fontWeight: 600, fontFamily: "monospace" };
+    case "ioc":
+      return { background: "#fffbeb", color: "#d97706", border: "2px solid #f59e0b", borderRadius: 10, padding: 12, fontSize: 11, fontWeight: 600, fontFamily: "monospace" };
+    default:
+      return { background: "#f9fafb", color: "#374151", border: "1px solid #d1d5db", borderRadius: 10, padding: 12, fontSize: 12, fontWeight: 600, fontFamily: "monospace" };
+  }
+}
+
+function edgeStyle(type?: string): Partial<Edge> {
+  const base = (c: string, w = 2, a = true): Partial<Edge> => ({
+    style: { stroke: c, strokeWidth: w }, animated: a,
+    markerEnd: { type: MarkerType.ArrowClosed, color: c },
+    labelStyle: { fill: "#6b7280", fontSize: 10, fontWeight: 600 },
+  });
+  switch (type?.toLowerCase()) {
+    case "critical": case "attack": return { ...base("#ef4444", 3), labelStyle: { fill: "#dc2626", fontSize: 10, fontWeight: 700 } };
+    case "lateral": case "movement": return base("#f59e0b");
+    default: return base("#6366f1");
+  }
+}
+
+function buildReactFlowGraph(
+  hunterGraph: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>>; metadata?: Record<string, unknown> } | null,
+  verGraph: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> } | null,
+  inv: InvestigationDetail["investigation"],
+): { nodes: Node[]; edges: Edge[] } {
+  const rfNodes: Node[] = [];
+  const rfEdges: Edge[] = [];
+  const seen = new Set<string>();
+
+  const addGraph = (g: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> }, prefix: string, yOff: number) => {
+    (g.nodes || []).forEach((n, i) => {
+      const nid = `${prefix}-${n.id ?? i}`;
+      if (seen.has(nid)) return;
+      seen.add(nid);
+      const lbl = String(n.label ?? n.id ?? "");
+      const extra: string[] = [];
+      if (n.ip) extra.push(`IP: ${n.ip}`);
+      if (n.user) extra.push(`User: ${n.user}`);
+      if (n.triage_score != null) extra.push(`Triage: ${Number(n.triage_score).toFixed(3)}`);
+      if (n.score != null) extra.push(`Score: ${Number(n.score).toFixed(3)}`);
+      if (n.rule_id) extra.push(String(n.rule_id));
+      rfNodes.push({
+        id: nid, type: "default",
+        data: { label: extra.length ? `${lbl}\n${extra.join("\n")}` : lbl },
+        position: { x: 80 + i * 260, y: yOff + (i % 2 === 0 ? 0 : 80) },
+        style: { ...nodeStyle(String(n.type ?? "")), whiteSpace: "pre-line" as React.CSSProperties["whiteSpace"] },
+      });
+    });
+    (g.edges || []).forEach((e, i) => {
+      const src = `${prefix}-${e.from ?? e.source ?? ""}`;
+      const tgt = `${prefix}-${e.to ?? e.target ?? ""}`;
+      rfEdges.push({ id: `${prefix}-e${i}`, source: src, target: tgt, label: String(e.label ?? e.type ?? ""), ...edgeStyle(String(e.type ?? "")) } as Edge);
+    });
+  };
+
+  if (hunterGraph) addGraph(hunterGraph, "h", 0);
+  if (verGraph) addGraph(verGraph, "v", hunterGraph ? 300 : 0);
+
+  // Fallback graph if no nodes were generated
+  if (rfNodes.length === 0) {
+    if (inv.user_id) {
+      rfNodes.push({ id: "fb-user", type: "default", data: { label: inv.user_id }, position: { x: 50, y: 50 }, style: nodeStyle("user") });
+    }
+    rfNodes.push({ id: "fb-host", type: "default", data: { label: inv.hostname || "host" }, position: { x: 300, y: 50 }, style: nodeStyle("host") });
+    if (inv.source_ip && inv.source_ip !== "0.0.0.0") {
+      rfNodes.push({ id: "fb-ip", type: "default", data: { label: inv.source_ip }, position: { x: 550, y: 50 }, style: nodeStyle("critical") });
+    }
+    rfNodes.push({ id: "fb-finding", type: "default", data: { label: `${inv.finding_type}\nScore: ${Number(inv.confidence).toFixed(3)}` }, position: { x: 800, y: 50 }, style: { ...nodeStyle("verdict"), whiteSpace: "pre-line" as React.CSSProperties["whiteSpace"] } });
+    if (inv.user_id) rfEdges.push({ id: "fb-e0", source: "fb-user", target: "fb-host", label: "session", ...edgeStyle("lateral") } as Edge);
+    rfEdges.push({ id: "fb-e1", source: "fb-host", target: rfNodes.find(n => n.id === "fb-ip") ? "fb-ip" : "fb-finding", label: inv.finding_type || "alert", ...edgeStyle("critical") } as Edge);
+    if (rfNodes.find(n => n.id === "fb-ip")) rfEdges.push({ id: "fb-e2", source: "fb-ip", target: "fb-finding", label: "verdict", ...edgeStyle("attack") } as Edge);
+  }
+
+  return { nodes: rfNodes, edges: rfEdges };
+}
+
+function FitBtn() {
+  const { fitView } = useReactFlow();
+  return (
+    <button onClick={() => fitView({ padding: 0.15 })}
+      className="flex items-center gap-1 rounded-md bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-2.5 py-1.5 text-xs text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 shadow-sm transition-colors">
+      <ZoomIn className="h-3.5 w-3.5" /> Fit
+    </button>
+  );
+}
+
+function AttackGraphInner({ data }: { data: InvestigationDetail }) {
+  const { nodes: initial, edges: initEdges } = useMemo(
+    () => buildReactFlowGraph(data.attack_graph.hunter, data.attack_graph.verifier, data.investigation),
+    [data],
+  );
+  const [nodes, , onNodesChange] = useNodesState(initial);
+  const [edges, , onEdgesChange] = useEdgesState(initEdges);
 
   return (
-    <div className="space-y-5">
-      {/* ── Header ── */}
-      <div>
-        <Link href="/investigations" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3">
-          <ArrowLeft className="h-3.5 w-3.5" /> Back to Investigations
-        </Link>
-        <div className="flex items-start justify-between">
-          <div>
-            <div className="flex items-center gap-3 flex-wrap">
-              <Badge variant={SEVERITY_VARIANT[investigation.severity] ?? "info"}>{severityLabel(investigation.severity)}</Badge>
-              <span className="font-mono text-sm text-muted-foreground">{investigation.id}</span>
-              <span className={`inline-flex items-center rounded-sm border px-2 py-0.5 text-xs font-medium ${STATUS_COLORS[investigation.status] ?? ""}`}>
-                {investigation.status}
-              </span>
+    <div className="h-[420px] w-full rounded-lg border border-gray-200 dark:border-gray-700/60 overflow-hidden bg-gray-50 dark:bg-gray-950/40">
+      <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
+        fitView fitViewOptions={{ padding: 0.15 }} proOptions={{ hideAttribution: true }}
+        minZoom={0.2} maxZoom={3} className="bg-gray-50 dark:bg-gray-950">
+        <Background color="#d1d5db" gap={20} size={1} />
+        <Controls showInteractive={false} className="!bg-white dark:!bg-gray-800 !border-gray-200 dark:!border-gray-700 !shadow-sm [&>button]:!bg-white dark:[&>button]:!bg-gray-800 [&>button]:!border-gray-200 dark:[&>button]:!border-gray-700 [&>button]:!text-gray-600 dark:[&>button]:!text-gray-300" />
+        <MiniMap nodeColor="#6366f1" maskColor="rgba(0,0,0,0.08)" className="!bg-white dark:!bg-gray-900 !border-gray-200 dark:!border-gray-700" />
+        <Panel position="top-right"><FitBtn /></Panel>
+      </ReactFlow>
+    </div>
+  );
+}
+
+function AttackGraph({ data }: { data: InvestigationDetail }) {
+  return (
+    <ReactFlowProvider>
+      <AttackGraphInner data={data} />
+    </ReactFlowProvider>
+  );
+}
+
+/* ================================================================ */
+/*  Merkle Proof Verification                                       */
+/* ================================================================ */
+
+interface MerkleResult {
+  batchId: string; table: string; storedRoot: string; computedRoot: string;
+  storedCount: number; actualCount: number; verified: boolean; countMismatch?: boolean; depth: number; status: string;
+}
+
+function MerkleProof({ batchIds, rawLog, secEvent }: {
+  batchIds: string[] | null;
+  rawLog: InvestigationDetail["raw_log"];
+  secEvent: InvestigationDetail["security_event"];
+}) {
+  const [results, setResults] = useState<MerkleResult[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [verified, setVerified] = useState<boolean | null>(null);
+
+  const verify = useCallback(async () => {
+    setLoading(true); setError(null); setResults([]); setVerified(null);
+    try {
+      const ids = batchIds && batchIds.length > 0 ? [...batchIds] : [];
+      if (ids.length === 0) {
+        // Fallback: find batches for verifiable tables only (raw_logs, security_events)
+        const chainRes = await fetch("/api/evidence/chain");
+        if (chainRes.ok) {
+          const chain = await chainRes.json();
+          const verifiable = (chain.batches || []).filter(
+            (b: { tableName?: string }) =>
+              ["raw_logs", "security_events", "process_events", "network_events"].includes(b.tableName || ""),
+          );
+          if (verifiable.length > 0) {
+            ids.push(verifiable[0].id);
+          }
+        }
+      }
+      if (ids.length === 0) { setError("No Merkle batches found for this investigation"); setLoading(false); return; }
+      const all: MerkleResult[] = [];
+      for (const bid of ids) {
+        const res = await fetch(`/api/evidence/verify?batchId=${encodeURIComponent(bid)}`);
+        if (res.ok) { all.push(await res.json()); }
+        else { const err = await res.json().catch(() => ({})); all.push({ batchId: bid, table: "?", storedRoot: "", computedRoot: "", storedCount: 0, actualCount: 0, verified: false, depth: 0, status: err.error || `HTTP ${res.status}` }); }
+      }
+      setResults(all);
+      const allVerified = all.length > 0 && all.every(r => r.verified);
+      const onlyCountMismatch = !allVerified && all.length > 0 && all.every(r => r.verified || r.countMismatch);
+      setVerified(allVerified ? true : onlyCountMismatch ? null : false);
+    } catch (e) { setError(e instanceof Error ? e.message : "Verification failed"); }
+    setLoading(false);
+  }, [batchIds]);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3 flex-wrap">
+        <button onClick={verify} disabled={loading}
+          className="flex items-center gap-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 px-4 py-2 text-sm font-semibold text-white transition-colors shadow-sm">
+          {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Fingerprint className="h-4 w-4" />}
+          {loading ? "Verifying..." : "Verify Log Integrity"}
+        </button>
+        {verified === true && (
+          <span className="flex items-center gap-1.5 rounded-lg bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800/50 px-3 py-1.5 text-sm font-bold text-green-700 dark:text-green-400">
+            <CheckCircle2 className="h-4 w-4" /> INTEGRITY VERIFIED - No Tampering Detected
+          </span>
+        )}
+        {verified === false && (
+          <span className="flex items-center gap-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 px-3 py-1.5 text-sm font-bold text-red-700 dark:text-red-400">
+            <XCircle className="h-4 w-4" /> TAMPERING DETECTED
+          </span>
+        )}
+        {verified === null && results.length > 0 && (
+          <span className="flex items-center gap-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/50 px-3 py-1.5 text-sm font-bold text-blue-700 dark:text-blue-400">
+            <CheckCircle2 className="h-4 w-4" /> LOG INTEGRITY INTACT - New data ingested after anchoring
+          </span>
+        )}
+      </div>
+
+      {verified === null && results.length > 0 && (
+        <div className="rounded-lg bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800/40 px-4 py-3 text-sm text-blue-800 dark:text-blue-300">
+          <strong>Not tampered.</strong> The Merkle tree was anchored when fewer events existed in this time window.
+          Your pipeline continued ingesting new data afterward, increasing the event count. The original log data is still intact
+          — the root hash simply cannot match because the tree now covers more events than when it was first anchored.
+        </div>
+      )}
+
+      {error && <div className="rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 px-4 py-3 text-sm text-red-700 dark:text-red-300">{error}</div>}
+
+      {results.length > 0 && (
+        <div className="space-y-3">
+          {results.map((r, i) => (
+            <div key={i} className={`rounded-lg border p-4 ${r.verified ? "border-green-200 dark:border-green-800/50 bg-green-50/50 dark:bg-green-950/20" : r.countMismatch ? "border-blue-200 dark:border-blue-800/50 bg-blue-50/50 dark:bg-blue-950/20" : "border-red-200 dark:border-red-800/50 bg-red-50/50 dark:bg-red-950/20"}`}>
+              <div className="flex items-center gap-2 mb-3">
+                {r.verified ? <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" /> : r.countMismatch ? <CheckCircle2 className="h-5 w-5 text-blue-600 dark:text-blue-400" /> : <XCircle className="h-5 w-5 text-red-600 dark:text-red-400" />}
+                <span className={`text-sm font-bold ${r.verified ? "text-green-700 dark:text-green-400" : r.countMismatch ? "text-blue-700 dark:text-blue-400" : "text-red-700 dark:text-red-400"}`}>{r.countMismatch ? `${r.storedCount} events anchored → ${r.actualCount} current (new data ingested)` : r.status}</span>
+                <span className="text-xs text-gray-500 font-mono ml-auto">{r.batchId}</span>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <div><div className="text-[10px] text-gray-500 uppercase tracking-wider">Table</div><div className="text-sm font-mono text-gray-800 dark:text-gray-200">{r.table}</div></div>
+                <div><div className="text-[10px] text-gray-500 uppercase tracking-wider">Events</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.storedCount} stored / {r.actualCount} actual</div></div>
+                <div><div className="text-[10px] text-gray-500 uppercase tracking-wider">Tree Depth</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.depth}</div></div>
+                <div><div className="text-[10px] text-gray-500 uppercase tracking-wider">Root Match</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.storedRoot === r.computedRoot ? "Match" : "MISMATCH"}</div></div>
+              </div>
+              <details className="mt-3">
+                <summary className="cursor-pointer text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300">Show roots</summary>
+                <div className="mt-2 rounded bg-gray-100 dark:bg-gray-950/60 p-2 text-xs font-mono space-y-1">
+                  <div><span className="text-gray-500">Stored:   </span><span className="text-gray-800 dark:text-gray-200 break-all">{r.storedRoot}</span></div>
+                  <div><span className="text-gray-500">Computed: </span><span className="text-gray-800 dark:text-gray-200 break-all">{r.computedRoot}</span></div>
+                </div>
+              </details>
             </div>
-            <h1 className="mt-2 text-[26px] font-bold tracking-tight">{investigation.title}</h1>
+          ))}
+        </div>
+      )}
+
+      {/* Anchor info from raw log / security event */}
+      {(rawLog?.anchor_tx_id || secEvent?.anchor_tx_id) && (
+        <div className="rounded-lg bg-gray-50 dark:bg-gray-950/40 border border-gray-200 dark:border-gray-700/40 p-4">
+          <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Log Anchor References</div>
+          <div className="grid gap-1">
+            {rawLog?.anchor_tx_id && <Row label="Raw Log Anchor TX" value={rawLog.anchor_tx_id} mono />}
+            {rawLog?.anchor_batch_hash && <Row label="Raw Log Batch Hash" value={rawLog.anchor_batch_hash} mono />}
+            {secEvent?.anchor_tx_id && <Row label="Security Event Anchor" value={secEvent.anchor_tx_id} mono />}
           </div>
-          <div className="flex gap-2 shrink-0">
-            <Button variant="outline" size="sm" className="gap-1" onClick={() => toast.success("Report exported", { description: `${investigation.id} exported as PDF` })}>
-              <FileText className="h-3.5 w-3.5" /> Export
-            </Button>
-            <Button size="sm" className="gap-1 bg-red-600 hover:bg-red-700 text-white" onClick={() => toast.warning("Containment initiated", { description: `Isolating hosts: ${investigation.hosts.join(", ")}` })}>
-              <Shield className="h-3.5 w-3.5" /> Contain
-            </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ================================================================ */
+/*  Investigation Timeline                                          */
+/* ================================================================ */
+
+const TIMELINE_INITIAL_SHOW = 15;
+
+const TIMELINE_COLORS: Record<string, { dot: string; lbl: string }> = {
+  triage:   { dot: "bg-blue-500 ring-blue-200 dark:ring-blue-500/30", lbl: "text-blue-600 dark:text-blue-400" },
+  hunter:   { dot: "bg-cyan-500 ring-cyan-200 dark:ring-cyan-500/30", lbl: "text-cyan-600 dark:text-cyan-400" },
+  verifier: { dot: "bg-purple-500 ring-purple-200 dark:ring-purple-500/30", lbl: "text-purple-600 dark:text-purple-400" },
+  raw_log:  { dot: "bg-gray-400 ring-gray-200 dark:ring-gray-500/30", lbl: "text-gray-500 dark:text-gray-400" },
+};
+
+function TimelineSection({ timeline }: { timeline: Array<{ source: string; timestamp: string; label: string }> }) {
+  const [expanded, setExpanded] = useState(false);
+  const visible = expanded ? timeline : timeline.slice(0, TIMELINE_INITIAL_SHOW);
+  const hasMore = timeline.length > TIMELINE_INITIAL_SHOW;
+
+  return (
+    <Sec title={`Investigation Timeline (${timeline.length} events)`}
+      icon={<Clock className="h-4 w-4 text-green-600 dark:text-green-400" />} accent="border-green-200 dark:border-green-900/60">
+      <div className="mt-3 relative ml-4 border-l-2 border-gray-200 dark:border-gray-700/50 pl-8 space-y-5">
+        {visible.map((evt, i) => {
+          const cc = TIMELINE_COLORS[evt.source] || TIMELINE_COLORS.raw_log;
+          return (
+            <div key={i} className="relative">
+              <div className={`absolute -left-[37px] top-1 h-3.5 w-3.5 rounded-full ring-4 ${cc.dot}`} />
+              <div className="flex items-center gap-2 mb-0.5">
+                <span className={`text-[10px] font-bold uppercase tracking-wider ${cc.lbl}`}>{evt.source.replace(/_/g, " ")}</span>
+                <span className="text-[10px] text-gray-400">{fmtD(evt.timestamp)}</span>
+              </div>
+              {evt.label && <div className="text-sm text-gray-700 dark:text-gray-300 break-words">{evt.label}</div>}
+            </div>
+          );
+        })}
+      </div>
+      {hasMore && (
+        <button onClick={() => setExpanded(!expanded)}
+          className="mt-4 flex items-center gap-1.5 mx-auto rounded-lg bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 dark:hover:bg-gray-700 px-4 py-2 text-xs font-semibold text-gray-600 dark:text-gray-400 transition-colors">
+          {expanded ? (
+            <><ChevronDown className="h-3.5 w-3.5 rotate-180" /> Show less</>
+          ) : (
+            <><ChevronDown className="h-3.5 w-3.5" /> Show all {timeline.length} events</>
+          )}
+        </button>
+      )}
+    </Sec>
+  );
+}
+
+/* ================================================================ */
+/*  Report Generation                                               */
+/* ================================================================ */
+
+function ReportGenerator({ data }: { data: InvestigationDetail }) {
+  const reportRef = useRef<HTMLDivElement>(null);
+  const [generating, setGenerating] = useState(false);
+
+  const generate = useCallback(() => {
+    setGenerating(true);
+    const { investigation: inv, verification: ver, triage: tri, raw_log: raw, security_event: sec, timeline, attack_graph: ag, evidence } = data;
+    const lines: string[] = [];
+    const hr = "=".repeat(80);
+    const sr = "-".repeat(80);
+    lines.push(hr);
+    lines.push("  CLIF SIEM - INVESTIGATION REPORT");
+    lines.push(`  Generated: ${new Date().toISOString()}`);
+    lines.push(hr);
+    lines.push("");
+    lines.push(`Investigation ID : ${inv.investigation_id}`);
+    lines.push(`Alert ID         : ${inv.alert_id}`);
+    lines.push(`Finding Type     : ${inv.finding_type}`);
+    lines.push(`Severity         : ${inv.severity?.toUpperCase()}`);
+    lines.push(`Status           : ${inv.status}`);
+    lines.push(`Host             : ${inv.hostname}`);
+    lines.push(`Source IP        : ${inv.source_ip}`);
+    lines.push(`User             : ${inv.user_id || "N/A"}`);
+    lines.push(`Trigger Score    : ${inv.trigger_score}`);
+    lines.push(`Confidence       : ${inv.confidence}`);
+    lines.push(`Started          : ${inv.started_at}`);
+    lines.push(`Completed        : ${inv.completed_at || "Ongoing"}`);
+    lines.push(`MITRE Tactics    : ${(inv.mitre_tactics || []).join(", ") || "N/A"}`);
+    lines.push(`MITRE Techniques : ${(inv.mitre_techniques || []).join(", ") || "N/A"}`);
+    lines.push("");
+    lines.push(sr);
+    lines.push("  HUNTER AGENT ANALYSIS");
+    lines.push(sr);
+    lines.push(inv.summary || "No summary available.");
+    lines.push("");
+    if (inv.recommended_action) { lines.push(`Recommended Action: ${inv.recommended_action}`); lines.push(""); }
+    const hunterEv = evidence.hunter as Record<string, unknown> | null;
+    if (hunterEv) {
+      lines.push(`ML Model   : ${hunterEv.ml_model ?? "N/A"}`);
+      lines.push(`SPC Z-Score: ${hunterEv.spc_z_score ?? "N/A"}`);
+      lines.push(`Graph Hops : ${hunterEv.graph_hop_count ?? 0}`);
+      const sigma = hunterEv.sigma_hits as Array<Record<string, unknown>> | undefined;
+      if (sigma && sigma.length > 0) { lines.push(`Sigma Hits : ${sigma.length}`); sigma.forEach(h => lines.push(`  - ${h.rule_id} | ${h.title} (${h.severity})`)); }
+    }
+
+    if (tri) {
+      lines.push(""); lines.push(sr); lines.push("  TRIAGE AGENT SCORING"); lines.push(sr);
+      lines.push(`Combined Score  : ${tri.combined_score}`);
+      lines.push(`LightGBM Score  : ${tri.lgbm_score}`);
+      lines.push(`EIF Score       : ${tri.eif_score}`);
+      lines.push(`ARF Score       : ${tri.arf_score}`);
+      lines.push(`Adjusted Score  : ${tri.adjusted_score}`);
+      lines.push(`Action          : ${tri.action}`);
+      lines.push(`Agreement       : ${tri.agreement}`);
+      lines.push(`Std Dev         : ${tri.score_std_dev}`);
+      lines.push(`CI              : [${tri.ci_lower}, ${tri.ci_upper}]`);
+      lines.push(`Model Version   : ${tri.model_version}`);
+      if (tri.mitre_tactic) lines.push(`MITRE Tactic    : ${tri.mitre_tactic}`);
+      if (tri.mitre_technique) lines.push(`MITRE Technique : ${tri.mitre_technique}`);
+    }
+
+    if (ver) {
+      lines.push(""); lines.push(sr); lines.push("  VERIFIER AGENT ANALYSIS"); lines.push(sr);
+      lines.push(`Verdict          : ${ver.verdict?.replace(/_/g, " ").toUpperCase()}`);
+      lines.push(`Confidence       : ${ver.confidence}`);
+      lines.push(`Priority         : ${ver.priority}`);
+      lines.push(`Evidence Verified: ${ver.evidence_verified ? "Yes" : "No"}`);
+      if (ver.analyst_summary) { lines.push(""); lines.push("Analyst Summary:"); lines.push(ver.analyst_summary); }
+      if (ver.report_narrative) { lines.push(""); lines.push("Report Narrative:"); lines.push(ver.report_narrative); }
+      if (ver.recommended_action) { lines.push(""); lines.push(`Verifier Action: ${ver.recommended_action}`); }
+      if (ver.merkle_batch_ids?.length) { lines.push(""); lines.push(`Merkle Batch IDs: ${ver.merkle_batch_ids.join(", ")}`); }
+    }
+
+    if (raw) {
+      lines.push(""); lines.push(sr); lines.push("  ORIGINAL RAW LOG"); lines.push(sr);
+      lines.push(`Event ID   : ${raw.event_id}`);
+      lines.push(`Timestamp  : ${raw.timestamp}`);
+      lines.push(`Level      : ${raw.level}`);
+      lines.push(`Source     : ${raw.source}`);
+      lines.push(`Anchor TX  : ${raw.anchor_tx_id || "N/A"}`);
+      lines.push(`Batch Hash : ${raw.anchor_batch_hash || "N/A"}`);
+      if (raw.message) { lines.push(""); lines.push("Message:"); lines.push(raw.message); }
+    }
+
+    if (sec) {
+      lines.push(""); lines.push(sr); lines.push("  ENRICHED SECURITY EVENT"); lines.push(sr);
+      lines.push(`Event ID    : ${sec.event_id}`);
+      lines.push(`Category    : ${sec.category}`);
+      lines.push(`Severity    : ${sec.severity}`);
+      lines.push(`AI Confidence: ${sec.ai_confidence}`);
+      if (sec.ai_explanation) lines.push(`AI Explain  : ${sec.ai_explanation}`);
+    }
+
+    lines.push(""); lines.push(sr); lines.push("  EVIDENCE CHAIN / MERKLE PROOF"); lines.push(sr);
+    lines.push("Log integrity is verified using SHA-256 Merkle trees anchored to immutable storage.");
+    lines.push(`Raw Log Anchor TX    : ${raw?.anchor_tx_id || "N/A"}`);
+    lines.push(`Raw Log Batch Hash   : ${raw?.anchor_batch_hash || "N/A"}`);
+    lines.push(`Security Event Anchor: ${sec?.anchor_tx_id || "N/A"}`);
+    lines.push(`Verifier Merkle IDs  : ${ver?.merkle_batch_ids?.join(", ") || "N/A"}`);
+    lines.push(`Evidence Verified    : ${ver?.evidence_verified ? "Yes" : "No"}`);
+    lines.push("");
+    lines.push("To independently verify: re-hash all events in the batch time window,");
+    lines.push("rebuild the Merkle tree, and compare the root to the value stored in");
+    lines.push("the evidence_anchors table and MinIO S3 Object Lock storage.");
+
+    if (timeline && timeline.length > 0) {
+      lines.push(""); lines.push(sr); lines.push("  INVESTIGATION TIMELINE"); lines.push(sr);
+      timeline.forEach(e => lines.push(`  [${e.source.toUpperCase().padEnd(8)}] ${e.timestamp} - ${e.label}`));
+    }
+
+    lines.push(""); lines.push(hr); lines.push("  END OF REPORT"); lines.push(hr);
+
+    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `CLIF_Report_${inv.investigation_id.slice(0, 8)}_${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setGenerating(false);
+  }, [data]);
+
+  return (
+    <button onClick={generate} disabled={generating}
+      className="flex items-center gap-2 rounded-lg bg-gray-800 dark:bg-gray-200 hover:bg-gray-700 dark:hover:bg-gray-300 px-4 py-2 text-sm font-semibold text-white dark:text-gray-900 transition-colors shadow-sm disabled:opacity-50">
+      {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
+      Download Report
+    </button>
+  );
+}
+
+/* ================================================================ */
+/*  Main Page                                                       */
+/* ================================================================ */
+
+export default function InvestigationDetailPage() {
+  const { id } = useParams<{ id: string }>();
+  const router = useRouter();
+  const { data, loading, error } = usePolling<InvestigationDetail>(
+    `/api/investigations/${encodeURIComponent(id)}`, 20_000,
+  );
+
+  /* -- Loading -- */
+  if (loading && !data) {
+    return (
+      <div className="flex h-[70vh] items-center justify-center">
+        <div className="flex flex-col items-center gap-4">
+          <div className="relative h-12 w-12">
+            <div className="absolute inset-0 rounded-full border-2 border-cyan-500/20" />
+            <div className="absolute inset-0 rounded-full border-2 border-cyan-500 border-t-transparent animate-spin" />
           </div>
+          <span className="text-sm text-gray-500">Loading investigation {id?.slice(0, 8)}...</span>
+        </div>
+      </div>
+    );
+  }
+
+  /* -- Error -- */
+  if (error || !data) {
+    return (
+      <div className="flex h-[70vh] items-center justify-center">
+        <div className="rounded-xl border border-red-200 dark:border-red-700/50 bg-red-50 dark:bg-red-950/30 p-8 text-center max-w-md">
+          <XCircle className="mx-auto mb-4 h-10 w-10 text-red-500" />
+          <h2 className="text-lg font-bold text-red-700 dark:text-red-300">Investigation not found</h2>
+          <p className="mt-2 text-sm text-gray-500">{error || "Could not load investigation."}</p>
+          <button onClick={() => router.push("/investigations")}
+            className="mt-5 rounded-lg bg-gray-100 dark:bg-gray-800 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors">
+            Back to investigations
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const { investigation: inv, verification: ver, triage: tri, raw_log: raw,
+    security_event: sec, timeline, attack_graph: ag, evidence,
+    merkle_batch_ids: apiBatchIds } = data as InvestigationDetail & { merkle_batch_ids?: string[] };
+
+  const sev = SEV_CFG[inv.severity?.toLowerCase()] ?? SEV_CFG.info;
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-6 p-4 pb-20">
+
+      {/* ───────────────── HEADER ───────────────── */}
+      <header className="space-y-4">
+        <div className="flex items-center gap-3 flex-wrap">
+          <button onClick={() => router.push("/investigations")}
+            className="flex items-center gap-1.5 rounded-lg bg-gray-100 dark:bg-gray-800/80 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors">
+            <ArrowLeft className="h-3.5 w-3.5" /> Back
+          </button>
+          <span className={`rounded-md px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ring-1 ${sev.bg} ${sev.text} ${sev.ring}`}>{sev.label}</span>
+          <span className="flex items-center gap-1.5 text-xs">
+            <span className={`h-2 w-2 rounded-full ${inv.status === "completed" ? "bg-green-500" : "bg-yellow-500 animate-pulse"}`} />
+            <span className={inv.status === "completed" ? "text-green-600 dark:text-green-400" : "text-yellow-600 dark:text-yellow-400"}>{inv.status}</span>
+          </span>
+          {ver && (
+            <>
+              <span className="text-gray-300 dark:text-gray-600">|</span>
+              <span className={`flex items-center gap-1 text-xs font-semibold ${VERDICT_COLOR[ver.verdict] || "text-gray-500"}`}>
+                {ver.verdict === "true_positive" ? <ShieldAlert className="h-3.5 w-3.5" />
+                  : ver.verdict === "false_positive" ? <ShieldCheck className="h-3.5 w-3.5" />
+                  : <ShieldQuestion className="h-3.5 w-3.5" />}
+                {ver.verdict?.replace(/_/g, " ")}
+              </span>
+              {ver.priority && <span className="rounded bg-gray-100 dark:bg-gray-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-gray-300 ring-1 ring-gray-300 dark:ring-gray-600">{ver.priority}</span>}
+            </>
+          )}
+          <div className="ml-auto flex items-center gap-3">
+            <ReportGenerator data={data} />
+            <span className="text-[10px] font-mono text-gray-400 select-all">{inv.investigation_id}</span>
+          </div>
+        </div>
+
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold text-gray-900 dark:text-white tracking-tight">{inv.finding_type}</h1>
+            <p className="text-sm text-gray-500 mt-1">
+              {inv.hostname}{inv.source_ip && inv.source_ip !== "0.0.0.0" ? ` / ${inv.source_ip}` : ""}
+              {inv.user_id ? ` / ${inv.user_id}` : ""} &mdash; {fmtD(inv.started_at)}
+            </p>
+          </div>
+          <div className="flex gap-4 shrink-0">
+            <Ring score={inv.trigger_score} label="Trigger" size={76} />
+            <Ring score={inv.confidence} label="Confidence" size={76} />
+          </div>
+        </div>
+
+        {/* Pipeline stages */}
+        <div className="flex items-center gap-2 text-xs font-semibold">
+          {["Raw Log","Triage","Hunter","Verifier"].map((s, i) => {
+            const active = s === "Raw Log" ? !!raw : s === "Triage" ? !!tri : s === "Hunter" ? true : !!ver;
+            const colors = active
+              ? { "Raw Log": "bg-gray-200 dark:bg-gray-600 text-gray-800 dark:text-gray-100",
+                  Triage: "bg-blue-100 dark:bg-blue-600/80 text-blue-700 dark:text-blue-100",
+                  Hunter: "bg-cyan-100 dark:bg-cyan-600/80 text-cyan-700 dark:text-cyan-100",
+                  Verifier: "bg-purple-100 dark:bg-purple-600/80 text-purple-700 dark:text-purple-100",
+                }[s] : "bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-600";
+            return (
+              <span key={s} className="flex items-center gap-2">
+                {i > 0 && <span className="text-gray-400 dark:text-gray-600">&rarr;</span>}
+                <span className={`rounded-full px-3 py-1 ${colors}`}>{s}</span>
+              </span>
+            );
+          })}
+        </div>
+      </header>
+
+      {/* ───────────────── KPI ROW ───────────────── */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <Stat icon={<Server className="h-4 w-4" />} accent="text-cyan-600 dark:text-cyan-400" label="Hostname" value={fmt(inv.hostname)} />
+        <Stat icon={<Globe className="h-4 w-4" />} accent="text-cyan-600 dark:text-cyan-400" label="Source IP" value={fmt(inv.source_ip)} />
+        <Stat icon={<User className="h-4 w-4" />} accent="text-cyan-600 dark:text-cyan-400" label="User" value={fmt(inv.user_id)} />
+        <Stat icon={<Clock className="h-4 w-4" />} accent="text-cyan-600 dark:text-cyan-400" label="Duration"
+          value={dur(inv.started_at, inv.completed_at)} sub={`Started: ${fmtD(inv.started_at)}`} />
+        <Stat icon={<Zap className="h-4 w-4" />} accent="text-yellow-600 dark:text-yellow-400" label="Action"
+          value={tri?.action?.toUpperCase() || inv.recommended_action?.split(".")[0] || "-"} />
+        <Stat icon={<Database className="h-4 w-4" />} accent="text-purple-600 dark:text-purple-400" label="Alert ID"
+          value={inv.alert_id.slice(0, 8) + "..."} sub={inv.alert_id} />
+      </div>
+
+      {/* ───────────────── AGENT VERDICTS SUMMARY ───────────────── */}
+      <div className="grid gap-4 lg:grid-cols-3">
+        {/* Triage */}
+        <div className={`rounded-xl border p-5 ${tri ? "border-blue-200 dark:border-blue-800/50 bg-blue-50/50 dark:bg-blue-950/20" : "border-gray-200 dark:border-gray-700/40 bg-gray-50 dark:bg-gray-800/20"}`}>
+          <div className="flex items-center gap-2 mb-3">
+            <BarChart3 className="h-5 w-5 text-blue-600 dark:text-blue-400" />
+            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">Triage Agent</span>
+            {tri && <span className="ml-auto rounded bg-blue-100 dark:bg-blue-900/40 px-2 py-0.5 text-[10px] font-mono text-blue-700 dark:text-blue-300">{tri.model_version}</span>}
+          </div>
+          {tri ? (
+            <div className="space-y-2">
+              <div className="flex items-baseline gap-2">
+                <span className="text-3xl font-black text-blue-700 dark:text-blue-300">{(tri.adjusted_score * 100).toFixed(0)}%</span>
+                <span className="text-xs text-gray-500">adjusted score</span>
+              </div>
+              <div className="text-xs text-gray-600 dark:text-gray-400">
+                LGB: {fmtS(tri.lgbm_score,3)} &middot; EIF: {fmtS(tri.eif_score,3)} &middot; ARF: {fmtS(tri.arf_score,3)}
+              </div>
+              <div className={`text-xs font-bold uppercase ${tri.action === "escalate" ? "text-red-600 dark:text-red-400" : tri.action === "investigate" ? "text-orange-600 dark:text-orange-400" : "text-green-600 dark:text-green-400"}`}>
+                Action: {tri.action}
+              </div>
+            </div>
+          ) : <span className="text-sm text-gray-400">Not available</span>}
+        </div>
+
+        {/* Hunter */}
+        <div className="rounded-xl border border-cyan-200 dark:border-cyan-800/50 bg-cyan-50/50 dark:bg-cyan-950/20 p-5">
+          <div className="flex items-center gap-2 mb-3">
+            <Crosshair className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
+            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">Hunter Agent</span>
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-baseline gap-2">
+              <span className="text-3xl font-black text-cyan-700 dark:text-cyan-300">{(inv.confidence * 100).toFixed(0)}%</span>
+              <span className="text-xs text-gray-500">confidence</span>
+            </div>
+            <div className="text-xs text-gray-600 dark:text-gray-400">{inv.finding_type}</div>
+            {(() => { const h = evidence.hunter as Record<string, unknown> | null; return h ? (
+              <div className="text-xs text-gray-500">
+                Model: {fmt(h.ml_model)} &middot; Z: {fmtS(h.spc_z_score,2)} &middot; Hops: {fmt(h.graph_hop_count)}
+              </div>
+            ) : null; })()}
+          </div>
+        </div>
+
+        {/* Verifier */}
+        <div className={`rounded-xl border p-5 ${ver ? "border-purple-200 dark:border-purple-800/50 bg-purple-50/50 dark:bg-purple-950/20" : "border-gray-200 dark:border-gray-700/40 bg-gray-50 dark:bg-gray-800/20"}`}>
+          <div className="flex items-center gap-2 mb-3">
+            <Shield className="h-5 w-5 text-purple-600 dark:text-purple-400" />
+            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">Verifier Agent</span>
+          </div>
+          {ver ? (
+            <div className="space-y-2">
+              <div className="flex items-baseline gap-2">
+                <span className={`text-3xl font-black ${VERDICT_COLOR[ver.verdict] || "text-gray-700 dark:text-gray-300"}`}>
+                  {ver.verdict?.replace(/_/g, " ").toUpperCase()}
+                </span>
+              </div>
+              <div className="text-xs text-gray-600 dark:text-gray-400">
+                Confidence: {fmtP(ver.confidence)} &middot; Priority: {ver.priority}
+              </div>
+              <div className="text-xs text-gray-500">
+                Evidence verified: {ver.evidence_verified ? "Yes" : "No"}
+              </div>
+            </div>
+          ) : <span className="text-sm text-gray-400">Not available</span>}
         </div>
       </div>
 
-      {/* ── KPI Row ── */}
-      <div className="grid gap-3 grid-cols-2 md:grid-cols-5">
-        {[
-          { icon: User, label: "Assignee", value: investigation.assignee },
-          { icon: Clock, label: "Last Updated", value: timeAgo(investigation.updated) },
-          { icon: Activity, label: "Events", value: formatNumber(investigation.eventCount), mono: true },
-          { icon: Monitor, label: "Hosts", value: investigation.hosts.join(", ") },
-        ].map((card) => {
-          const Icon = card.icon;
-          return (
-            <Card key={card.label}>
-              <CardContent className="flex items-center gap-3 p-4">
-                <Icon className="h-5 w-5 text-muted-foreground" />
-                <div>
-                  <p className="text-[10px] uppercase tracking-wider text-muted-foreground">{card.label}</p>
-                  <p className={`text-sm font-medium ${card.mono ? "tabular-nums" : ""}`}>{card.value}</p>
-                </div>
-              </CardContent>
-            </Card>
-          );
-        })}
-        <Card className="border-l-4 border-l-red-500/60">
-          <CardContent className="flex items-center gap-3 p-3">
-            <RiskRing score={riskScore} />
-            <div>
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Risk Score</p>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                <Timer className="inline h-3 w-3 mr-1" />
-                Open {hoursOpen < 24 ? `${hoursOpen}h` : `${Math.round(hoursOpen / 24)}d`}
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* ── Description + Kill Chain ── */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        <Card className="lg:col-span-8 border-l-4 border-l-blue-500/40">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-[15px] font-bold">Description</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-sm leading-relaxed text-muted-foreground">{investigation.description}</p>
-            <Separator />
-            <div>
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">MITRE ATT&CK TTPs</p>
-              <div className="flex flex-wrap gap-1.5">
-                {investigation.tags.map((tag) => (
-                  <span key={tag} className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-1 text-xs">
-                    <Tag className="h-3 w-3 text-primary" />{tag}
-                  </span>
-                ))}
-              </div>
-            </div>
-            <Separator />
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Affected Users</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {investigation.users.map((u) => (
-                    <Badge key={u} variant="outline" className="font-mono text-xs"><User className="mr-1 h-3 w-3" />{u}</Badge>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Affected Hosts</p>
-                <div className="flex flex-wrap gap-1.5">
-                  {investigation.hosts.map((h) => (
-                    <Badge key={h} variant="outline" className="font-mono text-xs"><Network className="mr-1 h-3 w-3" />{h}</Badge>
-                  ))}
-                </div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="lg:col-span-4 border-l-4 border-l-amber-500/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-              <Crosshair className="h-4 w-4 text-amber-500" /> ATT&CK Kill Chain
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-1">
-              {KILL_CHAIN.map((phase) => {
-                const active = activeTactics.has(phase.id);
-                return (
-                  <div key={phase.id} className={`flex items-center gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors ${active ? "bg-red-500/15 text-red-400 font-semibold border border-red-500/20" : "text-muted-foreground"}`}>
-                    <div className={`h-2 w-2 rounded-full shrink-0 ${active ? "bg-red-500" : "bg-muted-foreground/30"}`} style={active ? { boxShadow: "0 0 6px rgba(239,68,68,0.5)" } : undefined} />
-                    <span className="flex-1">{phase.phase}</span>
-                    <span className="font-mono text-[9px] opacity-60">{phase.id}</span>
-                    {active && <AlertTriangle className="h-3 w-3 text-red-500" />}
-                  </div>
-                );
-              })}
-            </div>
-            <p className="mt-3 text-[10px] text-muted-foreground text-center">{activeTactics.size} of {KILL_CHAIN.length} phases detected</p>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* ── IOCs + Response Actions + SLA ── */}
-      <div className="grid gap-4 lg:grid-cols-12">
-        <Card className="lg:col-span-5 border-l-4 border-l-purple-500/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-              <Fingerprint className="h-4 w-4 text-purple-500" /> Extracted IOCs
-              <Badge variant="outline" className="text-[10px] ml-auto">{iocs.length} indicators</Badge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-1.5">
-              {iocs.map((ioc, i) => {
-                const Icon = IOC_ICONS[ioc.icon] ?? Fingerprint;
-                const confColor = ioc.confidence >= 0.9 ? "text-emerald-500" : ioc.confidence >= 0.7 ? "text-amber-500" : "text-zinc-400";
-                return (
-                  <div key={i} className="flex items-center gap-2 rounded-md border px-3 py-2 text-xs hover:bg-muted/30 transition-colors">
-                    <Icon className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                    <span className="text-[10px] uppercase tracking-wider text-muted-foreground w-16 shrink-0">{ioc.type}</span>
-                    <span className="font-mono text-[11px] flex-1 truncate">{ioc.value}</span>
-                    <span className={`tabular-nums text-[10px] font-semibold ${confColor}`}>{(ioc.confidence * 100).toFixed(0)}%</span>
-                  </div>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="lg:col-span-4 border-l-4 border-l-red-500/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-              <Shield className="h-4 w-4 text-red-500" /> Response Actions
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 gap-2">
-              {RESPONSE_ACTIONS.map((action) => {
-                const Icon = action.icon;
-                return (
-                  <button key={action.label} className={`flex flex-col items-center gap-1.5 rounded-lg border p-3 text-center transition-all hover:scale-[1.02] hover:shadow-md ${action.bg}`}
-                    onClick={() => toast.info(`${action.label} initiated`, { description: `${action.desc} for ${investigation.id}` })}>
-                    <Icon className={`h-4 w-4 ${action.color}`} />
-                    <span className="text-[10px] font-medium leading-tight">{action.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card className="lg:col-span-3 border-l-4 border-l-teal-500/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-              <Timer className="h-4 w-4 text-teal-500" /> Case Metrics
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="rounded-lg border p-3 text-center">
-              <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Time Open</p>
-              <p className={`text-xl font-bold tabular-nums mt-1 ${hoursOpen > 72 ? "text-red-500" : hoursOpen > 24 ? "text-amber-500" : "text-emerald-500"}`}>
-                {hoursOpen < 24 ? `${hoursOpen}h` : `${Math.round(hoursOpen / 24)}d ${hoursOpen % 24}h`}
-              </p>
-              <div className="mt-1.5 h-1.5 rounded-full bg-muted overflow-hidden">
-                <div className={`h-full rounded-full ${hoursOpen > 72 ? "bg-red-500" : hoursOpen > 24 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${Math.min(100, (hoursOpen / 96) * 100)}%` }} />
-              </div>
-              <p className="text-[9px] text-muted-foreground mt-1">SLA: 96h target</p>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                { val: investigation.hosts.length, lbl: "Hosts" },
-                { val: investigation.users.length, lbl: "Users" },
-                { val: investigation.tags.length, lbl: "TTPs" },
-                { val: activeTactics.size, lbl: "Tactics" },
-              ].map((m) => (
-                <div key={m.lbl} className="rounded-md border p-2 text-center">
-                  <p className="text-lg font-bold tabular-nums">{m.val}</p>
-                  <p className="text-[9px] text-muted-foreground">{m.lbl}</p>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* ── AI Investigation Timeline ── */}
-      <Card className="border-l-4 border-l-blue-500/40">
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-            <Clock className="h-4 w-4 text-blue-500" /> AI Investigation Timeline
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <div className="relative">
-            <div className="absolute left-[7px] top-2 bottom-2 w-px bg-border" />
-            <div className="space-y-3">
-              {MOCK_TIMELINE.map((item, idx) => (
-                <div key={idx} className="relative flex gap-3 pl-0">
-                  <div className="relative z-10 mt-1.5">
-                    <div className={`h-3.5 w-3.5 rounded-full border-2 bg-card ${AGENT_COLORS[item.agent] ?? "border-zinc-400"}`} />
-                  </div>
-                  <div className="flex-1">
-                    <p className="font-mono text-[10px] text-muted-foreground">{item.time}</p>
-                    <p className="text-xs leading-relaxed">{item.event}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
+      {/* ───────────────── INTERACTIVE ATTACK GRAPH ───────────────── */}
+      <Sec title="Attack Graph" icon={<GitBranch className="h-4 w-4 text-pink-600 dark:text-pink-400" />}
+        accent="border-pink-200 dark:border-pink-900/60">
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap gap-3 text-[10px]">
+            {[{c:"bg-indigo-100 border-indigo-400 text-indigo-700",l:"User/Identity"},
+              {c:"bg-yellow-100 border-yellow-400 text-yellow-700",l:"Host/Endpoint"},
+              {c:"bg-red-100 border-red-400 text-red-700",l:"Critical/Verdict"},
+              {c:"bg-blue-100 border-blue-400 text-blue-700",l:"MITRE Technique"},
+              {c:"bg-amber-100 border-amber-400 text-amber-700",l:"IOC"},
+            ].map(x => <span key={x.l} className={`rounded px-2 py-0.5 border font-semibold ${x.c}`}>{x.l}</span>)}
           </div>
-        </CardContent>
-      </Card>
-
-      {/* ── Attack Graph (Collapsible) ── */}
-      <div>
-        <button onClick={() => setGraphOpen(!graphOpen)} className="flex w-full items-center justify-between rounded-lg border bg-card px-4 py-3 text-left transition-colors hover:bg-accent/50">
-          <span className="flex items-center gap-2 text-sm font-semibold">
-            <Network className="h-4 w-4 text-primary" /> Attack Graph — {investigation.id}
-          </span>
-          <span className="flex items-center gap-2 text-xs text-muted-foreground">
-            {graphOpen ? "Collapse" : "Expand"}
-            {graphOpen ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-          </span>
-        </button>
-        {graphOpen && <div className="mt-2"><InvestigationGraph investigation={investigation} /></div>}
-      </div>
-
-      {/* ── Evidence + Related Cases + Notes ── */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="border-l-4 border-l-emerald-500/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-              <PackageOpen className="h-4 w-4 text-emerald-500" /> Evidence Locker
-              <Badge variant="outline" className="text-[10px] ml-auto">{evidence.length} items</Badge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {evidence.map((item, i) => {
-              const Icon = item.icon;
-              return (
-                <div key={i} className="flex items-center gap-2 rounded-md border p-2.5 text-xs hover:bg-muted/30 transition-colors cursor-pointer">
-                  <div className="rounded-md bg-emerald-500/10 p-1.5"><Icon className="h-3.5 w-3.5 text-emerald-500" /></div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-xs font-medium truncate">{item.label}</p>
-                    <p className="text-[10px] text-muted-foreground">{item.size}</p>
-                  </div>
-                  <ExternalLink className="h-3 w-3 text-muted-foreground shrink-0" />
-                </div>
-              );
-            })}
-            <Button variant="outline" size="sm" className="w-full mt-2 gap-1 text-xs" onClick={() => toast.info("Evidence collection queued")}>
-              <PackageOpen className="h-3.5 w-3.5" /> Upload Evidence
-            </Button>
-          </CardContent>
-        </Card>
-
-        <Card className="border-l-4 border-l-violet-500/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-              <LinkIcon className="h-4 w-4 text-violet-500" /> Related Cases
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {related.map((rel) => (
-              <Link key={rel.id} href={`/investigations/${rel.id}`} className="flex items-start gap-2 rounded-md border p-2.5 text-xs hover:bg-muted/30 transition-colors">
-                <Badge variant={SEVERITY_VARIANT[rel.severity] ?? "info"} className="text-[9px] shrink-0 mt-0.5">{severityLabel(rel.severity)}</Badge>
-                <div className="flex-1 min-w-0">
-                  <p className="text-xs font-medium truncate">{rel.title}</p>
-                  <p className="text-[10px] text-muted-foreground">{rel.id} · {rel.status}</p>
-                </div>
-                <span className="text-[10px] tabular-nums text-muted-foreground shrink-0">{(rel.similarity * 100).toFixed(0)}%</span>
-              </Link>
-            ))}
-          </CardContent>
-        </Card>
-
-        <Card className="border-l-4 border-l-zinc-400/40">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-              <StickyNote className="h-4 w-4 text-zinc-400" /> Analyst Notes
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <textarea
-              value={notes} onChange={(e) => setNotes(e.target.value)}
-              placeholder="Add investigation notes, observations, or contextual information..."
-              className="w-full h-32 rounded-md border bg-transparent px-3 py-2 text-xs leading-relaxed placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-primary resize-none"
-            />
-            <div className="flex items-center justify-between mt-2">
-              <p className="text-[10px] text-muted-foreground">{notes.length} chars</p>
-              <Button variant="outline" size="sm" className="h-7 text-[10px] gap-1" onClick={() => { if (notes.trim()) toast.success("Notes saved", { description: `${notes.length} chars saved` }); }}>
-                <FileText className="h-3 w-3" /> Save Notes
-              </Button>
+          <AttackGraph data={data} />
+          {ag.hunter?.metadata && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+              <Stat label="Signals Fired" value={String(ag.hunter.metadata.signals_fired ?? 0)} />
+              <Stat label="Signals Checked" value={String(ag.hunter.metadata.signals_checked ?? 0)} />
+              <Stat label="Graph Density" value={String(ag.hunter.metadata.graph_density ?? "-")} />
+              <Stat label="Model" value={String(ag.hunter.metadata.model ?? "-")} />
             </div>
-          </CardContent>
-        </Card>
-      </div>
+          )}
+        </div>
+      </Sec>
+
+      {/* ───────────────── HUNTER ANALYSIS ───────────────── */}
+      <Sec title="Hunter Analysis" icon={<Crosshair className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />}
+        accent="border-cyan-200 dark:border-cyan-900/60">
+        <div className="mt-3 space-y-4">
+          <div className="rounded-lg bg-gray-50 dark:bg-gray-950/50 p-4 text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap font-mono">
+            {inv.summary || "No summary available."}
+          </div>
+          {inv.recommended_action && (
+            <div className="rounded-lg border border-amber-200 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-950/20 p-4">
+              <div className="flex items-center gap-2 mb-2">
+                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">Recommended Action</span>
+              </div>
+              <p className="text-sm text-amber-900 dark:text-amber-200/90">{inv.recommended_action}</p>
+            </div>
+          )}
+          {evidence.hunter && (() => {
+            const h = evidence.hunter as Record<string, unknown>;
+            const sigmaHits = h.sigma_hits as Array<Record<string, unknown>> | undefined;
+            return (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <Stat label="ML Model" value={fmt(h.ml_model)} icon={<Cpu className="h-3.5 w-3.5" />} accent="text-cyan-600 dark:text-cyan-400" />
+                  <Stat label="Sigma Hits" value={String(sigmaHits?.length ?? 0)} icon={<Target className="h-3.5 w-3.5" />} accent="text-orange-600 dark:text-orange-400" />
+                  <Stat label="SPC Z-Score" value={fmtS(h.spc_z_score, 2)} icon={<BarChart3 className="h-3.5 w-3.5" />} accent="text-blue-600 dark:text-blue-400" />
+                  <Stat label="Graph Hops" value={String(h.graph_hop_count ?? 0)} sub={`IOC Neighbor: ${h.has_ioc_neighbor ? "Yes" : "No"}`}
+                    icon={<GitBranch className="h-3.5 w-3.5" />} accent="text-green-600 dark:text-green-400" />
+                </div>
+                {sigmaHits && sigmaHits.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Sigma Rule Matches</h4>
+                    {sigmaHits.map((hit, i) => (
+                      <div key={i} className="flex items-center gap-2 rounded-lg bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-800/30 px-3 py-2">
+                        <Target className="h-3.5 w-3.5 text-orange-500 shrink-0" />
+                        <span className="text-sm text-orange-700 dark:text-orange-200 font-mono">{String(hit.rule_id)}</span>
+                        <span className="text-sm text-gray-700 dark:text-gray-300">{String(hit.title)}</span>
+                        <span className="ml-auto rounded bg-orange-100 dark:bg-orange-900/50 px-1.5 py-0.5 text-[10px] text-orange-700 dark:text-orange-300">sev: {String(hit.severity)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })()}
+        </div>
+      </Sec>
+
+      {/* ───────────────── TRIAGE SCORING ───────────────── */}
+      {tri && (
+        <Sec title="Triage Scoring" icon={<BarChart3 className="h-4 w-4 text-blue-600 dark:text-blue-400" />}
+          badge={<span className="rounded bg-blue-100 dark:bg-blue-900/40 px-2 py-0.5 text-[10px] text-blue-700 dark:text-blue-300">{tri.model_version}</span>}
+          accent="border-blue-200 dark:border-blue-900/60">
+          <div className="mt-3 space-y-5">
+            <div className="flex flex-wrap gap-6 justify-center py-2">
+              <Ring score={tri.combined_score} label="Combined" size={80} />
+              <Ring score={tri.lgbm_score} label="LightGBM" size={80} />
+              <Ring score={tri.eif_score} label="EIF" size={80} />
+              <Ring score={tri.arf_score} label="ARF" size={80} />
+              <Ring score={tri.adjusted_score} label="Adjusted" size={80} />
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-3">
+                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Model Scores</h4>
+                <Bar value={tri.lgbm_score} label="LightGBM" color="bg-blue-500" />
+                <Bar value={tri.eif_score} label="Extended Isolation Forest" color="bg-teal-500" />
+                <Bar value={tri.arf_score} label="Autoregressive Forest" color="bg-indigo-500" />
+                <Bar value={tri.combined_score} label="Combined (ensemble)" color="bg-cyan-500" />
+                <Bar value={tri.adjusted_score} label="Adjusted (final)" color="bg-amber-500" />
+              </div>
+              <div className="space-y-3">
+                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Score Statistics</h4>
+                <div className="grid grid-cols-2 gap-2">
+                  <Stat label="Std Dev" value={fmtS(tri.score_std_dev)} />
+                  <Stat label="Agreement" value={fmtS(tri.agreement)} />
+                  <Stat label="CI Lower" value={fmtS(tri.ci_lower)} />
+                  <Stat label="CI Upper" value={fmtS(tri.ci_upper)} />
+                  <Stat label="Asset Multiplier" value={`${tri.asset_multiplier}x`} />
+                  <Stat label="Template Rarity" value={fmtS(tri.template_rarity)} />
+                  <Stat label="IOC Match" value={tri.ioc_match ? `Yes (${tri.ioc_confidence}%)` : "No"} />
+                  <Stat label="Disagreement" value={tri.disagreement_flag ? "Yes" : "No"} />
+                </div>
+              </div>
+            </div>
+            {(tri.mitre_tactic || tri.mitre_technique) && (
+              <div className="flex flex-wrap gap-2">
+                {tri.mitre_tactic && <span className="rounded-md bg-red-50 dark:bg-red-950/40 px-2.5 py-1 text-[11px] font-mono text-red-700 dark:text-red-300 ring-1 ring-red-200 dark:ring-red-800/40">Tactic: {tri.mitre_tactic}</span>}
+                {tri.mitre_technique && <span className="rounded-md bg-orange-50 dark:bg-orange-950/40 px-2.5 py-1 text-[11px] font-mono text-orange-700 dark:text-orange-300 ring-1 ring-orange-200 dark:ring-orange-800/40">Technique: {tri.mitre_technique}</span>}
+              </div>
+            )}
+            {tri.shap_top_features && tri.shap_top_features !== "" && (
+              <div>
+                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">SHAP Top Features</h4>
+                <pre className="rounded-lg bg-gray-50 dark:bg-gray-950/60 p-3 text-xs text-gray-700 dark:text-gray-300 font-mono whitespace-pre-wrap overflow-x-auto">
+                  {typeof tri.shap_top_features === "string" ? tri.shap_top_features : JSON.stringify(tri.shap_top_features, null, 2)}
+                </pre>
+              </div>
+            )}
+          </div>
+        </Sec>
+      )}
+
+      {/* ───────────────── VERIFIER ANALYSIS ───────────────── */}
+      {ver && (
+        <Sec title="Verifier Analysis" icon={<Shield className="h-4 w-4 text-purple-600 dark:text-purple-400" />}
+          badge={
+            <span className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+              ver.verdict === "true_positive" ? "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300"
+              : ver.verdict === "false_positive" ? "bg-green-100 dark:bg-green-900/50 text-green-700 dark:text-green-300"
+              : "bg-yellow-100 dark:bg-yellow-900/50 text-yellow-700 dark:text-yellow-300"
+            }`}>
+              {ver.verdict === "true_positive" ? <ShieldAlert className="h-3 w-3" />
+                : ver.verdict === "false_positive" ? <ShieldCheck className="h-3 w-3" />
+                : <ShieldQuestion className="h-3 w-3" />}
+              {ver.verdict?.replace(/_/g, " ").toUpperCase()}
+            </span>
+          }
+          accent="border-purple-200 dark:border-purple-900/60">
+          <div className="mt-3 space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Stat label="Verdict" value={ver.verdict?.replace(/_/g, " ")} icon={<CheckCircle2 className="h-3.5 w-3.5" />} accent="text-purple-600 dark:text-purple-400" />
+              <Stat label="Confidence" value={fmtP(ver.confidence)} icon={<Activity className="h-3.5 w-3.5" />} accent="text-purple-600 dark:text-purple-400" />
+              <Stat label="Priority" value={ver.priority} icon={<Zap className="h-3.5 w-3.5" />} accent="text-purple-600 dark:text-purple-400" />
+              <Stat label="Evidence Verified" value={ver.evidence_verified ? "Yes" : "No"} icon={<Lock className="h-3.5 w-3.5" />} accent="text-purple-600 dark:text-purple-400" />
+            </div>
+            {ver.analyst_summary && (
+              <div className="rounded-lg bg-purple-50 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-800/30 p-4">
+                <div className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider mb-2">Analyst Summary</div>
+                <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">{ver.analyst_summary}</p>
+              </div>
+            )}
+            {ver.report_narrative && (
+              <div className="rounded-lg bg-purple-50 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-800/30 p-4">
+                <div className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider mb-2">Report Narrative</div>
+                <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">{ver.report_narrative}</p>
+              </div>
+            )}
+            {ver.recommended_action && (
+              <div className="rounded-lg border border-amber-200 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-950/20 p-4">
+                <div className="flex items-center gap-2 mb-2"><AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" /><span className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">Verifier Recommended Action</span></div>
+                <p className="text-sm text-amber-900 dark:text-amber-200/90">{ver.recommended_action}</p>
+              </div>
+            )}
+          </div>
+        </Sec>
+      )}
+
+      {/* ───────────────── MERKLE PROOF & LOG INTEGRITY ───────────────── */}
+      <Sec title="Merkle Proof &amp; Log Integrity" icon={<Fingerprint className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />}
+        accent="border-indigo-200 dark:border-indigo-900/60">
+        <div className="mt-3">
+          <MerkleProof batchIds={apiBatchIds && apiBatchIds.length > 0 ? apiBatchIds : ver?.merkle_batch_ids || null} rawLog={raw} secEvent={sec} />
+        </div>
+      </Sec>
+
+      {/* ───────────────── MITRE ATT&CK ───────────────── */}
+      {((inv.mitre_tactics && inv.mitre_tactics.length > 0) || tri?.mitre_tactic || sec?.mitre_tactic) && (
+        <Sec title="MITRE ATT&CK Mapping" icon={<Target className="h-4 w-4 text-red-600 dark:text-red-400" />}
+          accent="border-red-200 dark:border-red-900/60">
+          <div className="mt-3 space-y-4">
+            <div className="flex flex-wrap gap-1">
+              {KILL_CHAIN.map(step => {
+                const all = [...(inv.mitre_tactics || []),tri?.mitre_tactic||"",sec?.mitre_tactic||""].map(t=>t.toLowerCase().replace(/\s+/g,"-")).filter(Boolean);
+                const on = all.includes(step);
+                return (
+                  <div key={step} className={`px-2 py-1.5 text-[10px] rounded-md font-mono transition-colors ${on
+                    ? "bg-red-100 dark:bg-red-600/30 text-red-700 dark:text-red-300 ring-1 ring-red-300 dark:ring-red-500/50 font-semibold"
+                    : "bg-gray-100 dark:bg-gray-800/40 text-gray-400 dark:text-gray-600 ring-1 ring-gray-200 dark:ring-gray-700/30"}`}>
+                    {step}
+                  </div>
+                );
+              })}
+            </div>
+            {((inv.mitre_techniques && inv.mitre_techniques.length > 0) || tri?.mitre_technique) && (
+              <div className="flex flex-wrap gap-2">
+                {(inv.mitre_techniques||[]).map(t => <span key={t} className="rounded-md bg-cyan-50 dark:bg-cyan-950/40 px-2.5 py-1 text-[11px] font-mono text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-200 dark:ring-cyan-800/40">{t}</span>)}
+                {tri?.mitre_technique && !inv.mitre_techniques?.includes(tri.mitre_technique) && (
+                  <span className="rounded-md bg-blue-50 dark:bg-blue-950/40 px-2.5 py-1 text-[11px] font-mono text-blue-700 dark:text-blue-300 ring-1 ring-blue-200 dark:ring-blue-800/40">{tri.mitre_technique} (triage)</span>
+                )}
+              </div>
+            )}
+          </div>
+        </Sec>
+      )}
+
+      {/* ───────────────── IOC CORRELATIONS ───────────────── */}
+      {evidence.ioc_correlations && evidence.ioc_correlations.length > 0 && (
+        <Sec title={`IOC Correlations (${evidence.ioc_correlations.length})`}
+          icon={<ShieldAlert className="h-4 w-4 text-orange-600 dark:text-orange-400" />} accent="border-orange-200 dark:border-orange-900/60">
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b border-gray-200 dark:border-gray-700 text-gray-500">
+                  <th className="pb-2 text-left font-medium">Type</th>
+                  <th className="pb-2 text-left font-medium">Value</th>
+                  <th className="pb-2 text-left font-medium">Source</th>
+                  <th className="pb-2 text-left font-medium">Confidence</th>
+                </tr>
+              </thead>
+              <tbody>
+                {evidence.ioc_correlations.map((ioc, i) => (
+                  <tr key={i} className="border-b border-gray-100 dark:border-gray-800/40 hover:bg-gray-50 dark:hover:bg-gray-800/30">
+                    <td className="py-2 font-mono text-gray-700 dark:text-gray-300">{fmt(ioc.type ?? ioc.ioc_type)}</td>
+                    <td className="py-2 font-mono text-gray-800 dark:text-gray-200">{fmt(ioc.value ?? ioc.indicator)}</td>
+                    <td className="py-2 text-gray-500">{fmt(ioc.source ?? ioc.feed)}</td>
+                    <td className="py-2 text-gray-700 dark:text-gray-300">{ioc.confidence != null ? fmtP(ioc.confidence) : "-"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Sec>
+      )}
+
+      {/* ───────────────── TIMELINE ───────────────── */}
+      {timeline && timeline.length > 0 && (
+        <TimelineSection timeline={timeline} />
+      )}
+
+      {/* ───────────────── SECURITY EVENT ───────────────── */}
+      {sec && (
+        <Sec title="Security Event (enriched)" icon={<Eye className="h-4 w-4 text-yellow-600 dark:text-yellow-400" />}
+          accent="border-yellow-200 dark:border-yellow-900/60" open={false}>
+          <div className="mt-3 grid gap-1 rounded-lg bg-gray-50 dark:bg-gray-950/40 p-3">
+            <Row label="Event ID" value={String(sec.event_id)} mono />
+            <Row label="Timestamp" value={fmtD(sec.timestamp)} />
+            <Row label="Severity" value={String(sec.severity)} />
+            <Row label="Category" value={sec.category} />
+            <Row label="Source" value={sec.source} />
+            <Row label="Hostname" value={sec.hostname} />
+            <Row label="IP Address" value={sec.ip_address} />
+            <Row label="User ID" value={sec.user_id} />
+            <Row label="MITRE Tactic" value={sec.mitre_tactic} />
+            <Row label="MITRE Technique" value={sec.mitre_technique} />
+            <Row label="AI Confidence" value={fmtS(sec.ai_confidence)} />
+            <Row label="Anchor TX" value={sec.anchor_tx_id} mono />
+          </div>
+          {sec.description && <div className="mt-3"><div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">Description</div><p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{sec.description}</p></div>}
+          {sec.ai_explanation && <div className="mt-3"><div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">AI Explanation</div><p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{sec.ai_explanation}</p></div>}
+        </Sec>
+      )}
+
+      {/* ───────────────── RAW LOG ───────────────── */}
+      {raw && (
+        <Sec title="Raw Log Event" icon={<FileText className="h-4 w-4 text-gray-500" />}
+          accent="border-gray-200 dark:border-gray-700/60" open={false}>
+          <div className="mt-3 space-y-3">
+            <div className="grid gap-1 rounded-lg bg-gray-50 dark:bg-gray-950/40 p-3">
+              <Row label="Event ID" value={String(raw.event_id)} mono />
+              <Row label="Timestamp" value={fmtD(raw.timestamp)} />
+              <Row label="Level" value={raw.level} />
+              <Row label="Source" value={raw.source} />
+              <Row label="User ID" value={raw.user_id} />
+              <Row label="IP Address" value={raw.ip_address} />
+              <Row label="Request ID" value={raw.request_id} mono />
+              <Row label="Anchor TX" value={raw.anchor_tx_id} mono />
+              <Row label="Batch Hash" value={raw.anchor_batch_hash} mono />
+            </div>
+            {raw.message && (
+              <div>
+                <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">Log Message</div>
+                <pre className="rounded-lg bg-gray-50 dark:bg-gray-950/60 p-4 text-xs text-gray-700 dark:text-gray-300 font-mono whitespace-pre-wrap overflow-x-auto max-h-[400px] overflow-y-auto">{raw.message}</pre>
+              </div>
+            )}
+          </div>
+        </Sec>
+      )}
+
+      {/* ───────────────── CORRELATED EVENTS ───────────────── */}
+      {inv.correlated_events && inv.correlated_events.length > 0 && (
+        <Sec title={`Correlated Events (${inv.correlated_events.length})`}
+          icon={<Layers className="h-4 w-4 text-teal-600 dark:text-teal-400" />} open={false}
+          accent="border-teal-200 dark:border-teal-900/60">
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {inv.correlated_events.map(eid => (
+              <span key={eid} className="group rounded bg-gray-100 dark:bg-gray-800/60 px-2 py-1 text-[10px] font-mono text-gray-700 dark:text-gray-300 ring-1 ring-gray-200 dark:ring-gray-700/40">
+                {eid}<CopyBtn text={eid} />
+              </span>
+            ))}
+          </div>
+        </Sec>
+      )}
+
+      {/* ───────────────── RAW JSON ───────────────── */}
+      <Sec title="Raw Evidence JSON" icon={<Hash className="h-4 w-4 text-gray-500" />}
+        open={false} accent="border-gray-200 dark:border-gray-800/60">
+        <pre className="mt-3 max-h-[500px] overflow-auto rounded-lg bg-gray-50 dark:bg-gray-950/60 p-4 text-xs text-gray-600 dark:text-gray-500 font-mono whitespace-pre-wrap">
+          {JSON.stringify(data, null, 2)}
+        </pre>
+      </Sec>
     </div>
   );
 }

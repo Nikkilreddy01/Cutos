@@ -5,12 +5,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Separator } from "@/components/ui/separator";
 import { ConfirmationDialog } from "@/components/ui/confirmation-dialog";
-import { timeAgo } from "@/lib/utils";
 import {
   Settings as SettingsIcon,
-  User,
   Shield,
   Database,
   Bell,
@@ -18,17 +15,14 @@ import {
   Globe,
   Save,
   Trash2,
-  UserPlus,
   Sun,
   Moon,
   Monitor,
 } from "lucide-react";
 import { useTheme } from "@/components/theme-provider";
-import usersData from "@/lib/mock/users.json";
-import type { UserProfile } from "@/lib/types";
 import { toast } from "sonner";
 
-const users = usersData.users as UserProfile[];
+interface ServiceStatus { name: string; desc: string; status: string }
 
 const ROLE_COLORS: Record<string, string> = {
   "SOC Lead": "bg-primary/10 text-primary border-primary/20",
@@ -48,6 +42,14 @@ export default function SettingsPage() {
   const abortRef = useRef<AbortController | null>(null);
   const [truncateOpen, setTruncateOpen] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
+  const [integrations, setIntegrations] = useState<ServiceStatus[]>([
+    { name: "LanceDB", desc: "Vector database for AI agents", status: "Checking…" },
+    { name: "XAI Service", desc: "Explainable AI (SHAP) backend", status: "Checking…" },
+    { name: "Triage Agent", desc: "ML-based alert scoring service", status: "Checking…" },
+    { name: "Hunter Agent", desc: "Automated investigation service", status: "Checking…" },
+    { name: "Verifier Agent", desc: "Verdict verification service", status: "Checking…" },
+    { name: "Merkle Service", desc: "Evidence chain anchoring", status: "Checking…" },
+  ]);
   const { theme, setTheme } = useTheme();
 
   useEffect(() => {
@@ -72,6 +74,38 @@ export default function SettingsPage() {
       }
     }
     probe();
+
+    /* Probe integration services */
+    async function probeIntegrations() {
+      const endpoints: Array<{ name: string; url: string }> = [
+        { name: "LanceDB",         url: "/api/lancedb" },
+        { name: "XAI Service",     url: "/api/ai/xai" },
+        { name: "Triage Agent",    url: "/api/ai/agents" },
+        { name: "Hunter Agent",    url: "/api/ai/agents" },
+        { name: "Verifier Agent",  url: "/api/ai/agents" },
+        { name: "Merkle Service",  url: "/api/evidence/chain" },
+      ];
+      const results: ServiceStatus[] = [];
+      for (const ep of endpoints) {
+        try {
+          const r = await fetch(ep.url, { cache: "no-store" });
+          results.push({
+            name: ep.name,
+            desc: integrations.find((i) => i.name === ep.name)?.desc ?? "",
+            status: r.ok ? "Connected" : `Error ${r.status}`,
+          });
+        } catch {
+          results.push({
+            name: ep.name,
+            desc: integrations.find((i) => i.name === ep.name)?.desc ?? "",
+            status: "Unreachable",
+          });
+        }
+      }
+      setIntegrations(results);
+    }
+    probeIntegrations();
+
     return () => { abortRef.current?.abort(); };
   }, []);
 
@@ -242,13 +276,7 @@ export default function SettingsPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">
-              {[
-                { name: "MISP", desc: "Threat intelligence sharing platform", status: "Connected" },
-                { name: "AlienVault OTX", desc: "Open Threat Exchange feed", status: "Connected" },
-                { name: "VirusTotal", desc: "Hash and IOC lookup", status: "API Key Set" },
-                { name: "LanceDB", desc: "Vector database for AI agents", status: "Connected" },
-                { name: "Ethereum (Anchor)", desc: "Blockchain evidence anchoring", status: "Pending" },
-              ].map((item) => (
+              {integrations.map((item) => (
                 <div
                   key={item.name}
                   className="flex items-center justify-between rounded-md border px-4 py-3"
@@ -259,9 +287,11 @@ export default function SettingsPage() {
                   </div>
                   <Badge
                     variant={
-                      item.status === "Connected" || item.status === "API Key Set"
+                      item.status === "Connected"
                         ? "low"
-                        : "info"
+                        : item.status === "Checking…"
+                          ? "info"
+                          : "critical"
                     }
                     className="text-[10px]"
                   >
@@ -279,46 +309,51 @@ export default function SettingsPage() {
             <CardHeader>
               <CardTitle className="flex items-center justify-between text-[15px] font-bold">
                 <div className="flex items-center gap-2">
-                  <User className="h-4 w-4 text-primary" />
-                  Users
+                  <Shield className="h-4 w-4 text-primary" />
+                  Pipeline Agents
                 </div>
-                <Button variant="ghost" size="sm" className="h-7 gap-1 text-xs" onClick={() => toast.info("User management", { description: "RBAC user provisioning — requires auth service (Week 11)" })}>
-                  <UserPlus className="h-3 w-3" /> Add
-                </Button>
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-2">
-              {users.map((user) => (
-                <div
-                  key={user.id}
-                  className="flex items-center gap-3 rounded-md border px-3 py-2"
-                >
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
-                    {user.name
-                      .split(" ")
-                      .map((n) => n[0])
-                      .join("")}
+              {[
+                { name: "Triage Agent", role: "ML Scoring", port: 8300 },
+                { name: "Hunter Agent", role: "Investigation", port: 8400 },
+                { name: "Verifier Agent", role: "Verdict", port: 8500 },
+                { name: "XAI Service", role: "Explainability", port: 8200 },
+                { name: "LanceDB", role: "Vector Store", port: 8100 },
+                { name: "Merkle Service", role: "Evidence Chain", port: 8600 },
+              ].map((agent) => {
+                const integration = integrations.find((i) => i.name === agent.name);
+                const status = integration?.status ?? "Checking…";
+                return (
+                  <div
+                    key={agent.name}
+                    className="flex items-center gap-3 rounded-md border px-3 py-2"
+                  >
+                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/10 text-xs font-medium text-primary">
+                      {agent.name.split(" ").map((n) => n[0]).join("")}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium truncate">{agent.name}</p>
+                      <p className="text-[10px] text-muted-foreground truncate">
+                        Port {agent.port}
+                      </p>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <span
+                        className={`inline-flex rounded-sm border px-1.5 py-0.5 text-[10px] font-medium ${
+                          ROLE_COLORS[agent.role] ?? "bg-blue-500/10 text-blue-600 border-blue-500/20"
+                        }`}
+                      >
+                        {agent.role}
+                      </span>
+                      <p className="mt-0.5 text-[9px] text-muted-foreground">
+                        {status}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium truncate">{user.name}</p>
-                    <p className="text-[10px] text-muted-foreground truncate">
-                      {user.email}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span
-                      className={`inline-flex rounded-sm border px-1.5 py-0.5 text-[10px] font-medium ${
-                        ROLE_COLORS[user.role] ?? ""
-                      }`}
-                    >
-                      {user.role}
-                    </span>
-                    <p className="mt-0.5 text-[9px] text-muted-foreground">
-                      {user.status === "Active" ? timeAgo(user.lastLogin) : "Inactive"}
-                    </p>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </CardContent>
           </Card>
 

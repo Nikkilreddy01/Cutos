@@ -271,6 +271,9 @@ const VALID_TABLES = new Set([
   "evidence_anchors",
   "events_per_minute",
   "security_severity_hourly",
+  "triage_scores",
+  "hunter_investigations",
+  "verifier_results",
 ]);
 
 /**

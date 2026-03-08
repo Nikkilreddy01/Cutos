@@ -1,32 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
-
 /**
- * POST /api/ai/chat — Chat with CLIF AI assistant (Ollama qwen model)
+ * POST /api/ai/chat — Chat with CLIF AI assistant
+ * Note: LLM chat endpoint not yet deployed. Returns helpful message.
  */
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const userMessage = body.message ?? body.prompt ?? "";
 
-    const res = await fetch(`${AI_SERVICE_URL}/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(65000), // 65s — LLM can be slow
+    return NextResponse.json({
+      response: `The CLIF AI chat assistant is not currently deployed. Your question was: "${userMessage.slice(0, 100)}". ` +
+        "For security analysis, use the AI Agents page to classify events through the Triage pipeline, " +
+        "or visit the Explainability page for SHAP-based feature explanations.",
+      model: "none",
+      available: false,
     });
-
-    if (!res.ok) {
-      const errText = await res.text();
-      throw new Error(`AI service error: ${res.status} - ${errText}`);
-    }
-
-    const data = await res.json();
-    return NextResponse.json(data);
-  } catch (e: any) {
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : "Chat request failed";
     return NextResponse.json(
-      { error: e.message || "Chat request failed", response: "Sorry, the AI service is currently unavailable. Please try again later." },
-      { status: 500 },
+      { error: msg, response: "Chat service unavailable.", available: false },
+      { status: 200 },
     );
   }
 }

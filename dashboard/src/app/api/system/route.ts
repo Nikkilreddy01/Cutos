@@ -66,8 +66,8 @@ export async function GET(request: Request) {
         checkHealth(`http://${CH_HOST}:${CH_PORT}/ping`),
         checkHealth(`http://${CH_HOST}:8124/ping`),
         rpGet<{ node_id: number; num_cores: number; membership_status: string; is_alive?: boolean; disk_space?: Array<{ free: number; total: number; path: string }> }[]>("/v1/brokers"),
-        rpGet<{ topic: string; partition_count: number; replication_factor: number }[]>("/v1/topics"),
-        rpGet<{ is_healthy: boolean; controller_id: number }>("/v1/cluster/health"),
+        rpGet<{ ns: string; topic: string; partition_id: number }[]>("/v1/partitions"),
+        rpGet<{ is_healthy: boolean; controller_id: number }>("/v1/cluster/health_overview"),
       ]);
 
       const services: Array<{
@@ -104,14 +104,19 @@ export async function GET(request: Request) {
 
       // Build Redpanda live detail from Admin API
       const brokersData = rpBrokersAdmin.status === "fulfilled" ? rpBrokersAdmin.value : null;
-      const topicsData = rpTopics.status === "fulfilled" ? rpTopics.value : null;
+      const partitionsData = rpTopics.status === "fulfilled" ? rpTopics.value : null;
       const clusterData = rpClusterHealth.status === "fulfilled" ? rpClusterHealth.value : null;
 
-      const totalPartitions = topicsData
-        ? topicsData.reduce((sum: number, t: { partition_count: number }) => sum + t.partition_count, 0)
-        : null;
-      const topicNames = topicsData
-        ? topicsData.map((t: { topic: string }) => t.topic).filter((n: string) => !n.startsWith("_"))
+      // Derive topics from partitions list
+      const topicMap = new Map<string, number>();
+      if (partitionsData) {
+        for (const p of partitionsData) {
+          if (p.ns === "kafka") topicMap.set(p.topic, (topicMap.get(p.topic) ?? 0) + 1);
+        }
+      }
+      const totalPartitions = partitionsData ? partitionsData.filter(p => p.ns === "kafka").length : null;
+      const topicNames = topicMap.size > 0
+        ? Array.from(topicMap.keys()).filter((n: string) => !n.startsWith("_"))
         : null;
 
       return {

@@ -3,25 +3,30 @@ import { NextRequest, NextResponse } from "next/server";
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
 
 /**
- * GET /api/ai/classify — Get AI model info
- * POST /api/ai/classify — Classify a security event
+ * GET /api/ai/classify — Get AI model info from XAI status
+ * POST /api/ai/classify — Classify via Triage model (SHAP explain)
  */
 export async function GET() {
   try {
-    const res = await fetch(`${AI_SERVICE_URL}/model/info`, { 
+    const res = await fetch(`${AI_SERVICE_URL}/xai/status`, {
       cache: "no-store",
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) throw new Error(`AI service returned ${res.status}`);
     const data = await res.json();
-    return NextResponse.json({ 
+    return NextResponse.json({
       status: "online",
-      ...data,
+      binary_model: data.model_types?.binary ?? "unknown",
+      multiclass_model: data.model_types?.multiclass ?? "N/A",
+      version: data.model_version ?? "unknown",
+      feature_count: data.feature_count ?? 0,
+      metrics: data.metrics ?? {},
     });
-  } catch (e: any) {
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : "AI service unreachable";
     return NextResponse.json({
       status: "offline",
-      error: e.message || "AI service unreachable",
+      error: msg,
     }, { status: 503 });
   }
 }
@@ -29,23 +34,14 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { events, mode = "features" } = body;
+    const event = Array.isArray(body.events) ? body.events[0] : body.events;
 
-    // Single event or batch
-    const isBatch = Array.isArray(events) && events.length > 1;
-    const endpoint = mode === "clif" 
-      ? (isBatch ? "/classify/clif/batch" : "/classify/clif")
-      : (isBatch ? "/classify/batch" : "/classify");
-
-    const payload = isBatch 
-      ? { events }
-      : (Array.isArray(events) ? events[0] : events);
-
-    const res = await fetch(`${AI_SERVICE_URL}${endpoint}`, {
+    // Use XAI /explain endpoint with the event features
+    const res = await fetch(`${AI_SERVICE_URL}/explain`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(10000),
+      body: JSON.stringify(event),
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!res.ok) {

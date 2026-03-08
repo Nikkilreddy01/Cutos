@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ReactFlow,
@@ -27,14 +27,22 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  Loader2,
 } from "lucide-react";
-import investigationsData from "@/lib/mock/investigations.json";
 import type { Investigation } from "@/lib/types";
-import { severityLabel } from "@/lib/utils";
 
-const allCases = investigationsData.cases as Investigation[];
+/* ── Types for API investigation list ── */
+interface InvListResponse {
+  investigations: Investigation[];
+  total: number;
+}
 
-/* ── Shared style factories (same as investigation-graph) ── */
+/* ── Types for evidence graph data from ClickHouse ── */
+interface GraphNode { id: string; type?: string; label?: string }
+interface GraphEdge { from?: string; source?: string; to?: string; target?: string; type?: string; label?: string }
+interface EvidenceGraph { nodes?: GraphNode[]; edges?: GraphEdge[] }
+
+/* ── Style factories ── */
 
 function userStyle(): React.CSSProperties {
   return {
@@ -67,6 +75,33 @@ function techStyle(): React.CSSProperties {
   };
 }
 
+/** Map evidence_json node types to visual styles */
+function nodeStyleForType(type?: string): React.CSSProperties {
+  switch (type?.toLowerCase()) {
+    case "user":
+    case "identity":
+    case "account":
+      return userStyle();
+    case "host":
+    case "endpoint":
+    case "server":
+      return hostStyle();
+    case "critical":
+    case "c2":
+    case "malware":
+    case "alert":
+    case "threat":
+      return critStyle();
+    case "technique":
+    case "mitre":
+    case "tactic":
+    case "tool":
+      return techStyle();
+    default:
+      return hostStyle();
+  }
+}
+
 function edgeBase(color: string, w = 2, animated = true): Partial<Edge> {
   return {
     style: { stroke: color, strokeWidth: w },
@@ -75,153 +110,112 @@ function edgeBase(color: string, w = 2, animated = true): Partial<Edge> {
     animated,
   };
 }
-function critEdge(label?: string): Partial<Edge> {
-  return {
-    ...edgeBase("#ef4444", 3), label,
-    labelStyle: { fill: "#dc2626", fontSize: 9, fontWeight: 600 },
-  };
+
+/** Map evidence_json edge types to visual styles */
+function edgeStyleForType(type?: string): Partial<Edge> {
+  switch (type?.toLowerCase()) {
+    case "critical":
+    case "attack":
+    case "exploit":
+      return { ...edgeBase("#ef4444", 3), labelStyle: { fill: "#dc2626", fontSize: 9, fontWeight: 600 } };
+    case "lateral":
+    case "movement":
+      return edgeBase("#f59e0b");
+    case "recon":
+    case "discovery":
+      return edgeBase("#3b82f6", 1, false);
+    default:
+      return edgeBase("#f59e0b");
+  }
 }
 
-/* ── Per-investigation graph definitions ── */
+/* ── Convert evidence_json graph → ReactFlow nodes/edges ── */
 
 interface InvGraph { nodes: Node[]; edges: Edge[] }
 
-/** Tag every node/edge with the investigation they belong to via data.invId */
-function tagGraph(invId: string, g: InvGraph): InvGraph {
-  return {
-    nodes: g.nodes.map((n) => ({ ...n, data: { ...n.data, invId } })),
-    edges: g.edges.map((e) => ({ ...e, data: { ...e.data, invId } })),
-  };
+function evidenceToReactFlow(
+  invId: string,
+  graph: EvidenceGraph,
+  yOffset: number,
+): InvGraph {
+  const rfNodes: Node[] = (graph.nodes ?? []).map((n, i) => ({
+    id: `${invId}-${n.id}`,
+    type: "default",
+    data: { label: n.label ?? n.id, invId },
+    position: { x: 50 + i * 200, y: yOffset + (i % 2 === 0 ? 0 : -60) },
+    style: nodeStyleForType(n.type),
+  }));
+
+  const rfEdges: Edge[] = (graph.edges ?? []).map((e, i) => {
+    const src = `${invId}-${e.from ?? e.source ?? ""}`;
+    const tgt = `${invId}-${e.to ?? e.target ?? ""}`;
+    return {
+      id: `${invId}-e${i}`,
+      source: src,
+      target: tgt,
+      label: e.label ?? e.type ?? "",
+      ...edgeStyleForType(e.type),
+      data: { invId },
+    } as Edge;
+  });
+
+  return { nodes: rfNodes, edges: rfEdges };
 }
 
-const KNOWN: Record<string, (yOff: number) => InvGraph> = {
-  "INV-2026-001": (y) => ({
-    nodes: [
-      { id: "u4521", type: "default", data: { label: "U4521@DOM2" }, position: { x: 50, y: y + 0 }, style: userStyle() },
-      { id: "c102", type: "default", data: { label: "C102" }, position: { x: 230, y: y + 0 }, style: hostStyle() },
-      { id: "c4501", type: "default", data: { label: "C4501" }, position: { x: 410, y: y - 60 }, style: hostStyle() },
-      { id: "c892", type: "default", data: { label: "C892" }, position: { x: 590, y: y + 0 }, style: hostStyle() },
-      { id: "dc01", type: "default", data: { label: "DC01" }, position: { x: 770, y: y + 0 }, style: critStyle() },
-    ],
-    edges: [
-      { id: "e1-1", source: "u4521", target: "c102", label: "Kerberos Auth", ...edgeBase("#f59e0b") } as Edge,
-      { id: "e1-2", source: "c102", target: "c4501", label: "Interactive", ...edgeBase("#f59e0b") } as Edge,
-      { id: "e1-3", source: "c4501", target: "c892", label: "NTLM/Network", ...edgeBase("#f59e0b") } as Edge,
-      { id: "e1-4", source: "c892", target: "dc01", ...critEdge("Kerberos/TGS") } as Edge,
-    ],
-  }),
-  "INV-2026-002": (y) => ({
-    nodes: [
-      { id: "u8921", type: "default", data: { label: "U8921@DOM1" }, position: { x: 50, y: y + 0 }, style: userStyle() },
-      { id: "c3847", type: "default", data: { label: "C3847" }, position: { x: 280, y: y + 0 }, style: hostStyle() },
-      { id: "ps-chain", type: "default", data: { label: "svchost→cmd→ps\n-EncodedCommand" }, position: { x: 500, y: y + 0 }, style: critStyle() },
-    ],
-    edges: [
-      { id: "e2-1", source: "u8921", target: "c3847", label: "Session", ...edgeBase("#f59e0b") } as Edge,
-      { id: "e2-2", source: "c3847", target: "ps-chain", ...critEdge("Execution") } as Edge,
-    ],
-  }),
-  "INV-2026-003": (y) => ({
-    nodes: [
-      { id: "u3102", type: "default", data: { label: "U3102@DOM3" }, position: { x: 50, y: y + 0 }, style: userStyle() },
-      { id: "c1923", type: "default", data: { label: "C1923" }, position: { x: 280, y: y + 0 }, style: hostStyle() },
-      { id: "dns-c2", type: "default", data: { label: "malware-c2\n.darkops.cc" }, position: { x: 560, y: y + 0 }, style: critStyle() },
-    ],
-    edges: [
-      { id: "e3-1", source: "u3102", target: "c1923", label: "Session", ...edgeBase("#4338ca") } as Edge,
-      { id: "e3-2", source: "c1923", target: "dns-c2", ...critEdge("DNS Tunnel 2400+") } as Edge,
-    ],
-  }),
-  "INV-2026-004": (y) => ({
-    nodes: [
-      { id: "u1205", type: "default", data: { label: "U1205@DOM1" }, position: { x: 50, y: y + 0 }, style: userStyle() },
-      { id: "c587", type: "default", data: { label: "C587" }, position: { x: 280, y: y + 0 }, style: hostStyle() },
-      { id: "mimikatz", type: "default", data: { label: "mimikatz→lsass" }, position: { x: 520, y: y + 0 }, style: critStyle() },
-    ],
-    edges: [
-      { id: "e4-1", source: "u1205", target: "c587", label: "Session", ...edgeBase("#f59e0b") } as Edge,
-      { id: "e4-2", source: "c587", target: "mimikatz", ...critEdge("Credential Dump") } as Edge,
-    ],
-  }),
-  "INV-2026-005": (y) => ({
-    nodes: [
-      { id: "attacker-5", type: "default", data: { label: "Attacker" }, position: { x: 50, y: y + 0 }, style: critStyle() },
-      { id: "c9234", type: "default", data: { label: "C9234" }, position: { x: 280, y: y + 0 }, style: hostStyle() },
-      { id: "targets-5", type: "default", data: { label: "15 Accounts\n1842 Failures" }, position: { x: 520, y: y + 0 }, style: techStyle() },
-    ],
-    edges: [
-      { id: "e5-1", source: "attacker-5", target: "c9234", ...critEdge("Password Spray") } as Edge,
-      { id: "e5-2", source: "c9234", target: "targets-5", label: "NTLM Auth", ...edgeBase("#f59e0b", 2, false) } as Edge,
-    ],
-  }),
-  "INV-2026-006": (y) => ({
-    nodes: [
-      { id: "u7823", type: "default", data: { label: "U7823@DOM2" }, position: { x: 50, y: y + 0 }, style: userStyle() },
-      { id: "c4102", type: "default", data: { label: "C4102" }, position: { x: 280, y: y + 0 }, style: hostStyle() },
-      { id: "sched-task", type: "default", data: { label: "SchedTask\nsvc.exe" }, position: { x: 520, y: y + 0 }, style: critStyle() },
-    ],
-    edges: [
-      { id: "e6-1", source: "u7823", target: "c4102", label: "Session", ...edgeBase("#f59e0b") } as Edge,
-      { id: "e6-2", source: "c4102", target: "sched-task", ...critEdge("Persistence") } as Edge,
-    ],
-  }),
-  "INV-2026-007": (y) => ({
-    nodes: [
-      { id: "u5431", type: "default", data: { label: "U5431@DOM1" }, position: { x: 50, y: y + 0 }, style: userStyle() },
-      { id: "c2891", type: "default", data: { label: "C2891" }, position: { x: 280, y: y + 0 }, style: hostStyle() },
-      { id: "nmap-7", type: "default", data: { label: "nmap → 3200 IPs" }, position: { x: 520, y: y + 0 }, style: critStyle() },
-    ],
-    edges: [
-      { id: "e7-1", source: "u5431", target: "c2891", label: "Session", ...edgeBase("#f59e0b") } as Edge,
-      { id: "e7-2", source: "c2891", target: "nmap-7", ...critEdge("Port 445 Scan") } as Edge,
-    ],
-  }),
-  "INV-2026-008": (y) => ({
-    nodes: [
-      { id: "system-8", type: "default", data: { label: "SYSTEM" }, position: { x: 50, y: y + 0 }, style: userStyle() },
-      { id: "c6721", type: "default", data: { label: "C6721" }, position: { x: 280, y: y + 0 }, style: hostStyle() },
-      { id: "recon-8", type: "default", data: { label: "cmd→whoami" }, position: { x: 520, y: y + 0 }, style: techStyle() },
-    ],
-    edges: [
-      { id: "e8-1", source: "system-8", target: "c6721", ...critEdge("Interactive Logon") } as Edge,
-      { id: "e8-2", source: "c6721", target: "recon-8", label: "Recon", ...edgeBase("#f59e0b", 2, false) } as Edge,
-    ],
-  }),
-};
-
-/** Generate a simple fallback graph for unknown investigation IDs */
-function fallbackGraph(inv: Investigation, y: number): InvGraph {
+/** Minimal fallback graph when no evidence_json exists */
+function fallbackGraph(inv: Investigation, yOffset: number): InvGraph {
+  const invId = inv.investigation_id;
   const nodes: Node[] = [];
   const edges: Edge[] = [];
-  inv.users.forEach((u, i) => {
-    nodes.push({ id: `${inv.id}-u${i}`, type: "default", data: { label: u }, position: { x: 50, y: y + i * 110 }, style: userStyle() });
-    if (inv.hosts.length > 0) edges.push({ id: `${inv.id}-eu${i}`, source: `${inv.id}-u${i}`, target: `${inv.id}-h0`, label: "Session", ...edgeBase("#f59e0b") } as Edge);
-  });
-  inv.hosts.forEach((h, i) => {
-    const isCrit = /dc|c2|malware/i.test(h);
-    nodes.push({ id: `${inv.id}-h${i}`, type: "default", data: { label: h }, position: { x: 280 + i * 200, y: y + (i % 2 === 0 ? 0 : -60) }, style: isCrit ? critStyle() : hostStyle() });
-    if (i > 0) edges.push({ id: `${inv.id}-eh${i}`, source: `${inv.id}-h${i - 1}`, target: `${inv.id}-h${i}`, label: "Lateral", ...edgeBase("#f59e0b") } as Edge);
-  });
-  return { nodes, edges };
-}
 
-/* ── Build combined graph from all investigations ── */
-
-function buildCombinedGraph(cases: Investigation[], visible: Set<string>) {
-  const allNodes: Node[] = [];
-  const allEdges: Edge[] = [];
-  let yOffset = 0;
-
-  for (const inv of cases) {
-    if (!visible.has(inv.id)) continue;
-    const builder = KNOWN[inv.id];
-    const raw = builder ? builder(yOffset) : fallbackGraph(inv, yOffset);
-    const tagged = tagGraph(inv.id, raw);
-    allNodes.push(...tagged.nodes);
-    allEdges.push(...tagged.edges);
-    yOffset += 180;
+  if (inv.user_id) {
+    nodes.push({
+      id: `${invId}-user`,
+      type: "default",
+      data: { label: inv.user_id, invId },
+      position: { x: 50, y: yOffset },
+      style: userStyle(),
+    });
   }
-  return { nodes: allNodes, edges: allEdges };
+  if (inv.hostname) {
+    nodes.push({
+      id: `${invId}-host`,
+      type: "default",
+      data: { label: inv.hostname, invId },
+      position: { x: 280, y: yOffset },
+      style: hostStyle(),
+    });
+    if (inv.user_id) {
+      edges.push({
+        id: `${invId}-e0`,
+        source: `${invId}-user`,
+        target: `${invId}-host`,
+        label: "Session",
+        ...edgeBase("#f59e0b"),
+        data: { invId },
+      } as Edge);
+    }
+  }
+  if (inv.source_ip) {
+    nodes.push({
+      id: `${invId}-ip`,
+      type: "default",
+      data: { label: inv.source_ip, invId },
+      position: { x: 510, y: yOffset },
+      style: critStyle(),
+    });
+    if (inv.hostname) {
+      edges.push({
+        id: `${invId}-e1`,
+        source: `${invId}-host`,
+        target: `${invId}-ip`,
+        label: inv.finding_type ?? "Alert",
+        ...edgeBase("#ef4444", 3),
+        data: { invId },
+      } as Edge);
+    }
+  }
+  return { nodes, edges };
 }
 
 /* ── Legend ── */
@@ -233,8 +227,12 @@ const LEGEND = [
   { color: "#3b82f6", label: "MITRE Technique" },
 ];
 
-const SEV_VARIANT: Record<number, "critical" | "high" | "medium" | "low" | "info"> = {
-  4: "critical", 3: "high", 2: "medium", 1: "low", 0: "info",
+const SEV_VARIANT: Record<string, "critical" | "high" | "medium" | "low" | "info"> = {
+  critical: "critical",
+  high: "high",
+  medium: "medium",
+  low: "low",
+  info: "info",
 };
 
 /* ── FitView button ── */
@@ -251,19 +249,94 @@ function FitViewButton() {
 /* ── Main graph inner component ── */
 
 function AttackGraphInner() {
-  const [visible, setVisible] = useState<Set<string>>(() => new Set(allCases.map((c) => c.id)));
+  const [allCases, setAllCases] = useState<Investigation[]>([]);
+  const [graphCache, setGraphCache] = useState<Record<string, InvGraph>>({});
+  const [apiLoading, setApiLoading] = useState(true);
+  const [apiError, setApiError] = useState<string | null>(null);
+
+  // Fetch investigation list from API
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/investigations?limit=50");
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json: InvListResponse = await res.json();
+        if (!cancelled) {
+          setAllCases(json.investigations ?? []);
+          setApiError(null);
+        }
+      } catch (err) {
+        if (!cancelled) setApiError(err instanceof Error ? err.message : "Failed to fetch");
+      } finally {
+        if (!cancelled) setApiLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  // Fetch evidence graphs for each investigation (rate-limited sequential)
+  useEffect(() => {
+    if (allCases.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      const cache: Record<string, InvGraph> = {};
+      let yOff = 0;
+      for (const inv of allCases) {
+        if (cancelled) break;
+        try {
+          const res = await fetch(`/api/investigations/${inv.investigation_id}`);
+          if (res.ok) {
+            const detail = await res.json();
+            const hunterGraph: EvidenceGraph | null = detail.attack_graph?.hunter;
+            if (hunterGraph && hunterGraph.nodes && hunterGraph.nodes.length > 0) {
+              cache[inv.investigation_id] = evidenceToReactFlow(inv.investigation_id, hunterGraph, yOff);
+            } else {
+              cache[inv.investigation_id] = fallbackGraph(inv, yOff);
+            }
+          } else {
+            cache[inv.investigation_id] = fallbackGraph(inv, yOff);
+          }
+        } catch {
+          cache[inv.investigation_id] = fallbackGraph(inv, yOff);
+        }
+        yOff += 180;
+      }
+      if (!cancelled) setGraphCache(cache);
+    })();
+    return () => { cancelled = true; };
+  }, [allCases]);
+
+  const [visible, setVisible] = useState<Set<string>>(new Set());
+
+  // Initialize visibility when cases load
+  useEffect(() => {
+    if (allCases.length > 0 && visible.size === 0) {
+      setVisible(new Set(allCases.map((c) => c.investigation_id)));
+    }
+  }, [allCases, visible.size]);
+
   const [selectedNode, setSelectedNode] = useState<Node | null>(null);
 
-  const { nodes: initNodes, edges: initEdges } = useMemo(
-    () => buildCombinedGraph(allCases, visible),
-    [visible],
-  );
+  // Build combined graph from cached evidence
+  const { nodes: initNodes, edges: initEdges } = useMemo(() => {
+    const allNodes: Node[] = [];
+    const allEdges: Edge[] = [];
+    for (const inv of allCases) {
+      if (!visible.has(inv.investigation_id)) continue;
+      const g = graphCache[inv.investigation_id];
+      if (g) {
+        allNodes.push(...g.nodes);
+        allEdges.push(...g.edges);
+      }
+    }
+    return { nodes: allNodes, edges: allEdges };
+  }, [allCases, visible, graphCache]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(initNodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(initEdges);
 
-  // Sync when visibility filter changes
-  const prevVisibleRef = useMemo(() => ({ current: visible }), []); // track for reference
+  // Sync when initNodes/initEdges change
   useMemo(() => {
     setNodes(initNodes);
     setEdges(initEdges);
@@ -280,8 +353,8 @@ function AttackGraphInner() {
   }, []);
 
   const showAll = useCallback(() => {
-    setVisible(new Set(allCases.map((c) => c.id)));
-  }, []);
+    setVisible(new Set(allCases.map((c) => c.investigation_id)));
+  }, [allCases]);
 
   const onNodeClick = useCallback((_: React.MouseEvent, node: Node) => {
     setSelectedNode(node);
@@ -294,7 +367,30 @@ function AttackGraphInner() {
   }, [initNodes, initEdges, setNodes, setEdges]);
 
   const selectedInvId = selectedNode?.data?.invId as string | undefined;
-  const selectedInv = selectedInvId ? allCases.find((c) => c.id === selectedInvId) : undefined;
+  const selectedInv = selectedInvId ? allCases.find((c) => c.investigation_id === selectedInvId) : undefined;
+
+  const graphsLoaded = Object.keys(graphCache).length > 0;
+
+  // Loading state
+  if (apiLoading) {
+    return (
+      <div className="flex h-[60vh] items-center justify-center">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <span className="ml-3 text-sm text-muted-foreground">Loading investigations…</span>
+      </div>
+    );
+  }
+
+  if (apiError) {
+    return (
+      <div className="flex h-[60vh] items-center justify-center">
+        <div className="rounded-lg border border-destructive/50 bg-destructive/10 p-6 text-center max-w-md">
+          <p className="text-sm font-medium text-destructive">Failed to load investigation data</p>
+          <p className="mt-1 text-xs text-muted-foreground">{apiError}</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -304,6 +400,7 @@ function AttackGraphInner() {
           <h1 className="text-[26px] font-bold tracking-tight">Attack Graph — Overview</h1>
           <p className="text-sm text-muted-foreground">
             Combined attack paths across {visible.size} of {allCases.length} investigations
+            {!graphsLoaded && " (loading graphs…)"}
           </p>
         </div>
         <div className="flex gap-2">
@@ -324,20 +421,21 @@ function AttackGraphInner() {
             Investigations:
           </span>
           {allCases.map((inv) => {
-            const isOn = visible.has(inv.id);
+            const isOn = visible.has(inv.investigation_id);
+            const sev = inv.severity?.toLowerCase() ?? "info";
             return (
               <Button
-                key={inv.id}
+                key={inv.investigation_id}
                 variant={isOn ? "secondary" : "ghost"}
                 size="sm"
                 className={`gap-1.5 h-7 text-[11px] ${!isOn ? "opacity-40" : ""}`}
-                onClick={() => toggleInv(inv.id)}
+                onClick={() => toggleInv(inv.investigation_id)}
               >
                 {isOn ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
-                <Badge variant={SEV_VARIANT[inv.severity] ?? "info"} className="text-[9px] px-1 py-0">
-                  {severityLabel(inv.severity)}
+                <Badge variant={SEV_VARIANT[sev] ?? "info"} className="text-[9px] px-1 py-0">
+                  {sev}
                 </Badge>
-                {inv.id}
+                {inv.investigation_id.slice(0, 8)}…
               </Button>
             );
           })}
@@ -349,7 +447,7 @@ function AttackGraphInner() {
         <div className="h-[calc(100vh-310px)]">
           {nodes.length === 0 ? (
             <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-              No investigations selected — toggle at least one above
+              {graphsLoaded ? "No investigations selected — toggle at least one above" : "Loading attack graphs…"}
             </div>
           ) : (
             <ReactFlow
@@ -411,18 +509,18 @@ function AttackGraphInner() {
 
               {/* Visible Investigations */}
               <Panel position="top-right">
-                <div className="rounded-md border bg-card/90 p-3 backdrop-blur-sm max-w-[200px]">
+                <div className="rounded-md border bg-card/90 p-3 backdrop-blur-sm max-w-[220px]">
                   <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
                     Showing
                   </p>
                   <div className="space-y-1">
-                    {allCases.filter((c) => visible.has(c.id)).map((inv) => (
-                      <Link key={inv.id} href={`/investigations/${inv.id}`}>
+                    {allCases.filter((c) => visible.has(c.investigation_id)).map((inv) => (
+                      <Link key={inv.investigation_id} href={`/investigations/${inv.investigation_id}`}>
                         <Badge
-                          variant={SEV_VARIANT[inv.severity] ?? "info"}
+                          variant={SEV_VARIANT[inv.severity?.toLowerCase()] ?? "info"}
                           className="text-[9px] cursor-pointer hover:opacity-80 transition-opacity"
                         >
-                          {inv.id}
+                          {inv.investigation_id.slice(0, 8)}…
                         </Badge>
                       </Link>
                     ))}
@@ -444,10 +542,10 @@ function AttackGraphInner() {
                 Node Details — {String(selectedNode.data?.label ?? selectedNode.id).replace(/\n/g, " ")}
               </span>
               {selectedInv && (
-                <Link href={`/investigations/${selectedInv.id}`}>
+                <Link href={`/investigations/${selectedInv.investigation_id}`}>
                   <Button variant="outline" size="sm" className="gap-1 h-7 text-xs">
                     <ExternalLink className="h-3 w-3" />
-                    Open {selectedInv.id}
+                    Open Investigation
                   </Button>
                 </Link>
               )}
@@ -464,7 +562,7 @@ function AttackGraphInner() {
             </div>
             <div>
               <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Investigation</p>
-              <p className="text-sm font-mono">{selectedInvId ?? "—"}</p>
+              <p className="text-sm font-mono">{selectedInvId ? `${selectedInvId.slice(0,8)}…` : "—"}</p>
             </div>
             <div>
               <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Connections</p>

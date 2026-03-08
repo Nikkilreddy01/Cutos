@@ -3,42 +3,34 @@ import { NextRequest, NextResponse } from "next/server";
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
 
 /**
- * POST /api/ai/investigate — Run full 4-agent investigation pipeline
+ * POST /api/ai/investigate — Run SHAP explanation via XAI service
  *
- * Supports modes:
- *  - "features"  → /investigate       (NSL-KDD features)
- *  - "clif"      → /investigate/clif  (CLIF pipeline event)
- *  - "generic"   → /investigate/generic (any log type: Sysmon, auth, firewall…)
+ * The full 4-agent pipeline runs through Redpanda (event-driven).
+ * This endpoint provides per-event SHAP explanations via the XAI service.
  */
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { event, mode = "features" } = body;
+    const { event } = body;
 
-    const endpointMap: Record<string, string> = {
-      clif: "/investigate/clif",
-      generic: "/investigate/generic",
-      features: "/investigate",
-    };
-    const endpoint = endpointMap[mode] ?? "/investigate";
-
-    const res = await fetch(`${AI_SERVICE_URL}${endpoint}`, {
+    const res = await fetch(`${AI_SERVICE_URL}/explain`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(event),
-      signal: AbortSignal.timeout(120000), // 120s — full 4-agent pipeline with Ollama can be slow
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!res.ok) {
       const errText = await res.text();
-      throw new Error(`AI service error: ${res.status} - ${errText}`);
+      throw new Error(`XAI explain error: ${res.status} - ${errText}`);
     }
 
     const data = await res.json();
     return NextResponse.json(data);
-  } catch (e: any) {
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : "Investigation failed";
     return NextResponse.json(
-      { error: e.message || "Investigation failed" },
+      { error: msg },
       { status: 500 },
     );
   }

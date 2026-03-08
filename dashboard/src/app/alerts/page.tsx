@@ -44,6 +44,7 @@ interface AlertData {
     hostname?: string;
     log_source?: string;
     raw?: string;
+    confidence?: number;
     [key: string]: unknown;
   }>;
 }
@@ -89,21 +90,6 @@ const SEV_CARD_BORDER: Record<number, string> = {
   1: "border-l-4 border-l-blue-400",
 };
 
-const SEV_TREND_COLOR: Record<number, string> = {
-  4: "text-red-500",
-  3: "text-orange-500",
-  2: "text-amber-500",
-  1: "text-blue-500",
-};
-
-const SPARKLINE_COLORS: Record<number, string> = {
-  4: "#ef4444",
-  3: "#f97316",
-  2: "#f59e0b",
-  1: "#3b82f6",
-  0: "#94a3b8",
-};
-
 const ATTACK_TYPES: Record<string, string> = {
   "Authentication Failure": "Brute Force",
   "Data Exfiltration": "Exfiltration Over Alternative Protocol",
@@ -115,23 +101,27 @@ const ATTACK_TYPES: Record<string, string> = {
   "Lateral Movement": "Remote Services",
 };
 
-/* ─── Decorative sparkline ─── */
-function MiniSparkline({ color, seed }: { color: string; seed: number }) {
-  const points = Array.from({ length: 12 }, (_, i) => {
-    const y = 20 + Math.sin(i * 0.8 + seed) * 12 + Math.cos(i * 1.3 + seed * 2) * 6;
-    return `${i * 8},${Math.max(5, Math.min(35, y))}`;
-  }).join(" ");
+/* ─── Confidence bar (uses real triage score) ─── */
+function ConfidenceBar({ value }: { value: number }) {
+  const pct = Math.min(100, Math.max(0, Math.round(value * 100)));
   return (
-    <svg viewBox="0 0 88 40" className="h-10 w-20" preserveAspectRatio="none">
-      <polyline
-        points={points}
-        fill="none"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
+    <div className="flex items-center gap-1.5">
+      <div className="h-1.5 w-16 rounded-full bg-gray-200 dark:bg-neutral-700 overflow-hidden">
+        <div
+          className={cn(
+            "h-full rounded-full",
+            pct >= 80 ? "bg-red-500" : pct >= 60 ? "bg-amber-500" : "bg-blue-500",
+          )}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+      <span className={cn(
+        "text-[10px] font-semibold tabular-nums",
+        pct >= 80 ? "text-red-600" : pct >= 60 ? "text-amber-600" : "text-blue-600",
+      )}>
+        {pct}%
+      </span>
+    </div>
   );
 }
 
@@ -244,9 +234,8 @@ export default function AlertsPage() {
     return defaults.map((d) => ({ ...d, count: map.get(d.severity) ?? 0 }));
   }, [data?.summary]);
 
-  const getConfidence = (sev: number, idx: number): number => {
-    const base = sev >= 4 ? 62 : sev >= 3 ? 72 : sev >= 2 ? 80 : 88;
-    return base + ((idx * 7 + sev * 3) % 28);
+  const getConfidence = (alert: typeof alertsWithState[0]): number => {
+    return (alert as Record<string, unknown>).confidence as number ?? 0;
   };
 
   /* ══════════════════════════════════════════════
@@ -289,8 +278,6 @@ export default function AlertsPage() {
               <Card key={i} className="overflow-hidden"><CardContent className="p-5"><Skeleton className="h-16 w-full" /></CardContent></Card>
             ))
           : summaryCards.map((s) => {
-              const trend = ((s.severity * 7 + s.count) % 28) + 2;
-              const trendUp = s.severity >= 3;
               return (
                 <Card key={s.severity} className={cn("overflow-hidden shadow-sm border-gray-200/80 dark:border-neutral-700/80", SEV_CARD_BORDER[s.severity])}>
                   <CardContent className="flex items-center justify-between p-5">
@@ -299,12 +286,6 @@ export default function AlertsPage() {
                         {severityLabel(s.severity)}
                       </p>
                       <p className="mt-1 text-3xl font-bold tabular-nums text-foreground">{s.count}</p>
-                    </div>
-                    <div className="flex flex-col items-end gap-1">
-                      <span className={cn("text-xs font-semibold tabular-nums", trendUp ? SEV_TREND_COLOR[s.severity] : "text-green-500")}>
-                        {trendUp ? "+" : "-"}{trend}%
-                      </span>
-                      <MiniSparkline color={SPARKLINE_COLORS[s.severity] ?? "#94a3b8"} seed={s.severity} />
                     </div>
                   </CardContent>
                 </Card>
@@ -442,7 +423,7 @@ export default function AlertsPage() {
                 const sev = alert.severity ?? 0;
                 const isSelected = selectedIds.has(idx);
                 const isExpanded = selectedAlert === idx;
-                const conf = getConfidence(sev, idx);
+                const conf = getConfidence(alert);
                 const attackType = ATTACK_TYPES[alert.event_type ?? ""] ?? "Security Event";
                 const WfIcon = WORKFLOW_ICONS[alert.workflowState];
                 return (
@@ -483,14 +464,7 @@ export default function AlertsPage() {
                             {alert.event_type ?? "Security Event"}
                             {alert.hostname && <span className="font-normal text-gray-500 dark:text-neutral-400"> - {alert.hostname}</span>}
                           </h3>
-                          <span className={cn(
-                            "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium tabular-nums",
-                            conf >= 80 ? "border-green-200 bg-green-50 text-green-700 dark:border-green-800 dark:bg-green-500/10 dark:text-green-400"
-                              : conf >= 60 ? "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-800 dark:bg-amber-500/10 dark:text-amber-400"
-                              : "border-red-200 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-500/10 dark:text-red-400",
-                          )}>
-                            {conf}% Conf.
-                          </span>
+                          <ConfidenceBar value={conf} />
                           <span className="ml-auto text-[11px] text-gray-400 tabular-nums whitespace-nowrap">
                             {alert.timestamp ? timeAgo(alert.timestamp) : "—"}
                           </span>

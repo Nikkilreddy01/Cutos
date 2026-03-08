@@ -145,6 +145,16 @@ export async function GET(request: Request) {
     }
 
     const verified = computedRoot === storedRoot;
+    const countMismatch = leafHashes.length !== Number(anchor.event_count);
+
+    let status: string;
+    if (verified) {
+      status = "PASS";
+    } else if (countMismatch) {
+      status = `FAIL — EVENT COUNT CHANGED (${anchor.event_count} anchored, ${leafHashes.length} current). Data was added to this time window after anchoring.`;
+    } else {
+      status = "FAIL — TAMPERING DETECTED";
+    }
 
     return NextResponse.json({
       batchId,
@@ -154,8 +164,9 @@ export async function GET(request: Request) {
       storedCount: Number(anchor.event_count),
       actualCount: leafHashes.length,
       verified,
+      countMismatch,
       depth,
-      status: verified ? "PASS" : "FAIL — TAMPERING DETECTED",
+      status,
     });
   } catch (err) {
     log.error("Evidence verification failed", { batchId: searchParams.get("batchId"), error: err instanceof Error ? err.message : "unknown", component: "api/evidence/verify" });

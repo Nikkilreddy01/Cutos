@@ -33,7 +33,7 @@ _FALLBACK = SimilarityResult(
     label_confidence=0.0,
 )
 
-_EMBED_DIM = 768  # sentence-transformer all-MiniLM-L6-v2
+_EMBED_DIM = 384  # sentence-transformer all-MiniLM-L6-v2
 
 
 def _build_query_text(payload: Dict[str, Any]) -> str:

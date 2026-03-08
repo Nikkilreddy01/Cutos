@@ -510,6 +510,42 @@ class ClickHouseSyncer:
         """,
     }
 
+    # Auto-sync confirmed attacks into attack_embeddings
+    ATTACK_QUERIES = {
+        "triage_escalated": """
+            SELECT toString(event_id) AS attack_id,
+                   source_type, hostname,
+                   mitre_tactic, mitre_technique,
+                   toInt32(if(adjusted_score > 0.9, 4, if(adjusted_score > 0.7, 3, 2))) AS severity,
+                   template_id,
+                   concat(source_type, ' ', hostname, ' ', mitre_tactic, '/', mitre_technique,
+                          ' score=', toString(adjusted_score)) AS description,
+                   toString(timestamp) AS confirmed_at,
+                   'triage_escalated' AS label_source
+            FROM clif_logs.triage_scores
+            WHERE action = 'escalate' AND adjusted_score > 0.8
+              AND timestamp > '{since}'
+            ORDER BY timestamp ASC
+            LIMIT {limit}
+        """,
+        "verifier_tp": """
+            SELECT toString(alert_id) AS attack_id,
+                   '' AS source_type,
+                   '' AS hostname,
+                   '' AS mitre_tactic, '' AS mitre_technique,
+                   toInt32(if(priority = 'P1', 4, if(priority = 'P2', 3, if(priority = 'P3', 2, 1)))) AS severity,
+                   '' AS template_id,
+                   analyst_summary AS description,
+                   toString(started_at) AS confirmed_at,
+                   'verifier_confirmed' AS label_source
+            FROM clif_logs.verifier_results
+            WHERE verdict = 'true_positive'
+              AND started_at > '{since}'
+            ORDER BY started_at ASC
+            LIMIT {limit}
+        """,
+    }
+
     def __init__(self, manager: LanceDBManager):
         self.manager = manager
         self._stop = threading.Event()
@@ -517,6 +553,10 @@ class ClickHouseSyncer:
         # Track last-synced timestamp per table
         self._watermarks: dict[str, str] = {
             t: "2000-01-01 00:00:00" for t in self.TABLE_QUERIES
+        }
+        # Track attack_embeddings sync watermarks separately
+        self._attack_watermarks: dict[str, str] = {
+            t: "2000-01-01 00:00:00" for t in self.ATTACK_QUERIES
         }
 
     def _get_ch_client(self) -> CHClient:
@@ -575,6 +615,32 @@ class ClickHouseSyncer:
 
             except Exception as e:
                 log.error("Sync error for %s: %s", table_name, e)
+
+        # --- Auto-sync confirmed attacks into attack_embeddings -----------
+        for source_name, query_template in self.ATTACK_QUERIES.items():
+            try:
+                query = query_template.format(
+                    since=self._attack_watermarks[source_name],
+                    limit=SYNC_BATCH_SIZE,
+                )
+                rows = ch.execute(query, with_column_types=True)
+                data = rows[0]
+                columns = [c[0] for c in rows[1]]
+
+                if not data:
+                    continue
+
+                records = [dict(zip(columns, row)) for row in data]
+
+                latest_ts = str(records[-1].get("confirmed_at", self._attack_watermarks[source_name]))
+                self._attack_watermarks[source_name] = latest_ts
+
+                count = self.manager.ingest_attack_embeddings(records)
+                total_synced += count
+                log.info("Attack sync from %s: %d confirmed attacks (watermark=%s)", source_name, count, latest_ts)
+
+            except Exception as e:
+                log.error("Attack sync error for %s: %s", source_name, e)
 
         if total_synced > 0:
             log.info("Sync cycle complete: %d new embeddings", total_synced)
@@ -844,6 +910,43 @@ async def list_tables():
         tbl = _manager.db.open_table(name)
         tables[name] = {"rows": tbl.count_rows()}
     return {"tables": tables}
+
+
+class TableSearchRequest(BaseModel):
+    """Request body for /tables/{table}/search (Hunter Agent compatibility)."""
+    query_text: str = Field(..., min_length=1, max_length=2000)
+    limit: int = Field(20, ge=1, le=100)
+    filter: str | None = Field(None)
+
+
+@app.post("/tables/{table_name}/search")
+async def table_search(table_name: str, req: TableSearchRequest):
+    """Search endpoint compatible with Hunter Agent similarity_searcher.
+
+    Accepts POST /tables/{table}/search with {query_text, limit, filter}.
+    """
+    if not _manager:
+        raise HTTPException(503, "Service not initialized")
+
+    valid_tables = set(_manager.db.table_names())
+    if table_name not in valid_tables:
+        raise HTTPException(400, f"Invalid table. Valid: {sorted(valid_tables)}")
+
+    try:
+        loop = asyncio.get_event_loop()
+        results = await loop.run_in_executor(
+            _embedding_executor,
+            lambda: _manager.search(
+                query=req.query_text,
+                table_name=table_name,
+                limit=req.limit,
+                filter_sql=req.filter,
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+    return {"query": req.query_text, "table": table_name, "count": len(results), "results": results}
 
 
 # ─── Seed Data ───────────────────────────────────────────────────────────────

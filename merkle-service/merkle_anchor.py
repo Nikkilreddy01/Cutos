@@ -62,7 +62,10 @@ BATCH_WINDOW_SEC = int(os.getenv("MERKLE_BATCH_WINDOW", "1800"))   # 30 min
 DAEMON_INTERVAL  = int(os.getenv("MERKLE_DAEMON_INTERVAL", "30"))  # seconds
 LOG_LEVEL        = os.getenv("LOG_LEVEL", "INFO").upper()
 
-TABLES = ["raw_logs", "security_events", "process_events", "network_events"]
+TABLES = [
+    "raw_logs", "security_events", "process_events", "network_events",
+    "triage_scores", "hunter_investigations", "verifier_results",
+]
 
 # Will be set by CLI args if provided
 _batch_window: int = BATCH_WINDOW_SEC
@@ -108,11 +111,31 @@ def get_last_anchor_time(ch: CHClient, table: str) -> datetime:
     val = rows[0][0] if rows and rows[0][0] else None
     if val is None:
         # First run — look back from the earliest event
-        earliest = ch.execute(f"SELECT min(timestamp) FROM {table}")
+        ts_col = _ts_column(table)
+        earliest = ch.execute(f"SELECT min({ts_col}) FROM {table}")
         if earliest and earliest[0][0]:
             return earliest[0][0]
         return datetime.now(timezone.utc)
     return val
+
+
+# Column helpers — agent tables use different timestamp/ID column names
+def _ts_column(table: str) -> str:
+    """Return the timestamp column name for a table."""
+    if table in ("hunter_investigations", "verifier_results"):
+        return "started_at"
+    return "timestamp"
+
+
+def _id_column(table: str) -> str:
+    """Return the primary ID column for ordering."""
+    if table == "hunter_investigations":
+        return "investigation_id"
+    if table == "verifier_results":
+        return "verification_id"
+    if table == "triage_scores":
+        return "score_id"
+    return "event_id"
 
 
 def fetch_event_hashes(ch: CHClient, table: str, time_from: datetime, time_to: datetime) -> list[str]:
@@ -129,13 +152,22 @@ def fetch_event_hashes(ch: CHClient, table: str, time_from: datetime, time_to: d
         hash_expr = "hex(SHA256(concat(toString(event_id), toString(timestamp), hostname, toString(pid), toString(ppid), binary_path, arguments)))"
     elif table == "network_events":
         hash_expr = "hex(SHA256(concat(toString(event_id), toString(timestamp), hostname, IPv4NumToString(src_ip), IPv4NumToString(dst_ip), toString(src_port), toString(dst_port), protocol)))"
+    elif table == "triage_scores":
+        hash_expr = "hex(SHA256(concat(toString(event_id), toString(timestamp), source_type, hostname, toString(adjusted_score), toString(action), mitre_tactic, mitre_technique)))"
+    elif table == "hunter_investigations":
+        hash_expr = "hex(SHA256(concat(toString(investigation_id), toString(started_at), hostname, source_ip, toString(severity), finding_type, summary)))"
+    elif table == "verifier_results":
+        hash_expr = "hex(SHA256(concat(toString(verification_id), toString(started_at), toString(verdict), toString(confidence), toString(priority), analyst_summary)))"
     else:
         raise ValueError(f"Unknown table: {table}")
 
+    # Tables use different timestamp and ID columns
+    ts_col = _ts_column(table)
+    id_col = _id_column(table)
     rows = ch.execute(
         f"SELECT {hash_expr} AS h FROM {table} "
-        f"WHERE timestamp >= %(t0)s AND timestamp < %(t1)s "
-        f"ORDER BY event_id",
+        f"WHERE {ts_col} >= %(t0)s AND {ts_col} < %(t1)s "
+        f"ORDER BY {id_col}",
         {"t0": time_from, "t1": time_to},
     )
     log.info("Fetched %d hashes from %s [%s, %s)", len(rows), table, time_from, time_to)
@@ -363,9 +395,10 @@ def run_anchor_cycle(ch: CHClient, s3, daemon_mode: bool = False) -> int:
             last_anchor = get_last_anchor_time(ch, table)
             t_from = last_anchor
 
-            # Get max timestamp
+            # Get max timestamp (column varies per table)
+            ts_col = _ts_column(table)
             range_rows = ch.execute(
-                f"SELECT toString(max(timestamp)), count() FROM {table} WHERE timestamp > %(since)s",
+                f"SELECT toString(max({ts_col})), count() FROM {table} WHERE {ts_col} > %(since)s",
                 {"since": t_from},
             )
             if not range_rows or range_rows[0][1] == 0:
@@ -402,8 +435,9 @@ def run_anchor_cycle(ch: CHClient, s3, daemon_mode: bool = False) -> int:
             continue
 
         # Get actual data range (use toString for reliable parsing)
+        ts_col = _ts_column(table)
         range_rows = ch.execute(
-            f"SELECT toString(min(timestamp)), toString(max(timestamp)), count() FROM {table}"
+            f"SELECT toString(min({ts_col})), toString(max({ts_col})), count() FROM {table}"
         )
         if not range_rows or range_rows[0][2] == 0:
             log.info("No events in %s, skipping", table)

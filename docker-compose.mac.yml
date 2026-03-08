@@ -428,6 +428,9 @@ services:
       context: ./agents/hunter
       dockerfile: Dockerfile
     <<: *pc1-hosts
+    depends_on:
+      lancedb:
+        condition: service_healthy
     environment:
       KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
       CONSUMER_GROUP_ID: "clif-hunter-agent"
@@ -489,6 +492,9 @@ services:
       context: ./agents/verifier
       dockerfile: Dockerfile
     <<: *pc1-hosts
+    depends_on:
+      lancedb:
+        condition: service_healthy
     environment:
       KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
       CONSUMER_GROUP_ID: "clif-verifier-agent"
@@ -615,11 +621,10 @@ services:
           memory: 128M
 
   # =========================================================================
-  # LanceDB — Semantic Vector Search (optional: --profile full)
+  # LanceDB — Semantic Vector Search & RAG Engine
   # =========================================================================
   lancedb:
     container_name: clif-lancedb
-    profiles: [full]
     build:
       context: ./lancedb-service
       dockerfile: Dockerfile

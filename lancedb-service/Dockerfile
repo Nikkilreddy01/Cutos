@@ -1,23 +1,16 @@
-# Use the already-cached consumer image (python:3.12-slim base) to avoid Docker Hub pulls
-FROM clif-clif-consumer:latest AS base
+FROM python:3.12-slim
 
 LABEL maintainer="CLIF Team" \
       description="CLIF LanceDB — Semantic Vector Search & RAG Engine" \
-      version="1.0.0"
-
-# Switch to root for package installation
-USER root
+      version="2.0.0"
 
 WORKDIR /app
 
-# Remove consumer-specific files
-RUN rm -f /app/*.py /app/requirements.txt 2>/dev/null || true
-
-# Fix apt lists and install g++
-RUN mkdir -p /var/lib/apt/lists/partial && \
-    apt-get update && \
-    apt-get install -y --no-install-recommends g++ && \
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends g++ curl && \
     rm -rf /var/lib/apt/lists/*
+
+RUN useradd -r -s /usr/sbin/nologin clif
 
 # Install CPU-only PyTorch first (smallest variant, ~200MB vs 2GB CUDA)
 RUN pip install --no-cache-dir --timeout 600 \

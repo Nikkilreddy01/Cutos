@@ -1,8 +1,8 @@
 # =============================================================================
 # CLIF — PC2 Compute & Presentation Tier (Right-Sized for 6C/12T, 16 GB)
 # =============================================================================
-# Runs: Vector, Triage Agent ×2, LanceDB, Merkle, Redpanda Console,
-#       Prometheus, Grafana
+# Runs: Vector, Triage Agent ×4, Hunter, Verifier, XAI, LanceDB, Merkle,
+#       Redpanda Console, Prometheus, Grafana
 #
 # ┌─────────────────────────────────────────────────────────────────────────┐
 # │  Resource Budget                                                       │
@@ -49,6 +49,9 @@ x-pc1-hosts: &pc1-hosts
     - "clickhouse02:${DATA_IP}"
     - "clickhouse-keeper:${DATA_IP}"
     - "minio1:${DATA_IP}"
+    - "redpanda01:${DATA_IP}"
+    - "redpanda02:${DATA_IP}"
+    - "redpanda03:${DATA_IP}"
 
 networks:
   clif-frontend:
@@ -61,6 +64,7 @@ volumes:
   lancedb_data:
   prometheus_data:
   grafana_data:
+  hunter_models:
 
 services:
 
@@ -285,18 +289,20 @@ services:
       DRAIN3_STATE_PATH: /app/drain3_state.bin
       # ── ML model paths ──
       MODEL_DIR: /models
-      MODEL_LGBM_PATH: /models/lgbm_v2.0.0.onnx
-      MODEL_EIF_PATH: /models/eif_v2.0.0.pkl
+      MODEL_LGBM_PATH: /models/lgbm_v6.0.0.onnx
+      MODEL_EIF_PATH: /models/eif_v6.0.0.pkl
       MODEL_EIF_THRESHOLD_PATH: /models/eif_threshold.npy
       MODEL_EIF_CALIBRATION_PATH: /models/eif_calibration.npz
-      MODEL_ARF_CHECKPOINT: /models/arf_v2.0.0.pkl
+      MODEL_ARF_CHECKPOINT: /models/arf_v6.0.0.pkl
       FEATURE_COLS_PATH: /models/feature_cols.pkl
       MANIFEST_PATH: /models/manifest.json
-      # ── Scoring (v5 — LGBM-dominant, 2026-03-05) ──
+      # ── Scoring (v6 — LGBM-dominant) ──
       SCORE_WEIGHTS: "lgbm=0.80,eif=0.12,arf=0.08"
-      DEFAULT_SUSPICIOUS_THRESHOLD: "0.35"
-      DEFAULT_ANOMALOUS_THRESHOLD: "0.78"
+      KAFKA_OFFSET_RESET: "latest"
+      DEFAULT_SUSPICIOUS_THRESHOLD: "0.39"
+      DEFAULT_ANOMALOUS_THRESHOLD: "0.95"
       DISAGREEMENT_THRESHOLD: "0.30"
+      DISAGREEMENT_ESCALATION_FLOOR: "0.75"
       FEATURE_STALENESS_TIMEOUT_SEC: "300"
       EIF_ANOMALY_OVERRIDE_THRESHOLD: "0.65"
       EIF_ANOMALY_OVERRIDE_FLOOR: "0.45"
@@ -378,17 +384,19 @@ services:
       DRAIN3_CONFIG_PATH: /app/drain3.ini
       DRAIN3_STATE_PATH: /app/drain3_state.bin
       MODEL_DIR: /models
-      MODEL_LGBM_PATH: /models/lgbm_v2.0.0.onnx
-      MODEL_EIF_PATH: /models/eif_v2.0.0.pkl
+      MODEL_LGBM_PATH: /models/lgbm_v6.0.0.onnx
+      MODEL_EIF_PATH: /models/eif_v6.0.0.pkl
       MODEL_EIF_THRESHOLD_PATH: /models/eif_threshold.npy
       MODEL_EIF_CALIBRATION_PATH: /models/eif_calibration.npz
-      MODEL_ARF_CHECKPOINT: /models/arf_v2.0.0.pkl
+      MODEL_ARF_CHECKPOINT: /models/arf_v6.0.0.pkl
       FEATURE_COLS_PATH: /models/feature_cols.pkl
       MANIFEST_PATH: /models/manifest.json
       SCORE_WEIGHTS: "lgbm=0.80,eif=0.12,arf=0.08"
-      DEFAULT_SUSPICIOUS_THRESHOLD: "0.35"
-      DEFAULT_ANOMALOUS_THRESHOLD: "0.78"
+      KAFKA_OFFSET_RESET: "latest"
+      DEFAULT_SUSPICIOUS_THRESHOLD: "0.39"
+      DEFAULT_ANOMALOUS_THRESHOLD: "0.95"
       DISAGREEMENT_THRESHOLD: "0.30"
+      DISAGREEMENT_ESCALATION_FLOOR: "0.75"
       FEATURE_STALENESS_TIMEOUT_SEC: "300"
       EIF_ANOMALY_OVERRIDE_THRESHOLD: "0.65"
       EIF_ANOMALY_OVERRIDE_FLOOR: "0.45"
@@ -434,6 +442,342 @@ services:
         reservations:
           cpus: '0.5'
           memory: 768M
+
+  # ── Triage Agent 3 ──
+  clif-triage-agent-3:
+    container_name: clif-triage-agent-3
+    hostname: clif-triage-agent-3
+    build:
+      context: ./agents/triage
+      dockerfile: Dockerfile
+    <<: *pc1-hosts
+    environment:
+      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      CONSUMER_GROUP_ID: "clif-triage-agent"
+      INPUT_TOPICS: "raw-logs,security-events,process-events,network-events"
+      TOPIC_TEMPLATED_LOGS: "templated-logs"
+      TOPIC_TRIAGE_SCORES: "triage-scores"
+      TOPIC_ANOMALY_ALERTS: "anomaly-alerts"
+      TOPIC_HUNTER_TASKS: "hunter-tasks"
+      TOPIC_DEAD_LETTER: "dead-letter"
+      CLICKHOUSE_HOST: ${DATA_IP}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_NATIVE_PORT:-9000}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
+      DRAIN3_DEPTH: 4
+      DRAIN3_SIM_TH: 0.4
+      DRAIN3_MAX_CHILDREN: 100
+      DRAIN3_MAX_CLUSTERS: 1024
+      DRAIN3_CONFIG_PATH: /app/drain3.ini
+      DRAIN3_STATE_PATH: /app/drain3_state.bin
+      MODEL_DIR: /models
+      MODEL_LGBM_PATH: /models/lgbm_v6.0.0.onnx
+      MODEL_EIF_PATH: /models/eif_v6.0.0.pkl
+      MODEL_EIF_THRESHOLD_PATH: /models/eif_threshold.npy
+      MODEL_EIF_CALIBRATION_PATH: /models/eif_calibration.npz
+      MODEL_ARF_CHECKPOINT: /models/arf_v6.0.0.pkl
+      FEATURE_COLS_PATH: /models/feature_cols.pkl
+      MANIFEST_PATH: /models/manifest.json
+      SCORE_WEIGHTS: "lgbm=0.80,eif=0.12,arf=0.08"
+      KAFKA_OFFSET_RESET: "latest"
+      DEFAULT_SUSPICIOUS_THRESHOLD: "0.39"
+      DEFAULT_ANOMALOUS_THRESHOLD: "0.95"
+      DISAGREEMENT_THRESHOLD: "0.30"
+      DISAGREEMENT_ESCALATION_FLOOR: "0.75"
+      FEATURE_STALENESS_TIMEOUT_SEC: "300"
+      EIF_ANOMALY_OVERRIDE_THRESHOLD: "0.65"
+      EIF_ANOMALY_OVERRIDE_FLOOR: "0.45"
+      BATCH_SIZE: "500"
+      INFERENCE_WORKERS: "2"
+      CONN_TIME_WINDOW_SEC: "2.0"
+      CONN_HOST_WINDOW_SIZE: "100"
+      ARF_WARM_RESTART: "true"
+      ARF_REPLAY_HOURS: "24"
+      ARF_REPLAY_MAX_ROWS: "50000"
+      ARF_STREAM_CSV_PATH: "/models/features_arf_stream_features.csv"
+      ARF_N_MODELS: "10"
+      ARF_ADWIN_DELTA: "0.002"
+      ARF_ADWIN_WARNING_DELTA: "0.01"
+      ARF_SEED: "42"
+      ARF_CONFIDENCE_RAMP_SAMPLES: "10000"
+      ARF_LABEL_SOURCE: "lgbm_pseudo"
+      ARF_PSEUDO_LABEL_HIGH: "0.80"
+      ARF_PSEUDO_LABEL_LOW: "0.20"
+      SELFTEST_ENABLED: "true"
+      STARTUP_HEALTH_RETRIES: "30"
+      STARTUP_HEALTH_DELAY_SEC: "2.0"
+      LOG_LEVEL: INFO
+    volumes:
+      - ./agents/triage/models:/models:ro
+    ports:
+      - "8302:8300"
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8300/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.75'
+          memory: 2.25G
+        reservations:
+          cpus: '0.5'
+          memory: 768M
+
+  # ── Triage Agent 4 ──
+  clif-triage-agent-4:
+    container_name: clif-triage-agent-4
+    hostname: clif-triage-agent-4
+    build:
+      context: ./agents/triage
+      dockerfile: Dockerfile
+    <<: *pc1-hosts
+    environment:
+      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      CONSUMER_GROUP_ID: "clif-triage-agent"
+      INPUT_TOPICS: "raw-logs,security-events,process-events,network-events"
+      TOPIC_TEMPLATED_LOGS: "templated-logs"
+      TOPIC_TRIAGE_SCORES: "triage-scores"
+      TOPIC_ANOMALY_ALERTS: "anomaly-alerts"
+      TOPIC_HUNTER_TASKS: "hunter-tasks"
+      TOPIC_DEAD_LETTER: "dead-letter"
+      CLICKHOUSE_HOST: ${DATA_IP}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_NATIVE_PORT:-9000}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
+      DRAIN3_DEPTH: 4
+      DRAIN3_SIM_TH: 0.4
+      DRAIN3_MAX_CHILDREN: 100
+      DRAIN3_MAX_CLUSTERS: 1024
+      DRAIN3_CONFIG_PATH: /app/drain3.ini
+      DRAIN3_STATE_PATH: /app/drain3_state.bin
+      MODEL_DIR: /models
+      MODEL_LGBM_PATH: /models/lgbm_v6.0.0.onnx
+      MODEL_EIF_PATH: /models/eif_v6.0.0.pkl
+      MODEL_EIF_THRESHOLD_PATH: /models/eif_threshold.npy
+      MODEL_EIF_CALIBRATION_PATH: /models/eif_calibration.npz
+      MODEL_ARF_CHECKPOINT: /models/arf_v6.0.0.pkl
+      FEATURE_COLS_PATH: /models/feature_cols.pkl
+      MANIFEST_PATH: /models/manifest.json
+      SCORE_WEIGHTS: "lgbm=0.80,eif=0.12,arf=0.08"
+      KAFKA_OFFSET_RESET: "latest"
+      DEFAULT_SUSPICIOUS_THRESHOLD: "0.39"
+      DEFAULT_ANOMALOUS_THRESHOLD: "0.95"
+      DISAGREEMENT_THRESHOLD: "0.30"
+      DISAGREEMENT_ESCALATION_FLOOR: "0.75"
+      FEATURE_STALENESS_TIMEOUT_SEC: "300"
+      EIF_ANOMALY_OVERRIDE_THRESHOLD: "0.65"
+      EIF_ANOMALY_OVERRIDE_FLOOR: "0.45"
+      BATCH_SIZE: "500"
+      INFERENCE_WORKERS: "2"
+      CONN_TIME_WINDOW_SEC: "2.0"
+      CONN_HOST_WINDOW_SIZE: "100"
+      ARF_WARM_RESTART: "true"
+      ARF_REPLAY_HOURS: "24"
+      ARF_REPLAY_MAX_ROWS: "50000"
+      ARF_STREAM_CSV_PATH: "/models/features_arf_stream_features.csv"
+      ARF_N_MODELS: "10"
+      ARF_ADWIN_DELTA: "0.002"
+      ARF_ADWIN_WARNING_DELTA: "0.01"
+      ARF_SEED: "42"
+      ARF_CONFIDENCE_RAMP_SAMPLES: "10000"
+      ARF_LABEL_SOURCE: "lgbm_pseudo"
+      ARF_PSEUDO_LABEL_HIGH: "0.80"
+      ARF_PSEUDO_LABEL_LOW: "0.20"
+      SELFTEST_ENABLED: "true"
+      STARTUP_HEALTH_RETRIES: "30"
+      STARTUP_HEALTH_DELAY_SEC: "2.0"
+      LOG_LEVEL: INFO
+    volumes:
+      - ./agents/triage/models:/models:ro
+    ports:
+      - "8303:8300"
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8300/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 45s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.75'
+          memory: 2.25G
+        reservations:
+          cpus: '0.5'
+          memory: 768M
+
+  # =========================================================================
+  # Hunter Agent — Triple-Layer Investigation Pipeline
+  # =========================================================================
+  clif-hunter-agent:
+    container_name: clif-hunter-agent
+    hostname: clif-hunter-agent
+    build:
+      context: ./agents/hunter
+      dockerfile: Dockerfile
+    <<: *pc1-hosts
+    depends_on:
+      lancedb:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      CONSUMER_GROUP_ID: "clif-hunter-agent"
+      TOPIC_HUNTER_TASKS: "hunter-tasks"
+      TOPIC_HUNTER_RESULTS: "hunter-results"
+      TOPIC_DEAD_LETTER: "dead-letter"
+      CLICKHOUSE_HOST: ${DATA_IP}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
+      LANCEDB_URL: "http://lancedb:8100"
+      LANCEDB_TIMEOUT_SEC: "3.0"
+      LANCEDB_BACKOFF_SEC: "60.0"
+      HUNTER_PORT: "8400"
+      HUNTER_SCORE_GATE: "0.70"
+      INVESTIGATION_WINDOW_MIN: "15"
+      HUNTER_CONCURRENCY: "8"
+      DEDUP_WINDOW_SEC: "300"
+      KAFKA_MAX_POLL_RECORDS: "100"
+      SIGMA_RULES_DIR: "/app/sigma/rules"
+      CATBOOST_MODEL_PATH: "/app/models/hunter_catboost.cbm"
+      MIN_TRAINING_SAMPLES: "100"
+      RETRAIN_INTERVAL_SEC: "21600"
+      SPC_BASELINE_REFRESH_SEC: "60"
+      SPC_WINDOW_HOURS: "24"
+      BATCH_SIZE: "100"
+      LOG_LEVEL: INFO
+    volumes:
+      - hunter_models:/app/models
+    ports:
+      - "8400:8400"
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8400/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.75'
+          memory: 2G
+        reservations:
+          cpus: '0.5'
+          memory: 512M
+
+  # =========================================================================
+  # Verifier Agent — Forensic Verification & Evidence Chain
+  # =========================================================================
+  clif-verifier-agent:
+    container_name: clif-verifier-agent
+    hostname: clif-verifier-agent
+    build:
+      context: ./agents/verifier
+      dockerfile: Dockerfile
+    <<: *pc1-hosts
+    depends_on:
+      lancedb:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      CONSUMER_GROUP_ID: "clif-verifier-agent"
+      TOPIC_INPUT: "hunter-results"
+      TOPIC_OUTPUT: "verifier-results"
+      CLIF_HMAC_KEY: ${CLIF_HMAC_KEY:-clif-default-hmac-key-change-me}
+      CLICKHOUSE_HOST: ${DATA_IP}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DB:-clif_logs}
+      LANCEDB_URL: "http://lancedb:8100"
+      VERIFIER_PORT: "8500"
+      SKIP_NEGATIVE_VERDICTS: "true"
+      TIMELINE_WINDOW_HOURS: "24"
+      FP_SIMILARITY_THRESHOLD: "0.3"
+      IOC_LOOKBACK_HOURS: "72"
+      EVIDENCE_LOOKBACK_HOURS: "2"
+      LOG_LEVEL: INFO
+    ports:
+      - "8500:8500"
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8500/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '1.0'
+          memory: 512M
+        reservations:
+          cpus: '0.25'
+          memory: 128M
+
+  # =========================================================================
+  # XAI Backend Service — SHAP explainability API for the dashboard
+  # =========================================================================
+  clif-xai-service:
+    container_name: clif-xai-service
+    hostname: clif-xai-service
+    build:
+      context: ./agents/xai-service
+      dockerfile: Dockerfile
+    environment:
+      MODEL_DIR: /models
+      MODEL_LGBM_PATH: /models/lgbm_v6.0.0.onnx
+      FEATURE_COLS_PATH: /models/feature_cols.pkl
+      MANIFEST_PATH: /models/manifest.json
+      LGBM_TXT_PATH: /models/lgbm_v6.0.0.txt
+      SHAP_TOP_K: "10"
+      XAI_HOST: "0.0.0.0"
+      XAI_PORT: "8200"
+      LOG_LEVEL: INFO
+    ports:
+      - "8200:8200"
+    volumes:
+      - ./agents/triage/models:/models:ro
+    networks:
+      - clif-backend
+      - clif-frontend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8200/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.1'
+          memory: 128M
 
   # =========================================================================
   # Prometheus (scrapes both PC1 data tier & PC2 compute tier)

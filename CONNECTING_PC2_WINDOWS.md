@@ -135,10 +135,10 @@ docker compose -f docker-compose.pc2.yml --env-file .env --env-file cluster\.env
 | Container | Role | Port |
 |-----------|------|------|
 | `clif-vector` | Log ingestion → PC1 Redpanda | 8686 (API), 1514 (syslog) |
-| `clif-triage-agent-1..4` | ML triage agents (4 workers) | 8300–8303 |
-| `clif-hunter-agent` | Attack investigation agent | 8400 |
-| `clif-verifier-agent` | Evidence verification agent | 8500 |
-| `clif-xai-service` | SHAP explainability service | 8200 |
+| `clif-triage-1 / 2` | ML triage agents (2 workers) | 8300 / 8301 |
+| `clif-hunter` | Attack investigation agent | 8400 |
+| `clif-verifier` | Evidence verification agent | 8500 |
+| `clif-xai` | SHAP explainability service | 8200 |
 | `clif-lancedb` *(--profile full)* | Vector semantic search | 8100 |
 | `clif-merkle` | Merkle evidence anchoring | 8600 |
 | `prometheus` | Metrics | 9090 |

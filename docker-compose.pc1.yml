@@ -254,8 +254,8 @@ services:
     command:
       - redpanda
       - start
-      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
-      - --advertise-kafka-addr internal://redpanda01:9092,external://${DATA_IP:-localhost}:19092
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:17092
+      - --advertise-kafka-addr internal://redpanda01:9092,external://${DATA_IP:-localhost}:17092
       - --rpc-addr 0.0.0.0:33145
       - --advertise-rpc-addr redpanda01:33145
       - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
@@ -266,7 +266,7 @@ services:
       - --default-log-level=warn
       - --seeds redpanda01:33145
     ports:
-      - "19092:19092"                          # Kafka external (PC2 connects here)
+      - "17092:17092"                          # Kafka external (PC2 connects here)
       - "18082:18082"                          # Pandaproxy external
       - "${REDPANDA_ADMIN_PORT:-9644}:9644"    # Admin API / metrics
     volumes:
@@ -420,11 +420,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.1'
-          memory: 375M
+          cpus: '0.5'
+          memory: 768M
         reservations:
-          cpus: '0.05'
-          memory: 128M
+          cpus: '0.25'
+          memory: 256M
 
   # =========================================================================
   # MinIO Node 2
@@ -452,11 +452,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.1'
-          memory: 375M
+          cpus: '0.5'
+          memory: 768M
         reservations:
-          cpus: '0.05'
-          memory: 128M
+          cpus: '0.25'
+          memory: 256M
 
   # =========================================================================
   # MinIO Node 3
@@ -484,11 +484,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.1'
-          memory: 375M
+          cpus: '0.5'
+          memory: 768M
         reservations:
-          cpus: '0.05'
-          memory: 128M
+          cpus: '0.25'
+          memory: 256M
 
   # =========================================================================
   # MinIO bucket initialiser (creates buckets then exits)
@@ -616,10 +616,10 @@ services:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
       CONSUMER_GROUP_ID: ${CONSUMER_GROUP_ID:-clif-clickhouse-consumer}
       CONSUMER_BATCH_SIZE: ${CONSUMER_BATCH_SIZE:-500000}
-      CONSUMER_FLUSH_INTERVAL_SEC: ${CONSUMER_FLUSH_INTERVAL_SEC:-0.5}
-      CONSUMER_MAX_RETRIES: ${CONSUMER_MAX_RETRIES:-5}
+      CONSUMER_FLUSH_INTERVAL_SEC: ${CONSUMER_FLUSH_INTERVAL_SEC:-2}
+      CONSUMER_MAX_RETRIES: ${CONSUMER_MAX_RETRIES:-10}
       CONSUMER_POLL_BATCH: ${CONSUMER_POLL_BATCH:-50000}
-      CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-4}
+      CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-2}
       LOG_LEVEL: INFO
     depends_on:
       clickhouse01:
@@ -668,10 +668,10 @@ services:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
       CONSUMER_GROUP_ID: ${CONSUMER_GROUP_ID:-clif-clickhouse-consumer}
       CONSUMER_BATCH_SIZE: ${CONSUMER_BATCH_SIZE:-500000}
-      CONSUMER_FLUSH_INTERVAL_SEC: ${CONSUMER_FLUSH_INTERVAL_SEC:-0.5}
-      CONSUMER_MAX_RETRIES: ${CONSUMER_MAX_RETRIES:-5}
+      CONSUMER_FLUSH_INTERVAL_SEC: ${CONSUMER_FLUSH_INTERVAL_SEC:-2}
+      CONSUMER_MAX_RETRIES: ${CONSUMER_MAX_RETRIES:-10}
       CONSUMER_POLL_BATCH: ${CONSUMER_POLL_BATCH:-50000}
-      CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-4}
+      CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-2}
       LOG_LEVEL: INFO
     depends_on:
       clickhouse01:

@@ -29,7 +29,7 @@ export async function GET(request: Request) {
              countIf(severity = 3) AS high,
              countIf(severity = 2) AS medium
            FROM clif_logs.security_events
-           WHERE timestamp >= now() - INTERVAL 24 HOUR`
+           WHERE timestamp >= now() - INTERVAL 30 DAY`
         ),
         // Event counts per table
         queryClickHouse<{ table_name: string; cnt: string }>(

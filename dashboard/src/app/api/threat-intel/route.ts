@@ -29,7 +29,7 @@ export async function GET(request: Request) {
              max(severity) AS max_sev
            FROM clif_logs.security_events
            WHERE mitre_technique != ''
-             AND timestamp >= now() - INTERVAL 24 HOUR
+             AND timestamp >= now() - INTERVAL 30 DAY
            GROUP BY mitre_technique, mitre_tactic
            ORDER BY cnt DESC
            LIMIT 20`
@@ -48,7 +48,7 @@ export async function GET(request: Request) {
              max(severity) AS max_sev
            FROM clif_logs.security_events
            WHERE severity >= 2
-             AND timestamp >= now() - INTERVAL 24 HOUR
+             AND timestamp >= now() - INTERVAL 30 DAY
            GROUP BY hostname
            ORDER BY cnt DESC
            LIMIT 15`
@@ -66,7 +66,7 @@ export async function GET(request: Request) {
            FROM clif_logs.security_events
            WHERE severity >= 3
              AND mitre_technique != ''
-             AND timestamp >= now() - INTERVAL 24 HOUR
+             AND timestamp >= now() - INTERVAL 30 DAY
            GROUP BY hour, mitre_technique
            ORDER BY hour DESC
            LIMIT 50`
@@ -96,7 +96,7 @@ export async function GET(request: Request) {
            FROM clif_logs.security_events
            WHERE severity >= 2
              AND ip_address != toIPv4('0.0.0.0')
-             AND timestamp >= now() - INTERVAL 24 HOUR
+             AND timestamp >= now() - INTERVAL 30 DAY
            GROUP BY ip_address, source, mitre_technique, mitre_tactic
            ORDER BY cnt DESC
            LIMIT 30`

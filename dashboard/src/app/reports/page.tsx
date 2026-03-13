@@ -308,7 +308,7 @@ export default function ReportsPage() {
           <Card className="border-l-4 border-l-red-500/60">
             <CardContent className="flex items-center justify-between p-5">
               <div>
-                <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Alerts (24h)</p>
+                <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Alerts (30d)</p>
                 {loading ? (
                   <Skeleton className="mt-2 h-9 w-24" />
                 ) : (

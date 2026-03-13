@@ -634,3 +634,174 @@ class ScoreFusion:
             },
             "arf_confidence_ramp_samples": config.ARF_CONFIDENCE_RAMP_SAMPLES,
         }
+
+
+class DriftMonitor:
+    """
+    Monitors feature distribution drift via PSI and KL divergence.
+
+    Collects feature vectors during inference and periodically compares
+    them against the training baseline. Results are written to the
+    pipeline_metrics table in ClickHouse.
+
+    PSI (Population Stability Index):
+        For each feature, bin the training and inference distributions into
+        N quantile buckets, then: PSI = sum (p_i - q_i) * ln(p_i / q_i)
+        PSI < 0.1 = no drift, 0.1-0.25 = moderate, > 0.25 = significant
+
+    KL Divergence:
+        KL(P || Q) = sum p_i * ln(p_i / q_i) where P = inference, Q = training
+    """
+
+    def __init__(self, ch_client, feature_names: List[str]):
+        self._ch_client = ch_client
+        self._feature_names = feature_names
+        self._buffer: List[np.ndarray] = []
+        self._baseline: Optional[np.ndarray] = None
+        self._baseline_quantiles: Optional[Dict[str, np.ndarray]] = None
+        self._batch_counter = 0
+        self._last_psi: Optional[float] = None
+        self._last_kl: Optional[float] = None
+        self._per_feature_psi: Dict[str, float] = {}
+        self._lock = threading.Lock()
+
+        # Try to load training baseline from the replay buffer
+        self._load_baseline()
+
+    def _load_baseline(self) -> None:
+        """Load training baseline distribution from arf_replay_buffer."""
+        if self._ch_client is None:
+            return
+        try:
+            cols = ", ".join(self._feature_names)
+            rows = self._ch_client.execute(
+                f"SELECT {cols} FROM clif_logs.arf_replay_buffer "
+                f"ORDER BY timestamp ASC LIMIT {config.DRIFT_WINDOW_SIZE}"
+            )
+            if len(rows) < 100:
+                logger.info("Drift baseline too small (%d rows), skipping", len(rows))
+                return
+
+            self._baseline = np.array(rows, dtype=np.float32)
+            # Pre-compute quantile edges for each feature
+            self._baseline_quantiles = {}
+            n_bins = config.DRIFT_PSI_BINS
+            for i, name in enumerate(self._feature_names):
+                col = self._baseline[:, i]
+                quantiles = np.linspace(0, 100, n_bins + 1)
+                edges = np.percentile(col, quantiles)
+                edges = np.unique(edges)
+                self._baseline_quantiles[name] = edges
+
+            logger.info(
+                "Drift baseline loaded: %d samples, %d features",
+                len(rows), len(self._feature_names),
+            )
+        except Exception as e:
+            logger.warning("Failed to load drift baseline: %s", e)
+
+    def record_batch(self, X: np.ndarray) -> None:
+        """Record a batch of feature vectors for drift analysis."""
+        if not config.DRIFT_ENABLED or self._baseline is None:
+            return
+
+        with self._lock:
+            self._buffer.append(X.copy())
+            self._batch_counter += 1
+
+            if self._batch_counter % config.DRIFT_INTERVAL_BATCHES == 0:
+                all_features = np.vstack(self._buffer)
+                if len(all_features) > config.DRIFT_WINDOW_SIZE:
+                    all_features = all_features[-config.DRIFT_WINDOW_SIZE:]
+                self._buffer = [all_features]
+
+                threading.Thread(
+                    target=self._compute_and_store_drift,
+                    args=(all_features,),
+                    daemon=True,
+                ).start()
+
+    def _compute_and_store_drift(self, current: np.ndarray) -> None:
+        """Compute PSI and KL divergence and store in pipeline_metrics."""
+        try:
+            eps = 1e-8
+            total_psi = 0.0
+            total_kl = 0.0
+            per_feature_psi: Dict[str, float] = {}
+
+            for i, name in enumerate(self._feature_names):
+                baseline_col = self._baseline[:, i]
+                current_col = current[:, i]
+
+                edges = self._baseline_quantiles.get(name)
+                if edges is None or len(edges) < 2:
+                    continue
+
+                baseline_hist = np.histogram(baseline_col, bins=edges)[0].astype(float)
+                current_hist = np.histogram(current_col, bins=edges)[0].astype(float)
+
+                baseline_hist = baseline_hist / (baseline_hist.sum() + eps) + eps
+                current_hist = current_hist / (current_hist.sum() + eps) + eps
+
+                feature_psi = float(np.sum(
+                    (current_hist - baseline_hist) * np.log(current_hist / baseline_hist)
+                ))
+                per_feature_psi[name] = feature_psi
+                total_psi += feature_psi
+
+                total_kl += float(np.sum(current_hist * np.log(current_hist / baseline_hist)))
+
+            n_features = len(self._feature_names)
+            avg_psi = total_psi / max(n_features, 1)
+            avg_kl = total_kl / max(n_features, 1)
+
+            self._last_psi = avg_psi
+            self._last_kl = avg_kl
+            self._per_feature_psi = per_feature_psi
+
+            if avg_psi >= config.DRIFT_PSI_CRITICAL:
+                logger.warning(
+                    "CRITICAL DRIFT detected: PSI=%.4f, KL=%.4f (threshold=%.2f)",
+                    avg_psi, avg_kl, config.DRIFT_PSI_CRITICAL,
+                )
+            elif avg_psi >= config.DRIFT_PSI_WARNING:
+                logger.warning(
+                    "Moderate drift detected: PSI=%.4f, KL=%.4f",
+                    avg_psi, avg_kl,
+                )
+
+            if self._ch_client is not None:
+                from datetime import datetime, timezone
+
+                ts = datetime.now(timezone.utc)
+                rows = [
+                    (ts, "psi_drift", float(avg_psi)),
+                    (ts, "kl_divergence", float(avg_kl)),
+                    (ts, "psi_max", float(max(per_feature_psi.values())) if per_feature_psi else 0.0),
+                ]
+                top_features = sorted(per_feature_psi.items(), key=lambda x: x[1], reverse=True)[:5]
+                for feat_name, feat_psi in top_features:
+                    rows.append((ts, f"psi_feature_{feat_name}", float(feat_psi)))
+
+                self._ch_client.execute(
+                    "INSERT INTO clif_logs.pipeline_metrics (ts, metric, value) VALUES",
+                    rows,
+                )
+                logger.info(
+                    "Drift metrics stored: PSI=%.4f, KL=%.4f, max_feature_PSI=%.4f",
+                    avg_psi, avg_kl, max(per_feature_psi.values()) if per_feature_psi else 0.0,
+                )
+
+        except Exception as e:
+            logger.warning("Drift computation failed: %s", e)
+
+    def get_stats(self) -> Dict[str, Any]:
+        return {
+            "enabled": config.DRIFT_ENABLED,
+            "baseline_loaded": self._baseline is not None,
+            "baseline_size": len(self._baseline) if self._baseline is not None else 0,
+            "batches_since_last_check": self._batch_counter % config.DRIFT_INTERVAL_BATCHES,
+            "last_psi": self._last_psi,
+            "last_kl": self._last_kl,
+            "per_feature_psi": self._per_feature_psi,
+        }

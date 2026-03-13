@@ -130,7 +130,7 @@ export async function GET(request: Request) {
             `SELECT count() AS cnt
              FROM clif_logs.security_events
              WHERE severity >= 3
-               AND timestamp >= now() - INTERVAL 1 HOUR`
+               AND timestamp >= now() - INTERVAL 30 DAY`
           ),
           queryClickHouse<{ tbl: string; cnt: string }>(
             `SELECT 'raw_logs' AS tbl, count() AS cnt FROM clif_logs.raw_logs
@@ -327,7 +327,7 @@ export async function GET(request: Request) {
         network_events: "toString(event_id) AS event_id, timestamp, protocol AS log_source, hostname, toNullable(toUInt8(is_suspicious)) AS severity, concat(IPv4NumToString(src_ip), ':', toString(src_port), ' → ', IPv4NumToString(dst_ip), ':', toString(dst_port), ' ', dns_query) AS raw, 'network_events' AS _table",
       };
       const results = await Promise.allSettled(
-        tables.map((t) => queryClickHouse(`SELECT ${cols[t]} FROM clif_logs.${t} PREWHERE timestamp >= today() ORDER BY timestamp DESC LIMIT 25 SETTINGS max_threads = 2, optimize_read_in_order = 1`))
+        tables.map((t) => queryClickHouse(`SELECT ${cols[t]} FROM clif_logs.${t} PREWHERE timestamp >= now() - INTERVAL 30 DAY ORDER BY timestamp DESC LIMIT 25 SETTINGS max_threads = 2, optimize_read_in_order = 1`))
       );
       const merged: Record<string, unknown>[] = [];
       for (const r of results) {

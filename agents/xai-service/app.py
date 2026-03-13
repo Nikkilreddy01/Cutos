@@ -284,6 +284,7 @@ async def xai_status():
             "multiclass": "N/A",
         },
         "model_version": _manifest.get("version", "unknown"),
+        "trained_at": _manifest.get("trained_at"),
         "metrics": lgbm_info.get("metrics", {}),
     }
 

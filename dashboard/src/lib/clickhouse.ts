@@ -274,6 +274,21 @@ const VALID_TABLES = new Set([
   "triage_scores",
   "hunter_investigations",
   "verifier_results",
+  "pipeline_metrics",
+  "feedback_labels",
+  "report_history",
+  "sigma_rules",
+  "triage_score_rollup",
+  "arf_replay_buffer",
+  "hunter_training_data",
+  "entity_baselines",
+  "sigma_rule_hits",
+  "hunter_model_health",
+  "asset_criticality",
+  "mitre_mapping_rules",
+  "features_entity_freq",
+  "features_template_rarity",
+  "features_entity_baseline",
 ]);
 
 /**

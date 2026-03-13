@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"math/rand"
 	"strings"
 	"sync"
 	"time"
@@ -56,8 +57,8 @@ func (w *ClickHouseWriter) connect() error {
 			},
 			Settings: clickhouse.Settings{
 				"async_insert":                 1,
-				"wait_for_async_insert":        1,
-				"async_insert_busy_timeout_ms": 100,
+				"wait_for_async_insert":        0,
+				"async_insert_busy_timeout_ms": 200,
 				"async_insert_max_data_size":   104857600,
 				"max_insert_threads":           4,
 			},
@@ -132,6 +133,14 @@ func (w *ClickHouseWriter) Insert(ctx context.Context, table string, columns []s
 			if attempt == w.cfg.MaxRetries {
 				return 0, fmt.Errorf("writer-%d: send %s (%d rows) failed: %w", w.id, table, rowCount, err)
 			}
+			// Exponential backoff with jitter — handles MinIO TooManyRequests (429)
+			backoff := time.Duration(1<<uint(attempt)) * time.Second
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+			jitter := time.Duration(rand.Int63n(int64(backoff / 2)))
+			slog.Info("Backoff before retry", "writer", w.id, "table", table, "wait", backoff+jitter)
+			time.Sleep(backoff + jitter)
 			w.reconnect()
 			continue
 		}
@@ -145,12 +154,15 @@ func (w *ClickHouseWriter) reconnect() {
 		w.conn.Close()
 	}
 	sleep := 2 * time.Second
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 5; i++ {
 		if err := w.connect(); err == nil {
 			return
 		}
 		time.Sleep(sleep)
 		sleep *= 2
+		if sleep > 30*time.Second {
+			sleep = 30 * time.Second
+		}
 	}
 }
 

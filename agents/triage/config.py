@@ -179,6 +179,18 @@ SELFTEST_ENABLED = os.getenv("SELFTEST_ENABLED", "true").lower() == "true"
 STARTUP_HEALTH_RETRIES = int(os.getenv("STARTUP_HEALTH_RETRIES", "30"))
 STARTUP_HEALTH_DELAY_SEC = float(os.getenv("STARTUP_HEALTH_DELAY_SEC", "2.0"))
 
+# ── Drift Monitoring ────────────────────────────────────────────────────────
+# PSI (Population Stability Index) and KL divergence are computed periodically
+# comparing current inference feature distributions against training baselines.
+# Results are stored in pipeline_metrics table for dashboard consumption.
+
+DRIFT_ENABLED = os.getenv("DRIFT_ENABLED", "true").lower() == "true"
+DRIFT_INTERVAL_BATCHES = int(os.getenv("DRIFT_INTERVAL_BATCHES", "500"))
+DRIFT_WINDOW_SIZE = int(os.getenv("DRIFT_WINDOW_SIZE", "5000"))
+DRIFT_PSI_BINS = int(os.getenv("DRIFT_PSI_BINS", "10"))
+DRIFT_PSI_WARNING = float(os.getenv("DRIFT_PSI_WARNING", "0.1"))
+DRIFT_PSI_CRITICAL = float(os.getenv("DRIFT_PSI_CRITICAL", "0.25"))
+
 # ── Source Type Numeric Mapping ─────────────────────────────────────────────
 # Must match the encoding used during training (06_extract_features.py)
 

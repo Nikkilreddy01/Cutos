@@ -243,30 +243,43 @@ func RunConsumer(ctx context.Context, cfg *Config, pool *WriterPool) error {
 		}()
 	}
 
-	// ── doFlushAndCommit: snapshot → flush → commit ──
+	// ── doFlushAndCommit: non-blocking (snapshot sync, I/O in goroutine) ──
+	var flushInProgress atomic.Bool
+	var flushWg sync.WaitGroup
+
 	doFlushAndCommit := func(label string) {
 		if totalBuffered.Load() == 0 {
 			return
 		}
-		flushed, ok := FlushAllParallel(ctx, pool, buffers, cfg.FlushWorkers)
-		if flushed > 0 {
-			stats.RecordFlush(flushed)
+		if !flushInProgress.CompareAndSwap(false, true) {
+			return // another flush is in-flight
 		}
 		totalBuffered.Store(0)
 
-		commitMu.Lock()
-		toCommit := make([]kafka.Message, len(pendingCommits))
-		copy(toCommit, pendingCommits)
-		pendingCommits = pendingCommits[:0]
-		commitMu.Unlock()
+		flushWg.Add(1)
+		go func() {
+			defer flushWg.Done()
+			defer flushInProgress.Store(false)
 
-		if ok && len(toCommit) > 0 {
-			if err := reader.CommitMessages(ctx, toCommit...); err != nil {
-				slog.Warn("Offset commit failed", "trigger", label, "err", err)
+			flushed, ok := FlushAllParallel(ctx, pool, buffers, cfg.FlushWorkers)
+			if flushed > 0 {
+				stats.RecordFlush(flushed)
 			}
-		} else if !ok {
-			slog.Warn("Skipping offset commit — flush had errors", "trigger", label)
-		}
+
+			commitMu.Lock()
+			toCommit := make([]kafka.Message, len(pendingCommits))
+			copy(toCommit, pendingCommits)
+			pendingCommits = pendingCommits[:0]
+			commitMu.Unlock()
+
+			if ok && len(toCommit) > 0 {
+				if err := reader.CommitMessages(ctx, toCommit...); err != nil {
+					slog.Warn("Offset commit failed", "trigger", label, "err", err)
+				}
+			} else if !ok {
+				slog.Warn("Skipping offset commit — flush had errors", "trigger", label)
+			}
+		}()
 	}
 
 	slog.Info("Consumer running",
@@ -330,6 +343,7 @@ shutdown:
 	slog.Info("Shutdown: draining workers...")
 	close(msgCh)
 	workerWg.Wait()
+	flushWg.Wait() // wait for any in-flight flush to complete
 
 	// Final flush with background context (no cancellation)
 	flushed, ok := FlushAllParallel(context.Background(), pool, buffers, cfg.FlushWorkers)

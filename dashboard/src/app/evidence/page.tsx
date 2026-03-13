@@ -155,15 +155,19 @@ export default function EvidencePage() {
     setVerifying((prev) => ({ ...prev, [batchId]: true }));
     try {
       const res = await fetch(`/api/evidence/verify?batchId=${encodeURIComponent(batchId)}`);
-      const result: VerifyResult = await res.json();
-      setVerifyResults((prev) => ({ ...prev, [batchId]: result }));
-      if (result.verified) {
+      const result = await res.json();
+      if (!res.ok) {
+        toast.error(result.error ?? `Verification failed (${res.status})`);
+        return;
+      }
+      setVerifyResults((prev) => ({ ...prev, [batchId]: result as VerifyResult }));
+      if ((result as VerifyResult).verified) {
         toast.success(`Integrity verified`, {
-          description: `${evidenceId(batches.find((b) => b.id === batchId)!)} — ${formatNumber(result.actualCount)} events, depth ${result.depth}`,
+          description: `${evidenceId(batches.find((b) => b.id === batchId)!)} — ${formatNumber((result as VerifyResult).actualCount)} events, depth ${(result as VerifyResult).depth}`,
         });
       } else {
         toast.error(`TAMPERING DETECTED`, {
-          description: `Stored: ${result.storedRoot.slice(0, 16)}… ≠ Computed: ${result.computedRoot.slice(0, 16)}…`,
+          description: `Stored: ${(result as VerifyResult).storedRoot.slice(0, 16)}… ≠ Computed: ${(result as VerifyResult).computedRoot.slice(0, 16)}…`,
         });
       }
     } catch {

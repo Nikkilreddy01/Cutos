@@ -32,7 +32,7 @@ export async function GET(request: Request) {
           `SELECT severity, count() AS cnt
            FROM clif_logs.security_events
            WHERE severity >= 2
-             AND timestamp >= now() - INTERVAL 24 HOUR
+             AND timestamp >= now() - INTERVAL 30 DAY
            GROUP BY severity
            ORDER BY severity DESC`
         ),
@@ -42,11 +42,11 @@ export async function GET(request: Request) {
            LEFT JOIN (
              SELECT event_id, argMax(adjusted_score, timestamp) AS adjusted_score
              FROM clif_logs.triage_scores
-             WHERE timestamp >= now() - INTERVAL 25 HOUR
+             WHERE timestamp >= now() - INTERVAL 30 DAY
              GROUP BY event_id
            ) AS ts ON ts.event_id = se.event_id
            WHERE se.severity >= 2
-             AND se.timestamp >= now() - INTERVAL 24 HOUR
+             AND se.timestamp >= now() - INTERVAL 30 DAY
            ORDER BY se.timestamp DESC
            LIMIT 100`
         ),

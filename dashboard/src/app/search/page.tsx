@@ -60,7 +60,7 @@ function SearchPageInner() {
   // Initialise from URL params (shareable links)
   const [query, setQuery] = useState(searchParams.get("q") ?? "");
   const [table, setTable] = useState(searchParams.get("table") ?? "raw_logs");
-  const [timeRange, setTimeRange] = useState(searchParams.get("range") ?? "24h");
+  const [timeRange, setTimeRange] = useState(searchParams.get("range") ?? "30d");
   const [severity, setSeverity] = useState(searchParams.get("severity") ?? "");
   const [results, setResults] = useState<EventRow[]>([]);
   const [total, setTotal] = useState(0);

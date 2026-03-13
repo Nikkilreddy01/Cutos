@@ -75,7 +75,7 @@ services:
       dockerfile: Dockerfile
     <<: *pc1-hosts
     environment:
-      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29092,${DATA_IP}:39092"
       CONSUMER_GROUP_ID: "clif-triage-agent"
       INPUT_TOPICS: "raw-logs,security-events,process-events,network-events"
       TOPIC_TEMPLATED_LOGS: "templated-logs"
@@ -163,7 +163,7 @@ services:
       dockerfile: Dockerfile
     <<: *pc1-hosts
     environment:
-      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29092,${DATA_IP}:39092"
       CONSUMER_GROUP_ID: "clif-triage-agent"
       INPUT_TOPICS: "raw-logs,security-events,process-events,network-events"
       TOPIC_TEMPLATED_LOGS: "templated-logs"
@@ -251,7 +251,7 @@ services:
       dockerfile: Dockerfile
     <<: *pc1-hosts
     environment:
-      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29092,${DATA_IP}:39092"
       CONSUMER_GROUP_ID: "clif-triage-agent"
       INPUT_TOPICS: "raw-logs,security-events,process-events,network-events"
       TOPIC_TEMPLATED_LOGS: "templated-logs"
@@ -339,7 +339,7 @@ services:
       dockerfile: Dockerfile
     <<: *pc1-hosts
     environment:
-      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29092,${DATA_IP}:39092"
       CONSUMER_GROUP_ID: "clif-triage-agent"
       INPUT_TOPICS: "raw-logs,security-events,process-events,network-events"
       TOPIC_TEMPLATED_LOGS: "templated-logs"
@@ -432,7 +432,7 @@ services:
       lancedb:
         condition: service_healthy
     environment:
-      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29092,${DATA_IP}:39092"
       CONSUMER_GROUP_ID: "clif-hunter-agent"
       TOPIC_HUNTER_TASKS: "hunter-tasks"
       TOPIC_HUNTER_RESULTS: "hunter-results"
@@ -496,7 +496,7 @@ services:
       lancedb:
         condition: service_healthy
     environment:
-      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29092,${DATA_IP}:39092"
+      KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29092,${DATA_IP}:39092"
       CONSUMER_GROUP_ID: "clif-verifier-agent"
       TOPIC_INPUT: "hunter-results"
       TOPIC_OUTPUT: "verifier-results"

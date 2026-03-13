@@ -48,7 +48,7 @@ import config
 from drain3_miner import Drain3Miner
 from feature_extractor import ConnectionTracker, FeatureExtractor, FEATURE_NAMES
 from model_ensemble import ModelEnsemble
-from score_fusion import AllowlistChecker, IOCLookup, ScoreFusion, TriageResult
+from score_fusion import AllowlistChecker, DriftMonitor, IOCLookup, ScoreFusion, TriageResult
 from shap_explainer import FeatureAttributor
 
 # ── Deterministic event_id from Kafka coordinates ────────────────────────────
@@ -287,6 +287,12 @@ class TriageProcessor:
             self._ensemble._lgbm, FEATURE_NAMES
         )
 
+        # Drift monitor (PSI + KL divergence)
+        self._drift_monitor = DriftMonitor(
+            ch_client=self._ch_client,
+            feature_names=list(FEATURE_NAMES),
+        )
+
         # ─── Startup self-test ─────────────────────────────────────────
         if config.SELFTEST_ENABLED:
             self._run_selftest()
@@ -495,6 +501,9 @@ class TriageProcessor:
             )
             return self._process_batch_single(features_list, valid_indices, events)
 
+        # ── Step 2b: Drift monitoring ───────────────────────────────────
+        self._drift_monitor.record_batch(X)
+
         # ── Step 3: Score fusion + routing ──────────────────────────────
         valid_events = [events[i] for i in valid_indices]
         results = self._fusion.fuse_batch(model_scores, features_list, valid_events)
@@ -680,6 +689,7 @@ class TriageProcessor:
             "extractor": self._extractor.get_stats(),
             "ensemble": self._ensemble.get_stats(),
             "fusion": self._fusion.get_stats(),
+            "drift": self._drift_monitor.get_stats(),
         }
 
 

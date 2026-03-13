@@ -243,7 +243,7 @@ export default function ThreatIntelPage() {
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
               <Activity className="h-4 w-4 text-purple-500" />
-              Live MITRE ATT&CK Detections (24h)
+              Live MITRE ATT&CK Detections (30d)
               <Badge variant="outline" className="ml-1 tabular-nums text-[10px]">
                 {liveMitre.reduce((s, m) => s + m.count, 0)} total
               </Badge>
@@ -303,7 +303,7 @@ export default function ThreatIntelPage() {
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
               <AlertTriangle className="h-4 w-4 text-amber-600" />
-              Active Threat Indicators (Last 24h)
+              Active Threat Indicators (Last 30d)
               <Badge variant="high" className="ml-1 tabular-nums text-[10px]">{liveIOCs.length} hosts</Badge>
             </CardTitle>
           </CardHeader>

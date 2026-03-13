@@ -291,7 +291,7 @@ function heatTextColor(intensity: number): string {
    Main Dashboard Page
    ══════════════════════════════════════════════════════════════ */
 export default function DashboardPage() {
-  const [timeRange, setTimeRange] = useState("24h");
+  const [timeRange, setTimeRange] = useState("30d");
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
   const [mounted, setMounted] = useState(false);

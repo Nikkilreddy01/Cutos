@@ -149,10 +149,22 @@ export async function GET(request: Request) {
     };
     const title = REPORT_TITLES[reportType] ?? "Report";
 
+    // Helper: record report generation in history table (fire-and-forget)
+    // Values are all server-controlled constants (title from REPORT_TITLES, template from validTypes, format from validFormats)
+    const recordHistory = (sizeBytes: number) => {
+      const safeTitle = title.replace(/'/g, "''");
+      queryClickHouse(
+        `INSERT INTO clif_logs.report_history (title, template, format, size_bytes, created_by)
+         VALUES ('${safeTitle}', '${reportType}', '${format}', ${Math.floor(sizeBytes)}, 'dashboard')`
+      ).catch(() => { /* best-effort */ });
+    };
+
     // ── JSON format ──
     if (format === "json") {
       const jsonReport = buildJsonReport(reportType, title, now, alerts, evidence, events, mitre, categories, totalEvents, criticalCount, highCount);
-      return new NextResponse(JSON.stringify(jsonReport, null, 2), {
+      const body = JSON.stringify(jsonReport, null, 2);
+      recordHistory(new TextEncoder().encode(body).length);
+      return new NextResponse(body, {
         headers: {
           "Content-Type": "application/json",
           "Content-Disposition": `attachment; filename="CLIF-${title.replace(/\s+/g, "-")}-${now.slice(0, 10)}.json"`,
@@ -163,6 +175,7 @@ export async function GET(request: Request) {
     // ── CSV format ──
     if (format === "csv") {
       const csv = buildCsvReport(reportType, alerts, evidence, mitre);
+      recordHistory(new TextEncoder().encode(csv).length);
       return new NextResponse(csv, {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
@@ -174,6 +187,7 @@ export async function GET(request: Request) {
     // ── Markdown format ──
     if (format === "markdown") {
       const md = buildMarkdownReport(reportType, title, now, alerts, evidence, events, mitre, categories, totalEvents, criticalCount, highCount);
+      recordHistory(new TextEncoder().encode(md).length);
       return new NextResponse(md, {
         headers: {
           "Content-Type": "text/markdown; charset=utf-8",
@@ -185,6 +199,7 @@ export async function GET(request: Request) {
     // ── PDF format (HTML-based for browser rendering / print-to-pdf) ──
     if (format === "pdf") {
       const html = buildHtmlReport(reportType, title, now, alerts, evidence, events, mitre, categories, totalEvents, criticalCount, highCount);
+      recordHistory(new TextEncoder().encode(html).length);
       return new NextResponse(html, {
         headers: {
           "Content-Type": "text/html; charset=utf-8",

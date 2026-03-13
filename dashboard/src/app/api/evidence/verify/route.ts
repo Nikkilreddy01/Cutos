@@ -7,9 +7,9 @@ import { log } from "@/lib/logger";
 export const dynamic = "force-dynamic";
 
 /** Tables for which we know hash expressions — strict allowlist */
-const HASH_TABLES = new Set(["raw_logs", "security_events", "process_events", "network_events"]);
+const HASH_TABLES = new Set(["raw_logs", "security_events", "process_events", "network_events", "triage_scores", "hunter_investigations", "verifier_results"]);
 
-const RATE_LIMIT = { maxTokens: 10, refillRate: 0.5 }; // Verification is expensive — lower rate
+const RATE_LIMIT = { maxTokens: 80, refillRate: 2 }; // Allow batch verification of all evidence
 
 function sha256Hex(data: string): string {
   return createHash("sha256").update(data).digest("hex");
@@ -51,9 +51,29 @@ function getHashExpr(table: string): string {
       return "hex(SHA256(concat(toString(event_id), toString(timestamp), hostname, toString(pid), toString(ppid), binary_path, arguments)))";
     case "network_events":
       return "hex(SHA256(concat(toString(event_id), toString(timestamp), hostname, IPv4NumToString(src_ip), IPv4NumToString(dst_ip), toString(src_port), toString(dst_port), protocol)))";
+    case "triage_scores":
+      return "hex(SHA256(concat(toString(event_id), toString(timestamp), source_type, hostname, toString(adjusted_score), toString(action), mitre_tactic, mitre_technique)))";
+    case "hunter_investigations":
+      return "hex(SHA256(concat(toString(investigation_id), toString(started_at), hostname, source_ip, toString(severity), finding_type, summary)))";
+    case "verifier_results":
+      return "hex(SHA256(concat(toString(verification_id), toString(started_at), toString(verdict), toString(confidence), toString(priority), analyst_summary)))";
     default:
       throw new Error(`Unknown table: ${table}`);
   }
+}
+
+/** Return the timestamp column name for a table (must match merkle_anchor.py) */
+function tsColumn(table: string): string {
+  if (table === "hunter_investigations" || table === "verifier_results") return "started_at";
+  return "timestamp";
+}
+
+/** Return the primary ID column for ordering (must match merkle_anchor.py) */
+function idColumn(table: string): string {
+  if (table === "hunter_investigations") return "investigation_id";
+  if (table === "verifier_results") return "verification_id";
+  if (table === "triage_scores") return "score_id";
+  return "event_id";
 }
 
 export async function GET(request: Request) {
@@ -128,11 +148,13 @@ export async function GET(request: Request) {
 
     // Re-fetch event hashes from ClickHouse and recompute Merkle root
     const hashExpr = getHashExpr(tableName);
+    const ts = tsColumn(tableName);
+    const id = idColumn(tableName);
     const hashResult = await queryClickHouse<{ h: string }>(
       `SELECT ${hashExpr} AS h
        FROM clif_logs.${tableName}
-       WHERE timestamp >= {t0:String} AND timestamp < {t1:String}
-       ORDER BY event_id`,
+       WHERE ${ts} >= {t0:String} AND ${ts} < {t1:String}
+       ORDER BY ${id}`,
       { t0: anchor.time_from, t1: anchor.time_to }
     );
 

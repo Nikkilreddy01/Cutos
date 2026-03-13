@@ -145,7 +145,7 @@ export default function AlertsPage() {
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [showResolved, setShowResolved] = useState(false);
   const [sortBy, setSortBy] = useState<"severity" | "time">("severity");
-  const [timeFilter, setTimeFilter] = useState("Last 24h");
+  const [timeFilter, setTimeFilter] = useState("Last 7d");
   const [sortOpen, setSortOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
   const [bulkAction, setBulkAction] = useState<{ action: WorkflowState; open: boolean }>({

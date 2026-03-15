@@ -66,7 +66,7 @@ x-pc1-hosts: &pc1-hosts
 # ═══════════════════════════════════════════════════════════════════════════
 x-triage-env: &triage-env
   # ── Kafka / Redpanda
-  KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29900,${DATA_IP}:39092"
+  KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29900,${DATA_IP}:39092"
   CONSUMER_GROUP_ID: "clif-triage-agent"
   INPUT_TOPICS: "raw-logs,security-events,process-events,network-events"
   TOPIC_TRIAGE_SCORES: "triage-scores"
@@ -165,7 +165,7 @@ x-triage-deploy: &triage-deploy
 # ═══════════════════════════════════════════════════════════════════════════
 x-hunter-env: &hunter-env
   # ── Kafka
-  KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29900,${DATA_IP}:39092"
+  KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29900,${DATA_IP}:39092"
   CONSUMER_GROUP_ID: "clif-hunter-agent"
   TOPIC_HUNTER_TASKS: "hunter-tasks"
   TOPIC_HUNTER_RESULTS: "hunter-results"
@@ -416,7 +416,7 @@ services:
         condition: service_healthy
     environment:
       # ── Kafka
-      KAFKA_BROKERS: "${DATA_IP}:19092,${DATA_IP}:29900,${DATA_IP}:39092"
+      KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29900,${DATA_IP}:39092"
       CONSUMER_GROUP_ID: "clif-verifier-agent"
       TOPIC_INPUT: "hunter-results"
       TOPIC_OUTPUT: "verifier-results"

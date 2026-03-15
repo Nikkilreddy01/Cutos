@@ -701,3 +701,47 @@ services:
         reservations:
           cpus: '0.5'
           memory: 256M
+
+  # =========================================================================
+  # Dashboard — Next.js SIEM Frontend (port 3001)
+  # =========================================================================
+  clif-dashboard:
+    build:
+      context: ./dashboard
+      dockerfile: Dockerfile
+    container_name: clif-dashboard
+    hostname: clif-dashboard
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      CH_HOST: clickhouse01
+      CH_PORT: "8123"
+      CH_USER: ${CLICKHOUSE_USER:-clif_admin}
+      CH_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
+      REDPANDA_ADMIN_URL: http://redpanda01:9644
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://10.52.166.71:9090}
+      LANCEDB_URL: ${LANCEDB_URL:-http://10.52.166.71:8100}
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://10.52.166.71:8200}
+    depends_on:
+      clickhouse01:
+        condition: service_healthy
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/metrics || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 512M
+        reservations:
+          cpus: '0.2'
+          memory: 128M

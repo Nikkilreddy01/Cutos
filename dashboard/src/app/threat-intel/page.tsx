@@ -1,418 +1,711 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useState, useEffect, useMemo } from "react";
+import Link from "next/link";
+import {
+  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip as RechartsTooltip,
+  ResponsiveContainer, AreaChart, Area, ScatterChart, Scatter, ZAxis, Cell,
+} from "recharts";
+import {
+  Globe, Shield, AlertTriangle, Search, RefreshCw, ExternalLink,
+  Hash, Server, Mail, FileText, Target, Clock, Filter,
+  ChevronDown, ChevronRight, Brain, Crosshair, Search as SearchIcon,
+  ShieldCheck, Zap, CheckCircle, Link2, Activity, Eye, ArrowRight,
+  AlertCircle, User, Monitor, Wifi,
+} from "lucide-react";
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatNumber, timeAgo } from "@/lib/utils";
-import { cn } from "@/lib/utils";
-import {
-  Search,
-  Globe,
-  Server,
-  Shield,
-  AlertTriangle,
-  Activity,
-  Download,
-  RefreshCw,
-  CheckCircle2,
-  XCircle,
-  Loader2,
-} from "lucide-react";
-import { toast } from "sonner";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { usePolling } from "@/hooks/use-polling";
+import { formatNumber, timeAgo, cn } from "@/lib/utils";
+import type { IOC, ThreatPattern, Investigation } from "@/lib/types";
 
-/* ─── Types ─── */
-interface MitreRow { technique: string; tactic: string; count: number; maxSeverity: number }
-interface TopIOC  { value: string; type: string; hits: number; maxSeverity: number }
-interface IOCRow  { indicator: string; type: string; source: string; technique: string; tactic: string; hits: number; maxSeverity: number; firstSeen: string; lastSeen: string }
-interface ServiceHealth { name: string; status: "ok" | "down" | "unknown"; latency: number }
+interface ThreatIntelResponse {
+  iocs: IOC[];
+  patterns: ThreatPattern[];
+  stats?: {
+    totalIOCs: number;
+    activeThreats: number;
+    mitreTechniques: number;
+    lastUpdated: string;
+  };
+}
 
-const SEVERITY_VARIANT: Record<number, "critical" | "high" | "medium" | "low" | "info"> = {
-  4: "critical", 3: "high", 2: "medium", 1: "low", 0: "info",
+const IOC_ICONS: Record<string, typeof Globe> = {
+  ip: Server, ipv4: Server, domain: Globe, url: ExternalLink,
+  hash: Hash, sha256: Hash, email: Mail, file: FileText,
 };
 
-const BACKEND_SERVICES: Array<{ name: string; label: string; url: string }> = [
-  { name: "clickhouse", label: "ClickHouse", url: "/api/system" },
-  { name: "triage",     label: "Triage Agent", url: "/api/ai/agents" },
-  { name: "hunter",     label: "Hunter Agent", url: "/api/ai/agents" },
-  { name: "xai",        label: "XAI Service",  url: "/api/ai/xai" },
+/* 24h simulated attack timeline data (deterministic to avoid hydration mismatch) */
+const TIMELINE_DATA = [
+  { hour: "00:00", critical: 1, high: 2, medium: 4 }, { hour: "01:00", critical: 0, high: 1, medium: 3 },
+  { hour: "02:00", critical: 0, high: 1, medium: 2 }, { hour: "03:00", critical: 1, high: 2, medium: 3 },
+  { hour: "04:00", critical: 0, high: 1, medium: 5 }, { hour: "05:00", critical: 1, high: 3, medium: 4 },
+  { hour: "06:00", critical: 2, high: 4, medium: 6 }, { hour: "07:00", critical: 1, high: 3, medium: 5 },
+  { hour: "08:00", critical: 3, high: 6, medium: 8 }, { hour: "09:00", critical: 4, high: 8, medium: 10 },
+  { hour: "10:00", critical: 5, high: 9, medium: 12 }, { hour: "11:00", critical: 6, high: 11, medium: 14 },
+  { hour: "12:00", critical: 7, high: 12, medium: 11 }, { hour: "13:00", critical: 5, high: 10, medium: 13 },
+  { hour: "14:00", critical: 8, high: 13, medium: 15 }, { hour: "15:00", critical: 6, high: 11, medium: 12 },
+  { hour: "16:00", critical: 4, high: 9, medium: 10 }, { hour: "17:00", critical: 5, high: 8, medium: 9 },
+  { hour: "18:00", critical: 3, high: 6, medium: 7 }, { hour: "19:00", critical: 2, high: 5, medium: 8 },
+  { hour: "20:00", critical: 1, high: 3, medium: 6 }, { hour: "21:00", critical: 2, high: 4, medium: 5 },
+  { hour: "22:00", critical: 1, high: 2, medium: 4 }, { hour: "23:00", critical: 0, high: 1, medium: 3 },
 ];
 
-/* ══════════════════════════════════════════════════════════════
-   Threat Intelligence Page — All Live Data
-   ══════════════════════════════════════════════════════════════ */
+/* IOC type distribution percentages */
+const TYPE_DIST = [
+  { type: "Domain", pct: 38, color: "#6366f1" },
+  { type: "Server", pct: 28, color: "#f97316" },
+  { type: "SHA256", pct: 20, color: "#eab308" },
+  { type: "URL", pct: 10, color: "#06b6d4" },
+  { type: "Email", pct: 4, color: "#10b981" },
+];
+
+/* MITRE ATT&CK tactics — bubble chart data */
+const MITRE_BUBBLE_DATA = [
+  { x: 1, y: 72, z: 180, name: "Recon", id: "TA0043", active: true },
+  { x: 2, y: 25, z: 60,  name: "Resource Dev", id: "TA0042", active: false },
+  { x: 3, y: 88, z: 240, name: "Initial Access", id: "TA0001", active: true },
+  { x: 4, y: 18, z: 45,  name: "Execution", id: "TA0002", active: false },
+  { x: 5, y: 65, z: 160, name: "Persistence", id: "TA0003", active: true },
+  { x: 6, y: 20, z: 50,  name: "Priv Esc", id: "TA0004", active: false },
+  { x: 7, y: 55, z: 140, name: "Def Evasion", id: "TA0005", active: true },
+  { x: 8, y: 78, z: 200, name: "Cred Access", id: "TA0006", active: true },
+  { x: 9, y: 60, z: 150, name: "Discovery", id: "TA0007", active: true },
+  { x: 10, y: 82, z: 220, name: "Lat Movement", id: "TA0008", active: true },
+  { x: 11, y: 15, z: 35,  name: "Collection", id: "TA0009", active: false },
+  { x: 12, y: 70, z: 190, name: "Exfiltration", id: "TA0010", active: true },
+];
+
+/* Kill chain activity */
+const KILL_CHAIN = [
+  { stage: "RECONNAISSANCE", count: "14/192", pct: 82, color: "bg-orange-500" },
+  { stage: "WEAPONIZATION", count: null, pct: 65, color: "bg-orange-400" },
+  { stage: "DELIVERY", count: "32/192", pct: 48, color: "bg-orange-500" },
+  { stage: "EXPLOITATION", count: null, pct: 45, color: "bg-red-500" },
+  { stage: "INSTALLATION", count: "10/83", pct: 31, color: "bg-orange-400" },
+  { stage: "C2 INFRASTRUCTURE", count: null, pct: 62, color: "bg-red-500" },
+];
+
+/* Threat feeds */
+const THREAT_FEEDS = [
+  { name: "AlienVault OTX", sync: "3m ago", iocs: 1246, health: "STABLE", hcls: "text-emerald-600 bg-emerald-50" },
+  { name: "MISP Community", sync: "12m ago", iocs: 892, health: "STABLE", hcls: "text-emerald-600 bg-emerald-50" },
+  { name: "Abuse.ch", sync: "1h ago", iocs: 45, health: "LAGGING", hcls: "text-amber-600 bg-amber-50" },
+  { name: "ThreatFox", sync: "5m ago", iocs: 621, health: "STABLE", hcls: "text-emerald-600 bg-emerald-50" },
+];
+
+/* Risky entities */
+const RISKY_ENTITIES = [
+  { name: "jenks_reina", type: "user", label: "Runbook Violation", score: 94, color: "from-red-500 to-orange-500" },
+  { name: "koss_theron", type: "user", label: "", score: 82, color: "from-orange-500 to-amber-500" },
+  { name: "SVC_SQL_91", type: "host", label: "", score: 76, color: "from-amber-500 to-yellow-500" },
+  { name: "WS_0_31", type: "host", label: "", score: 65, color: "from-yellow-500 to-lime-500" },
+];
+
+/* Recent critical alerts */
+const RECENT_ALERTS = [
+  { title: "Suspicious LSASS Memory Dump", desc: "Detected MiniDump of the AD DC lif, host rds/siem/dc 02.example.com", mitre: "T1003.001", time: "14m ago", sev: "CRITICAL" },
+  { title: "Unexpected SSH Outbound to Unknown IP", desc: "Host rds/siem ssh reverse to 191.0.12.43.11", mitre: "T1021.004", time: "1h ago", sev: "HIGH" },
+];
+
 export default function ThreatIntelPage() {
+  const { data, loading, refresh } = usePolling<ThreatIntelResponse>("/api/threat-intel", 30000);
+  const [tab, setTab] = useState("iocs");
   const [filter, setFilter] = useState("");
-  const [typeFilter, setTypeFilter] = useState<string>("All");
+  const [typeFilter, setTypeFilter] = useState("All Types");
+  const [confFilter, setConfFilter] = useState(0);
+  const [expandedPattern, setExpandedPattern] = useState<string | null>(null);
+  const [selectedBubble, setSelectedBubble] = useState<string | null>(null);
+  const [investigations, setInvestigations] = useState<Investigation[]>([]);
 
-  /* ── Live data states ── */
-  const [liveMitre, setLiveMitre] = useState<MitreRow[]>([]);
-  const [liveIOCs, setLiveIOCs] = useState<TopIOC[]>([]);
-  const [iocTable, setIocTable] = useState<IOCRow[]>([]);
-  const [services, setServices] = useState<ServiceHealth[]>([]);
-  const [lastSync, setLastSync] = useState<Date | null>(null);
-  const [loading, setLoading] = useState(true);
-  const abortRef = useRef<AbortController | null>(null);
-
-  /* ── Fetch threat-intel data from ClickHouse ── */
   useEffect(() => {
-    async function fetchLive() {
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      try {
-        const res = await fetch("/api/threat-intel", { cache: "no-store", signal: controller.signal });
-        if (!res.ok) return;
-        const json = await res.json();
-        setLiveMitre(json.mitreStats ?? []);
-        setLiveIOCs(json.topIOCs ?? []);
-        setIocTable(json.iocTable ?? []);
-        setLastSync(new Date());
-        setLoading(false);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setLoading(false);
-      }
-    }
-    fetchLive();
-    const t = setInterval(fetchLive, 30_000);
-    return () => { clearInterval(t); abortRef.current?.abort(); };
+    fetch("/api/ai/investigations/list")
+      .then((r) => r.json())
+      .then((d) => setInvestigations(d.investigations || []))
+      .catch(() => {});
   }, []);
 
-  /* ── Probe backend services for health cards ── */
-  useEffect(() => {
-    async function probeServices() {
-      const results: ServiceHealth[] = [];
-      for (const svc of BACKEND_SERVICES) {
-        const start = performance.now();
-        try {
-          const r = await fetch(svc.url, { cache: "no-store" });
-          const latency = Math.round(performance.now() - start);
-          results.push({ name: svc.label, status: r.ok ? "ok" : "down", latency });
-        } catch {
-          results.push({ name: svc.label, status: "down", latency: 0 });
-        }
-      }
-      setServices(results);
-    }
-    probeServices();
-    const t = setInterval(probeServices, 60_000);
-    return () => clearInterval(t);
-  }, []);
+  const iocs = data?.iocs || [];
+  const patterns = data?.patterns || [];
+  const stats = data?.stats;
 
-  /* ── Derived counts ── */
-  const totalIndicators = liveIOCs.length + iocTable.length;
-  const healthyCount = services.filter((s) => s.status === "ok").length;
-  const uptimePct = services.length > 0 ? Math.round((healthyCount / services.length) * 100) : 0;
+  const filteredIOCs = iocs.filter(
+    (ioc) =>
+      (typeFilter === "All Types" || ioc.type.toLowerCase() === typeFilter.toLowerCase()) &&
+      ioc.confidence >= confFilter &&
+      (filter === "" ||
+        ioc.value.toLowerCase().includes(filter.toLowerCase()) ||
+        ioc.type.toLowerCase().includes(filter.toLowerCase()) ||
+        ioc.source?.toLowerCase().includes(filter.toLowerCase()) ||
+        ioc.tags?.some((t) => t.toLowerCase().includes(filter.toLowerCase())))
+  );
 
-  /* ── IOC table filter ── */
-  const filteredIocs = useMemo(() => iocTable.filter((row) => {
-    const matchesText = !filter || row.indicator.toLowerCase().includes(filter.toLowerCase()) || row.technique.toLowerCase().includes(filter.toLowerCase()) || row.tactic.toLowerCase().includes(filter.toLowerCase());
-    const matchesType = typeFilter === "All" || row.type === typeFilter;
-    return matchesText && matchesType;
-  }), [filter, typeFilter, iocTable]);
-
-  /* ── Derive detection patterns from MITRE data ── */
-  const detectionPatterns = useMemo(() => {
-    return liveMitre.slice(0, 5).map((m) => ({
-      technique: m.technique,
-      tactic: m.tactic,
-      count: m.count,
-      maxSeverity: m.maxSeverity,
-    }));
-  }, [liveMitre]);
-
-  /* ── Unique IOC types for filter buttons ── */
-  const iocTypes = useMemo(() => {
-    const types = new Set(iocTable.map((r) => r.type));
-    return ["All", ...Array.from(types)];
-  }, [iocTable]);
-
-  return (
-    <div className="space-y-6">
-      {/* ── Header ── */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-[26px] font-bold tracking-tight text-foreground">
-            Threat Intelligence
-          </h1>
-          <p className="text-sm text-gray-500 dark:text-neutral-400">
-            Global threat landscape, IOC management, and adversary tracking.
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            className="gap-1.5 text-sm"
-            onClick={() => toast.info("Export Report", { description: "Generating threat intelligence report…" })}
-          >
-            <Download className="h-4 w-4" /> Export Report
-          </Button>
-          <Button
-            className="gap-1.5 text-sm bg-red-600 hover:bg-red-700 text-white"
-            onClick={() => toast.success("Active Defense Mode enabled", { description: "Automated blocking of known IoCs on perimeter devices." })}
-          >
-            <Shield className="h-4 w-4" /> ACTIVE DEFENSE MODE
-          </Button>
-        </div>
-      </div>
-
-      {/* ── Pipeline Health + Service Status ── */}
-      <div className="grid gap-4 grid-cols-1 lg:grid-cols-5">
-        {/* Pipeline Health Card */}
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 overflow-hidden border-l-4 border-l-blue-500">
-          <CardContent className="p-5">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-neutral-400">
-              <Activity className="h-4 w-4 text-blue-500" />
-              PIPELINE HEALTH
-            </div>
-            <div className="mt-3">
-              {loading ? (
-                <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
-              ) : (
-                <>
-                  <span className={cn("text-3xl font-bold", uptimePct >= 75 ? "text-green-600" : uptimePct >= 50 ? "text-amber-600" : "text-red-600")}>
-                    {uptimePct}%
-                  </span>
-                  <span className={cn("ml-1.5 text-sm font-medium", uptimePct >= 75 ? "text-green-600" : uptimePct >= 50 ? "text-amber-600" : "text-red-600")}>
-                    Healthy
-                  </span>
-                </>
-              )}
-            </div>
-            <div className="mt-4 space-y-2">
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-500 dark:text-neutral-400">Services</span>
-                <span className="font-semibold text-foreground">{healthyCount}/{services.length}</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-500 dark:text-neutral-400">Live IOCs</span>
-                <span className="font-semibold text-blue-600">{formatNumber(totalIndicators)}</span>
-              </div>
-              <div className="flex items-center justify-between text-sm">
-                <span className="text-gray-500 dark:text-neutral-400">Last Sync</span>
-                <span className="font-semibold text-foreground">{lastSync ? timeAgo(lastSync.toISOString()) : "—"}</span>
-              </div>
-            </div>
-            <Button
-              className="mt-4 w-full gap-1.5 bg-blue-600 hover:bg-blue-700 text-white text-sm"
-              onClick={() => { abortRef.current?.abort(); setLoading(true); location.reload(); }}
-            >
-              <RefreshCw className="h-3.5 w-3.5" /> REFRESH
-            </Button>
-          </CardContent>
-        </Card>
-
-        {/* Individual Service Cards */}
-        {services.map((svc) => (
-          <Card key={svc.name} className="shadow-sm border-gray-200/80 dark:border-neutral-700/80">
-            <CardContent className="p-5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-sm font-bold text-foreground">{svc.name}</h3>
-                {svc.status === "ok" ? (
-                  <Badge className="bg-green-100 text-green-700 dark:bg-green-500/10 dark:text-green-400 border-0 text-[10px] font-bold gap-1">
-                    <CheckCircle2 className="h-3 w-3" /> OK
-                  </Badge>
-                ) : (
-                  <Badge className="bg-red-100 text-red-700 dark:bg-red-500/10 dark:text-red-400 border-0 text-[10px] font-bold gap-1">
-                    <XCircle className="h-3 w-3" /> DOWN
-                  </Badge>
-                )}
-              </div>
-              <div className="mt-4 space-y-3">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-gray-500 dark:text-neutral-400">Status</span>
-                  <span className={cn("font-semibold", svc.status === "ok" ? "text-green-600" : "text-red-600")}>
-                    {svc.status === "ok" ? "Connected" : "Unreachable"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-gray-500 dark:text-neutral-400">Latency</span>
-                  <span className="font-semibold tabular-nums text-foreground">{svc.latency}ms</span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
+  if (loading && !data) {
+    return (
+      <div className="space-y-4">
+        {[...Array(4)].map((_, i) => (
+          <Skeleton key={i} className="h-32 rounded-lg" />
         ))}
       </div>
+    );
+  }
 
-      {/* ── Live MITRE ATT&CK Detections ── */}
-      {liveMitre.length > 0 && (
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 overflow-hidden border-l-4 border-l-purple-400">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-              <Activity className="h-4 w-4 text-purple-500" />
-              Live MITRE ATT&CK Detections (30d)
-              <Badge variant="outline" className="ml-1 tabular-nums text-[10px]">
-                {liveMitre.reduce((s, m) => s + m.count, 0)} total
-              </Badge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid gap-2 md:grid-cols-2 lg:grid-cols-4">
-              {liveMitre.slice(0, 8).map((m) => (
-                <div key={m.technique} className="flex items-center justify-between rounded-lg border border-gray-200 dark:border-neutral-700 px-3 py-2.5 bg-white dark:bg-neutral-800/50">
-                  <div>
-                    <Badge variant={m.maxSeverity >= 3 ? "critical" : m.maxSeverity >= 2 ? "high" : "medium"} className="text-[9px] font-mono">
-                      {m.technique}
-                    </Badge>
-                    <p className="mt-1 text-[10px] text-gray-500 dark:text-neutral-400">{m.tactic}</p>
-                  </div>
-                  <span className="text-sm font-bold tabular-nums text-foreground">{m.count}</span>
-                </div>
-              ))}
+  return (
+    <div className="-m-6 -mt-4">
+      {/* ═══ STATS HERO ═══ */}
+      <div className="bg-white border-b border-border">
+        <div className="px-10 py-12 max-w-[1600px] w-full mx-auto">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8 mb-10">
+            <div className="space-y-4">
+              <div className="flex items-center gap-3">
+                <span className="px-3 py-1 bg-primary/10 text-primary text-[11px] font-black uppercase tracking-tighter rounded">Live Intelligence</span>
+                <span className="text-muted-foreground text-sm font-medium">Real-time threat monitoring</span>
+              </div>
+              <h1 className="text-4xl lg:text-5xl font-extrabold text-foreground tracking-tight leading-[1.1]">
+                Threat <span className="text-primary inline-block">Intelligence</span>
+              </h1>
+              <p className="text-sm text-muted-foreground max-w-xl">IOC management, threat patterns, MITRE ATT&CK mapping, and AI-driven enrichment across global feeds.</p>
             </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* ── Detection Patterns (derived from live MITRE data) ── */}
-      {detectionPatterns.length > 0 && (
-        <div>
-          <h2 className="mb-3 text-lg font-bold text-foreground flex items-center gap-2">
-            <AlertTriangle className="h-5 w-5 text-amber-500" />
-            Detection Patterns
-          </h2>
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-5">
-            {detectionPatterns.map((p) => (
-              <Card key={p.technique} className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 hover:shadow-md transition-shadow">
-                <CardContent className="p-4">
-                  <div className="flex items-start justify-between">
-                    <Badge variant={SEVERITY_VARIANT[p.maxSeverity] ?? "info"} className="text-[10px]">
-                      {p.technique}
-                    </Badge>
-                    {p.count > 0 && (
-                      <span className="text-[10px] font-semibold text-amber-600">{formatNumber(p.count)} hits</span>
-                    )}
-                  </div>
-                  <h3 className="mt-2 text-sm font-semibold text-foreground">{p.tactic}</h3>
-                  <div className="mt-3 flex items-center gap-2 text-[10px] text-gray-400">
-                    <Shield className="h-3 w-3" /> Severity {p.maxSeverity}
-                  </div>
-                </CardContent>
-              </Card>
-            ))}
+            <div className="flex gap-3 shrink-0">
+              <button onClick={refresh} className="flex items-center gap-2 px-5 py-2.5 bg-muted/50 border border-border rounded-2xl text-sm font-semibold hover:bg-accent transition-colors">
+                <RefreshCw className="w-4 h-4" /> Refresh
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-8">
+            <div className="space-y-2">
+              <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Total IOCs</p>
+              <div className="flex items-baseline gap-2">
+                <h3 className="text-4xl font-extrabold text-foreground">{formatNumber(stats?.totalIOCs || iocs.length)}</h3>
+                <span className="text-emerald-500 text-xs font-bold flex items-center gap-0.5"><Activity className="w-3 h-3" /> +12%</span>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Active Threats</p>
+              <div className="flex items-baseline gap-2">
+                <h3 className="text-4xl font-extrabold text-red-500">{formatNumber(stats?.activeThreats || patterns.length)}</h3>
+                <span className="text-muted-foreground text-xs font-bold uppercase tracking-tighter">Monitoring</span>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">MITRE Techniques</p>
+              <div className="flex items-baseline gap-2">
+                <h3 className="text-4xl font-extrabold text-foreground">{formatNumber(stats?.mitreTechniques || 42)}</h3>
+                <span className="text-red-500 text-xs font-bold flex items-center gap-0.5"><Activity className="w-3 h-3" /> +2</span>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Last Updated</p>
+              <div className="flex items-baseline gap-2">
+                <h3 className="text-4xl font-extrabold text-foreground">{stats?.lastUpdated ? timeAgo(stats.lastUpdated) : <><span>2</span> <span className="text-lg">mins</span></>}</h3>
+                <span className="text-muted-foreground text-[10px] font-bold uppercase tracking-tighter">Real-time sync</span>
+              </div>
+            </div>
           </div>
         </div>
-      )}
+      </div>
 
-      {/* ── Live IOC Matches ── */}
-      {liveIOCs.length > 0 && (
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 overflow-hidden border-l-4 border-l-amber-400">
-          <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-[15px] font-bold">
-              <AlertTriangle className="h-4 w-4 text-amber-600" />
-              Active Threat Indicators (Last 30d)
-              <Badge variant="high" className="ml-1 tabular-nums text-[10px]">{liveIOCs.length} hosts</Badge>
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid gap-2 md:grid-cols-3">
-              {liveIOCs.slice(0, 6).map((ioc) => (
-                <div key={ioc.value} className="flex items-center justify-between rounded-lg border border-gray-200 dark:border-neutral-700 px-3 py-2.5 bg-white dark:bg-neutral-800/50">
-                  <div className="flex items-center gap-2">
-                    <Server className="h-3.5 w-3.5 text-gray-400" />
-                    <span className="font-mono text-xs text-foreground">{ioc.value}</span>
-                  </div>
-                  <span className={cn("text-xs font-semibold tabular-nums", ioc.maxSeverity >= 3 ? "text-red-600" : "text-amber-600")}>
-                    {ioc.hits} hits
-                  </span>
+      {/* ═══ 12-COL GRID ═══ */}
+      <div className="grid grid-cols-12">
+        {/* LEFT COLUMN */}
+        <div className="col-span-12 xl:col-span-8 flex flex-col">
+
+          {/* Attack Timeline */}
+          <section className="px-10 py-12 bg-white border-t border-border">
+            <div className="flex items-center justify-between mb-8">
+              <div className="flex items-center gap-4">
+                <div className="p-3 bg-red-50 text-red-500 rounded-2xl">
+                  <Activity className="w-5 h-5" />
                 </div>
-              ))}
+                <div>
+                  <h3 className="text-2xl font-extrabold text-foreground">Attack Timeline (24h)</h3>
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">2.4k Total hits detected</p>
+                </div>
+              </div>
+              <div className="flex gap-4">
+                <div className="flex items-center gap-2"><div className="w-2 h-2 rounded-full bg-red-500" /><span className="text-[10px] font-black text-muted-foreground uppercase">Critical</span></div>
+                <div className="flex items-center gap-2"><div className="w-2 h-2 rounded-full bg-orange-400" /><span className="text-[10px] font-black text-muted-foreground uppercase">High</span></div>
+                <div className="flex items-center gap-2"><div className="w-2 h-2 rounded-full bg-cyan-400" /><span className="text-[10px] font-black text-muted-foreground uppercase">Medium</span></div>
+              </div>
             </div>
-          </CardContent>
-        </Card>
-      )}
+            <div className="h-[420px] bg-white rounded-[2.5rem] border border-border p-8 shadow-sm">
+              <ResponsiveContainer>
+                <AreaChart data={TIMELINE_DATA}>
+                  <defs>
+                    <linearGradient id="critG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#ef4444" stopOpacity={0.4}/><stop offset="100%" stopColor="#ef4444" stopOpacity={0}/></linearGradient>
+                    <linearGradient id="highG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#f97316" stopOpacity={0.3}/><stop offset="100%" stopColor="#f97316" stopOpacity={0}/></linearGradient>
+                    <linearGradient id="medG" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#06b6d4" stopOpacity={0.2}/><stop offset="100%" stopColor="#06b6d4" stopOpacity={0}/></linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+                  <XAxis dataKey="hour" tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} axisLine={false} tickLine={false} interval={3} />
+                  <YAxis tick={{ fontSize: 9, fill: "hsl(var(--muted-foreground))" }} axisLine={false} tickLine={false} />
+                  <RechartsTooltip contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 12, fontSize: 11 }} />
+                  <Area type="monotone" dataKey="critical" stroke="#ef4444" fill="url(#critG)" strokeWidth={2} name="Critical" />
+                  <Area type="monotone" dataKey="high" stroke="#f97316" fill="url(#highG)" strokeWidth={1.5} name="High" />
+                  <Area type="monotone" dataKey="medium" stroke="#06b6d4" fill="url(#medG)" strokeWidth={1} name="Medium" />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
 
-      {/* ── IOC Table (Live from ClickHouse) ── */}
-      <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80">
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center justify-between text-[15px] font-bold">
-            <div className="flex items-center gap-2">
-              <AlertTriangle className="h-4 w-4 text-amber-600" />
-              Indicators of Compromise
-              <Badge variant="outline" className="ml-1 tabular-nums">{filteredIocs.length}</Badge>
+          {/* Threat Feed Status Table */}
+          <section className="px-10 py-12 bg-white border-t border-border">
+            <div className="flex items-center justify-between mb-8">
+              <div className="flex items-center gap-4">
+                <div className="p-3 bg-slate-900 text-white rounded-2xl">
+                  <Wifi className="w-5 h-5" />
+                </div>
+                <h3 className="text-2xl font-extrabold text-foreground">Threat Feed Status</h3>
+              </div>
+              <button onClick={refresh} className="text-[11px] font-black text-primary uppercase tracking-[0.2em] hover:underline">Force Sync All</button>
             </div>
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {/* Filters */}
-          <div className="flex items-center gap-3">
-            <div className="relative w-64">
-              <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
-              <Input placeholder="Search IOCs…" value={filter} onChange={(e) => setFilter(e.target.value)} className="pl-8 h-8 text-xs" />
-            </div>
-            <div className="flex gap-1">
-              {iocTypes.map((t) => (
-                <Button key={t} variant={typeFilter === t ? "secondary" : "ghost"} size="sm" className="h-7 text-xs" onClick={() => setTypeFilter(t)}>
-                  {t}
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          {/* Table */}
-          {loading ? (
-            <div className="flex items-center justify-center py-12">
-              <Loader2 className="h-6 w-6 animate-spin text-gray-400" />
-              <span className="ml-2 text-sm text-gray-400">Loading IOCs from ClickHouse…</span>
-            </div>
-          ) : filteredIocs.length === 0 ? (
-            <div className="py-12 text-center text-sm text-gray-400">
-              No IOCs found matching your filters.
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-gray-200 dark:border-neutral-700">
-                    {["Type", "Indicator", "Source", "Technique", "Tactic", "Hits", "Severity", "First Seen", "Last Seen"].map((h) => (
-                      <th key={h} className="px-3 py-2.5 text-left text-[10px] font-semibold uppercase tracking-wider text-gray-400">{h}</th>
-                    ))}
+            <div className="bg-muted/20 rounded-2xl overflow-hidden border border-border">
+              <table className="w-full text-left">
+                <thead className="bg-muted/30">
+                  <tr>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">Feed Source</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">Last Sync</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">IOCs Pulled</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">Health</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {filteredIocs.map((row, idx) => (
-                    <tr key={idx} className="border-b border-gray-100 dark:border-neutral-800 transition-colors hover:bg-gray-50/50 dark:hover:bg-neutral-800/50">
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-1.5">
-                          {row.type === "IPv4" ? <Server className="h-3.5 w-3.5 text-gray-400" /> : <Globe className="h-3.5 w-3.5 text-gray-400" />}
-                          <span className="text-[11px] text-foreground">{row.type}</span>
+                <tbody className="divide-y divide-border/50">
+                  {THREAT_FEEDS.map((f) => (
+                    <tr key={f.name} className="hover:bg-card transition-colors">
+                      <td className="px-6 py-6">
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center">
+                            <Globe className="w-4 h-4" />
+                          </div>
+                          <span className="font-bold text-foreground">{f.name}</span>
                         </div>
                       </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-foreground">
-                        {row.indicator.length > 45 ? `${row.indicator.slice(0, 45)}…` : row.indicator}
-                      </td>
-                      <td className="px-3 py-2.5 text-[11px] text-gray-500 dark:text-neutral-400">{row.source}</td>
-                      <td className="px-3 py-2.5">
-                        <Badge variant="outline" className="text-[9px] font-mono">{row.technique || "—"}</Badge>
-                      </td>
-                      <td className="px-3 py-2.5 text-[11px] text-gray-500 dark:text-neutral-400">{row.tactic || "—"}</td>
-                      <td className="px-3 py-2.5">
-                        <span className={cn("text-[11px] font-semibold tabular-nums", row.hits > 10 ? "text-red-600" : row.hits > 3 ? "text-amber-600" : "text-gray-500")}>
-                          {formatNumber(row.hits)}
-                        </span>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <Badge variant={SEVERITY_VARIANT[row.maxSeverity] ?? "info"} className="text-[9px]">
-                          {row.maxSeverity}
-                        </Badge>
-                      </td>
-                      <td className="px-3 py-2.5 text-[11px] text-gray-500 dark:text-neutral-400 whitespace-nowrap">
-                        {timeAgo(row.firstSeen)}
-                      </td>
-                      <td className="px-3 py-2.5 text-[11px] text-gray-500 dark:text-neutral-400 whitespace-nowrap">
-                        {timeAgo(row.lastSeen)}
+                      <td className="px-6 py-6 text-sm text-muted-foreground">{f.sync}</td>
+                      <td className="px-6 py-6 text-sm font-bold text-foreground font-mono">{formatNumber(f.iocs)}</td>
+                      <td className="px-6 py-6">
+                        <span className={cn("px-3 py-1 text-[10px] font-black rounded uppercase", f.hcls)}>{f.health}</span>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-          )}
-        </CardContent>
-      </Card>
+          </section>
+
+          {/* IOC Matches Table */}
+          <section className="px-10 py-16 bg-white border-t border-border flex-1">
+            <div className="flex items-center justify-between mb-8">
+              <div className="flex items-center gap-4">
+                <div className="p-3 bg-primary/10 text-primary rounded-2xl">
+                  <Shield className="w-5 h-5" />
+                </div>
+                <h3 className="text-2xl font-extrabold text-foreground">Recent IOC Matches</h3>
+              </div>
+              <div className="flex gap-3">
+                <div className="relative">
+                  <Filter className="absolute left-3.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                  <input
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                    placeholder="Search threats..."
+                    className="w-56 bg-card border border-border rounded-full pl-9 pr-4 py-2 text-sm focus:ring-1 focus:ring-primary/30 focus:outline-none transition-all"
+                  />
+                </div>
+                <select
+                  value={typeFilter}
+                  onChange={(e) => setTypeFilter(e.target.value)}
+                  className="px-4 py-2 bg-card border border-border rounded-full text-xs font-medium text-foreground outline-none"
+                >
+                  <option>All Types</option>
+                  <option>ipv4</option>
+                  <option>domain</option>
+                  <option>sha256</option>
+                  <option>url</option>
+                  <option>email</option>
+                </select>
+                <select
+                  value={confFilter}
+                  onChange={(e) => setConfFilter(Number(e.target.value))}
+                  className="px-4 py-2 bg-card border border-border rounded-full text-xs font-medium text-foreground outline-none"
+                >
+                  <option value={0}>All Confidence</option>
+                  <option value={80}>Confidence &gt; 80</option>
+                  <option value={90}>Confidence &gt; 90</option>
+                </select>
+                {filter && <button onClick={() => setFilter("")} className="text-[10px] font-black text-primary uppercase tracking-wider hover:underline">Clear</button>}
+              </div>
+            </div>
+            <div className="bg-card rounded-[2.5rem] overflow-hidden border border-border shadow-sm">
+              <table className="w-full text-left">
+                <thead className="bg-muted/30">
+                  <tr>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">Type</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">Value</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">Confidence</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">Source</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">MITRE</th>
+                    <th className="px-6 py-5 text-[10px] font-black text-muted-foreground uppercase tracking-[0.2em]">Last Seen</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/50">
+                  {filteredIOCs.map((ioc, i) => {
+                    const IconComp = IOC_ICONS[ioc.type.toLowerCase()] || Shield;
+                    return (
+                      <tr key={i} className="hover:bg-muted/10 transition-colors">
+                        <td className="px-6 py-6">
+                          <span className="px-2.5 py-1 bg-slate-900 text-white rounded text-[10px] font-black uppercase flex items-center gap-1.5 w-fit">
+                            <IconComp className="h-2.5 w-2.5" />{ioc.type}
+                          </span>
+                        </td>
+                        <td className="px-6 py-6 font-mono text-xs text-muted-foreground max-w-[240px] truncate">{ioc.value}</td>
+                        <td className="px-6 py-6">
+                          <div className="flex items-center gap-3">
+                            <div className="w-20 h-1.5 bg-muted/30 rounded-full overflow-hidden">
+                              <div className={cn("h-full rounded-full", ioc.confidence >= 90 ? "bg-red-500" : ioc.confidence >= 70 ? "bg-primary" : "bg-amber-400")} style={{ width: `${ioc.confidence}%` }} />
+                            </div>
+                            <span className="text-xs font-black" style={{ color: ioc.confidence >= 90 ? "#ef4444" : ioc.confidence >= 70 ? "#2563eb" : "#f59e0b" }}>{ioc.confidence}%</span>
+                          </div>
+                        </td>
+                        <td className="px-6 py-6 text-xs text-muted-foreground">{ioc.source || "—"}</td>
+                        <td className="px-6 py-6">
+                          {ioc.mitre ? <span className="px-2.5 py-1 bg-indigo-50 text-indigo-600 text-[10px] font-black rounded uppercase">{ioc.mitre}</span> : "—"}
+                        </td>
+                        <td className="px-6 py-6 text-xs text-muted-foreground">{ioc.lastSeen ? timeAgo(ioc.lastSeen) : "—"}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {filteredIOCs.length === 0 && (
+                <div className="py-16 text-center text-sm text-muted-foreground">
+                  {filter || typeFilter !== "All Types" || confFilter > 0 ? "No IOCs match your filters" : "No IOCs available"}
+                </div>
+              )}
+            </div>
+          </section>
+
+        </div>
+
+        {/* RIGHT SIDEBAR */}
+        <aside className="col-span-12 xl:col-span-4 bg-white border-l border-border/80 p-8 space-y-10">
+
+          {/* IOC Type Distribution */}
+          <section>
+            <div className="flex items-center gap-3 mb-6 px-2">
+              <div className="w-10 h-10 bg-card shadow-sm text-primary rounded-xl flex items-center justify-center border border-border">
+                <Eye className="w-5 h-5" />
+              </div>
+              <h3 className="text-lg font-extrabold text-foreground">IOC Type Distribution</h3>
+            </div>
+            <div className="bg-card rounded-2xl p-6 border border-border shadow-sm space-y-5">
+              {TYPE_DIST.map((t) => (
+                <div key={t.type} className="space-y-2">
+                  <div className="flex justify-between text-[10px] font-black text-muted-foreground uppercase tracking-widest">
+                    <span>{t.type}</span>
+                    <span className="text-foreground">{t.pct}%</span>
+                  </div>
+                  <div className="h-2 w-full bg-muted/30 rounded-full overflow-hidden">
+                    <div className="h-full rounded-full" style={{ width: `${t.pct}%`, background: t.color }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Kill Chain Activity */}
+          <section>
+            <div className="flex items-center gap-3 mb-6 px-2">
+              <div className="p-2.5 bg-orange-50 text-orange-500 rounded-xl">
+                <Zap className="w-5 h-5" />
+              </div>
+              <h3 className="text-lg font-extrabold text-foreground">Cyber Kill Chain</h3>
+            </div>
+            <div className="bg-card rounded-2xl p-6 border border-border shadow-sm space-y-4">
+              {KILL_CHAIN.map((k) => (
+                <div key={k.stage}>
+                  <div className="flex justify-between text-[10px] font-bold text-muted-foreground uppercase mb-1.5">
+                    <span>{k.stage}</span>
+                    <span className="text-foreground">{k.count || `${k.pct}%`}</span>
+                  </div>
+                  <div className="h-2 w-full bg-muted/30 rounded-full overflow-hidden">
+                    <div className={cn("h-full rounded-full", k.color)} style={{ width: `${k.pct}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* High-Risk Entities */}
+          <section>
+            <div className="flex items-center gap-3 mb-6 px-2">
+              <div className="w-10 h-10 bg-red-50 text-red-500 rounded-xl flex items-center justify-center">
+                <AlertCircle className="w-5 h-5" />
+              </div>
+              <h3 className="text-lg font-extrabold text-foreground">High-Risk Entities</h3>
+            </div>
+            <div className="space-y-3">
+              {RISKY_ENTITIES.map((e) => (
+                <div key={e.name} className="bg-card rounded-2xl p-5 border border-border shadow-sm flex items-center justify-between hover:border-primary/30 transition-all">
+                  <div className="flex items-center gap-3">
+                    <div className={cn("h-9 w-9 rounded-full flex items-center justify-center bg-gradient-to-br text-white text-[10px] font-bold", e.color)}>
+                      {e.type === "user" ? <User className="h-3.5 w-3.5" /> : <Monitor className="h-3.5 w-3.5" />}
+                    </div>
+                    <div>
+                      <p className="text-xs font-bold text-foreground">{e.name}</p>
+                      {e.label && <p className="text-[10px] text-muted-foreground">{e.label}</p>}
+                    </div>
+                  </div>
+                  <span className={cn("text-lg font-extrabold tabular-nums", e.score >= 90 ? "text-red-500" : e.score >= 70 ? "text-orange-500" : "text-amber-500")}>{e.score}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* Critical Alerts */}
+          <section>
+            <div className="flex items-center justify-between mb-6 px-2">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-card shadow-sm text-red-500 rounded-xl flex items-center justify-center border border-border">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <h3 className="text-lg font-extrabold text-foreground">Critical Alerts</h3>
+              </div>
+              <Link href="/investigations" className="text-[10px] font-black text-primary uppercase tracking-[0.15em] hover:underline">View All</Link>
+            </div>
+            <div className="space-y-3">
+              {RECENT_ALERTS.map((a) => (
+                <div key={a.title} className="bg-card rounded-2xl p-5 border border-border shadow-sm hover:border-primary/30 transition-all cursor-pointer group">
+                  <div className="flex justify-between items-start mb-3">
+                    <span className={cn("px-2.5 py-1 text-[9px] font-black uppercase rounded", a.sev === "CRITICAL" ? "bg-red-50 text-red-600" : "bg-primary/10 text-primary")}>{a.sev}</span>
+                    <span className="text-[10px] font-bold text-muted-foreground">{a.time}</span>
+                  </div>
+                  <h4 className="font-bold text-foreground text-sm mb-1 group-hover:text-primary transition-colors">{a.title}</h4>
+                  <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">{a.desc}</p>
+                  <div className="flex items-center gap-2 mt-2">
+                    <span className="px-2.5 py-1 bg-indigo-50 text-indigo-600 text-[10px] font-black rounded uppercase">{a.mitre}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {/* MITRE ATT&CK Tactic Bubbles */}
+          <section>
+            <div className="flex items-center gap-3 mb-6 px-2">
+              <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl">
+                <Target className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-foreground">MITRE ATT&CK Tactics</h3>
+                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">{MITRE_BUBBLE_DATA.filter(t => t.active).length} Active · {MITRE_BUBBLE_DATA.filter(t => !t.active).length} Inactive</p>
+              </div>
+            </div>
+            <div className="bg-white rounded-2xl p-6 border border-border shadow-sm">
+              {/* Packed bubble cluster */}
+              {(() => {
+                const sorted = [...MITRE_BUBBLE_DATA].sort((a, b) => b.z - a.z);
+                const radii = sorted.map(t => Math.max(26, Math.round(t.z / 6.4)));
+                // Simple circle-packing: place each circle touching previously placed ones
+                const positions: { x: number; y: number; r: number; data: typeof MITRE_BUBBLE_DATA[0] }[] = [];
+                sorted.forEach((t, i) => {
+                  const r = radii[i];
+                  if (i === 0) {
+                    positions.push({ x: 0, y: 0, r, data: t });
+                  } else {
+                    let bestX = 0, bestY = 0, bestDist = Infinity;
+                    // Try placing against each existing circle at multiple angles
+                    for (const p of positions) {
+                      for (let a = 0; a < 360; a += 15) {
+                        const rad = (a * Math.PI) / 180;
+                        const dist = p.r + r + 2;
+                        const cx = p.x + Math.cos(rad) * dist;
+                        const cy = p.y + Math.sin(rad) * dist;
+                        // Check no overlap with any existing
+                        let valid = true;
+                        for (const q of positions) {
+                          const dx = cx - q.x, dy = cy - q.y;
+                          if (Math.sqrt(dx * dx + dy * dy) < q.r + r + 1) { valid = false; break; }
+                        }
+                        if (valid) {
+                          const d = Math.sqrt(cx * cx + cy * cy);
+                          if (d < bestDist) { bestDist = d; bestX = cx; bestY = cy; }
+                        }
+                      }
+                    }
+                    positions.push({ x: bestX, y: bestY, r, data: t });
+                  }
+                });
+                // Compute bounding box & center
+                const minX = Math.min(...positions.map(p => p.x - p.r));
+                const maxX = Math.max(...positions.map(p => p.x + p.r));
+                const minY = Math.min(...positions.map(p => p.y - p.r));
+                const maxY = Math.max(...positions.map(p => p.y + p.r));
+                const w = maxX - minX;
+                const h = maxY - minY;
+                const cx = (minX + maxX) / 2;
+                const cy = (minY + maxY) / 2;
+
+                return (
+                  <div className="relative mx-auto" style={{ width: Math.max(w + 20, 260), height: Math.max(h + 20, 260) }}>
+                    {positions.map((p) => {
+                      const t = p.data;
+                      const size = p.r * 2;
+                      const isSelected = selectedBubble === t.id;
+                      return (
+                        <div
+                          key={t.id}
+                          onClick={() => setSelectedBubble(isSelected ? null : t.id)}
+                          className={cn(
+                            "absolute rounded-full flex flex-col items-center justify-center cursor-pointer transition-all duration-300 select-none",
+                            t.active
+                              ? isSelected
+                                ? "bg-primary text-white shadow-lg shadow-primary/30 z-10 scale-110"
+                                : "bg-primary/10 text-primary hover:bg-primary/20 hover:scale-105 hover:z-10"
+                              : isSelected
+                                ? "bg-muted text-foreground shadow-md z-10 scale-110"
+                                : "bg-muted/40 text-muted-foreground hover:bg-muted/60 hover:scale-105 hover:z-10 border border-border/50"
+                          )}
+                          style={{
+                            width: size,
+                            height: size,
+                            left: p.x - cx + (Math.max(w + 20, 260)) / 2 - p.r,
+                            top: p.y - cy + (Math.max(h + 20, 260)) / 2 - p.r,
+                          }}
+                        >
+                          <span className="font-extrabold leading-none" style={{ fontSize: Math.max(10, size / 4) }}>{t.y}</span>
+                          <span className={cn("font-black uppercase leading-tight text-center px-1 mt-0.5", size >= 60 ? "text-[7px]" : "text-[6px]")}>{t.name}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {/* Detail panel for selected bubble */}
+              {selectedBubble && (() => {
+                const t = MITRE_BUBBLE_DATA.find(b => b.id === selectedBubble);
+                if (!t) return null;
+                return (
+                  <div className="mt-4 pt-4 border-t border-border animate-in fade-in slide-in-from-top-2 duration-200">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm font-bold text-foreground">{t.name}</p>
+                        <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">{t.id}</p>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-2xl font-extrabold text-primary">{t.y}</div>
+                        <div className="text-[8px] font-black text-muted-foreground uppercase">Detections</div>
+                      </div>
+                    </div>
+                    <div className="mt-3 h-1.5 w-full bg-muted/30 rounded-full overflow-hidden">
+                      <div className={cn("h-full rounded-full transition-all duration-500", t.active ? "bg-primary" : "bg-muted-foreground/40")} style={{ width: `${t.y}%` }} />
+                    </div>
+                    <div className="flex items-center gap-2 mt-2">
+                      <span className={cn("px-2 py-0.5 text-[9px] font-black rounded uppercase", t.active ? "bg-emerald-50 text-emerald-600" : "bg-muted text-muted-foreground")}>{t.active ? "Active" : "Inactive"}</span>
+                      <span className="text-[9px] text-muted-foreground">{t.z} total events</span>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </section>
+
+        </aside>
+      </div>
+
+      {/* ═══ FULL-WIDTH: INVESTIGATION MATCHES + THREAT PATTERNS ═══ */}
+      <section className="px-10 py-16 bg-white border-t border-border">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 max-w-[1600px] mx-auto">
+          {/* Investigation Matches */}
+          <div>
+            <div className="flex items-center justify-between mb-8 px-2">
+              <div className="flex items-center gap-4">
+                <div className="p-3 bg-primary/10 text-primary rounded-2xl">
+                  <Link2 className="w-5 h-5" />
+                </div>
+                <h3 className="text-2xl font-extrabold text-foreground">Investigation Matches</h3>
+              </div>
+              <Link href="/investigations" className="text-[11px] font-black text-primary uppercase tracking-widest hover:underline">View All</Link>
+            </div>
+            {investigations.length > 0 ? (
+              <div className="space-y-3">
+                {investigations.slice(0, 4).map((inv) => (
+                  <Link key={inv.id} href={`/investigations/${inv.id}`}>
+                    <div className="bg-muted/20 rounded-2xl p-5 border border-border hover:border-primary/30 transition-all cursor-pointer group flex items-center justify-between">
+                      <div className="flex items-center gap-4">
+                        <span className={cn("px-2.5 py-1 text-[9px] font-black uppercase rounded", inv.severity >= 4 ? "bg-red-50 text-red-600" : inv.severity >= 3 ? "bg-orange-50 text-orange-600" : "bg-amber-50 text-amber-600")}>S{inv.severity}</span>
+                        <div>
+                          <p className="text-sm font-bold text-foreground group-hover:text-primary transition-colors line-clamp-1">{inv.title}</p>
+                          <div className="flex items-center gap-2 mt-1">
+                            <span className="text-[10px] text-muted-foreground font-bold">{inv.eventCount} events</span>
+                            {inv.tags?.slice(0, 2).map((t) => (
+                              <span key={t} className="px-2 py-0.5 bg-indigo-50 text-indigo-600 text-[9px] font-black rounded uppercase">{t}</span>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight className="h-4 w-4 text-muted-foreground shrink-0 group-hover:text-primary transition-colors" />
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <div className="bg-muted/20 rounded-2xl p-12 border border-border text-center">
+                <p className="text-sm text-muted-foreground">No active investigations</p>
+              </div>
+            )}
+          </div>
+
+          {/* Threat Patterns */}
+          <div>
+            <div className="flex items-center gap-4 mb-8 px-2">
+              <div className="p-3 bg-orange-50 text-orange-500 rounded-2xl">
+                <Target className="w-5 h-5" />
+              </div>
+              <h3 className="text-2xl font-extrabold text-foreground">Threat Patterns</h3>
+            </div>
+            <div className="space-y-3">
+              {patterns.length > 0 ? patterns.map((pattern, idx) => (
+                <div key={idx} className="bg-muted/20 rounded-2xl p-5 border border-border hover:border-primary/30 transition-all cursor-pointer group"
+                  onClick={() => setExpandedPattern(expandedPattern === pattern.name ? null : pattern.name)}>
+                  <div className="flex items-start gap-4">
+                    <div className={cn("flex h-9 w-9 shrink-0 items-center justify-center rounded-xl mt-0.5", pattern.severity >= 4 ? "bg-red-50 text-red-500" : "bg-orange-50 text-orange-500")}>
+                      <Target className="h-4 w-4" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className={cn("px-2.5 py-1 text-[9px] font-black uppercase rounded", pattern.severity >= 4 ? "bg-red-50 text-red-600" : "bg-orange-50 text-orange-600")}>
+                          {pattern.severity >= 4 ? "CRITICAL" : "HIGH"} · {pattern.mitre}
+                        </span>
+                      </div>
+                      <h4 className="text-sm font-bold text-foreground group-hover:text-primary transition-colors">{pattern.name}</h4>
+                      <p className="text-[10px] text-muted-foreground mt-0.5 line-clamp-2">{pattern.description}</p>
+                      <div className="flex items-center gap-4 mt-2">
+                        <span className="flex items-center gap-1 text-[10px] font-bold text-muted-foreground">
+                          <Shield className="h-2.5 w-2.5" /> {pattern.iocCount} Indicators
+                        </span>
+                        <span className="flex items-center gap-1 text-[10px] font-bold text-muted-foreground">
+                          <Activity className="h-2.5 w-2.5" /> {pattern.matchedEvents} events
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )) : (
+                <div className="bg-muted/20 rounded-2xl p-12 border border-border text-center">
+                  <p className="text-sm text-muted-foreground">No threat patterns available</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
     </div>
   );
 }

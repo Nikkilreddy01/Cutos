@@ -1,30 +1,14 @@
 "use client";
 
-import { usePolling } from "@/hooks/use-polling";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { formatNumber, formatRate, severityLabel } from "@/lib/utils";
-import { cn } from "@/lib/utils";
+import React, { useMemo } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
-  Database,
-  ShieldAlert,
-  Clock,
   TrendingUp,
-  TrendingDown,
-  Flame,
-  Search,
-  MessageSquare,
-  Gauge,
-  Timer,
-  ChevronDown,
-  ArrowUpRight,
-  ArrowDownRight,
-  User,
-  Monitor,
-  Globe,
+  Cpu,
+  Loader2,
 } from "lucide-react";
-import type { DashboardMetrics } from "@/lib/types";
+
 import {
   AreaChart,
   Area,
@@ -33,995 +17,553 @@ import {
   XAxis,
   YAxis,
   CartesianGrid,
-  Tooltip,
+  Tooltip as RechartsTooltip,
   ResponsiveContainer,
   Cell,
-  LabelList,
 } from "recharts";
-import { useEffect, useState, useRef, useMemo } from "react";
-import { useLogContextMenu } from "@/components/log-context-menu";
 
-/* ── Constants ── */
-const SEVERITY_COLORS: Record<number, string> = {
-  0: "#64748b",
-  1: "#22c55e",
-  2: "#0d9488",
-  3: "#f59e0b",
-  4: "#dc2626",
+import { usePolling } from "@/hooks/use-polling";
+import { formatNumber, formatRate, timeAgo } from "@/lib/utils";
+import type { DashboardMetrics, Investigation } from "@/lib/types";
+
+/* ── Severity label & color helpers ── */
+const SEVERITY_MAP: Record<number, { name: string; color: string }> = {
+  0: { name: "Info", color: "#059669" },
+  1: { name: "Low", color: "#059669" },
+  2: { name: "Warning", color: "#d97706" },
+  3: { name: "High", color: "#ea580c" },
+  4: { name: "Critical", color: "#be123c" },
 };
 
-const SEV_LABEL: Record<number, string> = {
-  4: "Critical",
-  3: "High",
-  2: "Medium",
-  1: "Low",
-  0: "Info",
-};
-
-const SEV_VARIANT: Record<
-  number,
-  "critical" | "high" | "medium" | "low" | "info"
-> = {
-  4: "critical",
-  3: "high",
-  2: "medium",
-  1: "low",
-  0: "info",
-};
-
-const TIME_RANGES = [
-  { value: "1h", label: "Last 1 hour" },
-  { value: "4h", label: "Last 4 hours" },
-  { value: "24h", label: "Last 24 hours" },
-  { value: "7d", label: "Last 7 days" },
-  { value: "30d", label: "Last 30 days" },
-] as const;
-
-/* ── MITRE tactic display colours (heat-map intensity via opacity) ── */
-/** MITRE tactic short names for compact display */
-const TACTIC_SHORT: Record<string, string> = {
-  initial_access: "Init Access",
-  execution: "Execution",
-  persistence: "Persist",
-  privilege_escalation: "Priv Esc",
-  defense_evasion: "Def Evasion",
-  credential_access: "Cred Access",
-  discovery: "Discovery",
-  lateral_movement: "Lat Move",
-  collection: "Collection",
-  command_and_control: "C2",
-  exfiltration: "Exfil",
-  impact: "Impact",
-  resource_development: "Resource Dev",
-  reconnaissance: "Recon",
-};
-
-/* ── Types ── */
-interface Alert {
-  event_id: string;
-  timestamp: string;
-  severity: number;
-  category: string;
-  description: string;
-  hostname: string;
-  investigation_id?: string;
-}
-
-interface Investigation {
-  investigation_id: string;
-  created_at: string;
-  status: string;
-  category: string;
-  severity: string;
-  priority: string;
-  confidence: number;
-  verdict: string | null;
-}
-
-/* ── Sub-components ── */
-function KpiCard({
-  icon: Icon,
-  iconColor,
-  iconBg,
-  title,
-  value,
-  subtitle,
-  loading,
-  valueColor,
-  trend,
-  trendLabel,
-  borderAccent,
-}: {
-  icon: React.ElementType;
-  iconColor: string;
-  iconBg: string;
-  title: string;
-  value: string;
-  subtitle: string;
-  loading: boolean;
-  valueColor?: string;
-  trend?: number;
-  trendLabel?: string;
-  borderAccent?: string;
-}) {
-  const trendUp = (trend ?? 0) > 0;
-  const trendDown = (trend ?? 0) < 0;
-  return (
-    <Card className={cn("shadow-sm border-gray-200/80 dark:border-neutral-700/80 overflow-hidden", borderAccent && `border-l-4 ${borderAccent}`)}>
-      <CardContent className="p-5">
-        <div className="flex items-center gap-4">
-          <div className={cn("rounded-xl p-3.5", iconBg)}>
-            <Icon className={cn("h-6 w-6", iconColor)} />
-          </div>
-          <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-neutral-300">
-              {title}
-            </p>
-            {loading ? (
-              <Skeleton className="mt-1 h-9 w-24" />
-            ) : (
-              <div className="flex items-baseline gap-2">
-                <p
-                  className={cn(
-                    "text-[28px] font-bold tabular-nums tracking-tight leading-tight",
-                    valueColor || "text-foreground",
-                  )}
-                >
-                  {value}
-                </p>
-                {trend !== undefined && trend !== 0 && (
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-0.5 text-xs font-semibold",
-                      trendUp ? "text-red-500" : "text-green-500",
-                    )}
-                  >
-                    {trendUp ? (
-                      <ArrowUpRight className="h-3.5 w-3.5" />
-                    ) : (
-                      <ArrowDownRight className="h-3.5 w-3.5" />
-                    )}
-                    {Math.abs(trend)}%
-                  </span>
-                )}
-              </div>
-            )}
-            <p className="text-[13px] font-medium text-gray-500 dark:text-neutral-400">
-              {trendLabel || subtitle}
-            </p>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-/** Tiny inline sparkline for risk score gauge */
-function RiskGauge({ score, loading }: { score: number; loading: boolean }) {
-  if (loading) return <Skeleton className="h-9 w-24" />;
-  const color =
-    score >= 70
-      ? "text-red-500"
-      : score >= 40
-        ? "text-amber-500"
-        : "text-green-500";
-  const bgColor =
-    score >= 70
-      ? "bg-red-500"
-      : score >= 40
-        ? "bg-amber-500"
-        : "bg-green-500";
-  return (
-    <div className="flex items-baseline gap-2">
-      <p className={cn("text-[28px] font-bold tabular-nums tracking-tight leading-tight", color)}>
-        {score}
-      </p>
-      <div className="flex flex-col gap-1">
-        <div className="h-1.5 w-16 rounded-full bg-neutral-200 dark:bg-neutral-700 overflow-hidden">
-          <div
-            className={cn("h-full rounded-full transition-all", bgColor)}
-            style={{ width: `${Math.min(score, 100)}%` }}
-          />
-        </div>
-        <span className="text-[10px] text-gray-400">/100</span>
-      </div>
-    </div>
-  );
-}
-
-function formatMttr(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds <= 0) return "—";
+function formatMTTR(seconds: number): string {
+  if (!seconds || seconds <= 0) return "—";
   if (seconds < 60) return `${Math.round(seconds)}s`;
   if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
-  if (seconds < 86400) return `${(seconds / 3600).toFixed(1)}h`;
-  return `${(seconds / 86400).toFixed(1)}d`;
+  return `${(seconds / 3600).toFixed(1)}h`;
 }
 
-function ChartTooltipContent({
-  active,
-  payload,
-  label,
-}: {
-  active?: boolean;
-  payload?: Array<{ value: number }>;
-  label?: string;
-}) {
-  if (!active || !payload?.length) return null;
-  return (
-    <div className="rounded-lg border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-xs shadow-lg">
-      <p className="text-gray-500 dark:text-neutral-400">{label}</p>
-      <p className="font-semibold text-foreground">
-        {formatNumber(payload[0].value)} events
-      </p>
-    </div>
-  );
+function formatTimeLabel(timeStr: string): string {
+  try {
+    const d = new Date(timeStr.includes("Z") || timeStr.includes("+") ? timeStr : timeStr + "Z");
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return timeStr;
+  }
 }
 
-/** Entity type icon + color */
-function EntityIcon({ type }: { type: string }) {
-  if (type === "user") return <User className="h-3.5 w-3.5 text-blue-400" />;
-  if (type === "host") return <Monitor className="h-3.5 w-3.5 text-violet-400" />;
-  return <Globe className="h-3.5 w-3.5 text-cyan-400" />;
-}
-
-function entityTypeBadgeClass(type: string) {
-  if (type === "user") return "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20";
-  if (type === "host") return "bg-violet-500/10 text-violet-600 dark:text-violet-400 border-violet-500/20";
-  return "bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border-cyan-500/20";
-}
-
-/** Heat color based on normalised 0-1 intensity */
-function heatColor(intensity: number): string {
-  if (intensity >= 0.8) return "bg-red-500 dark:bg-red-500";
-  if (intensity >= 0.6) return "bg-orange-500 dark:bg-orange-500";
-  if (intensity >= 0.4) return "bg-amber-400 dark:bg-amber-500";
-  if (intensity >= 0.2) return "bg-yellow-300 dark:bg-yellow-500";
-  return "bg-emerald-400 dark:bg-emerald-500";
-}
-
-function heatTextColor(intensity: number): string {
-  if (intensity >= 0.8) return "text-red-600 dark:text-red-400";
-  if (intensity >= 0.6) return "text-orange-600 dark:text-orange-400";
-  if (intensity >= 0.4) return "text-amber-600 dark:text-amber-400";
-  if (intensity >= 0.2) return "text-yellow-600 dark:text-yellow-500";
-  return "text-emerald-600 dark:text-emerald-400";
-}
-
-/* ══════════════════════════════════════════════════════════════
-   Main Dashboard Page
-   ══════════════════════════════════════════════════════════════ */
 export default function DashboardPage() {
-  const [timeRange, setTimeRange] = useState("30d");
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerRef = useRef<HTMLDivElement>(null);
-  const [mounted, setMounted] = useState(false);
+  const router = useRouter();
 
-  useEffect(() => { setMounted(true); }, []);
-
-  const { data, loading, error } = usePolling<DashboardMetrics>(
-    `/api/metrics?range=${timeRange}`,
-    5000,
+  const { data: metrics, loading: metricsLoading } = usePolling<DashboardMetrics>(
+    "/api/metrics",
+    5000
   );
-  const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [investigations, setInvestigations] = useState<Investigation[]>([]);
-  const [invSearch, setInvSearch] = useState("");
-  const { openMenu, ContextMenuPortal } = useLogContextMenu();
 
-  /* ── Close picker on outside click ── */
-  useEffect(() => {
-    function handleClick(e: MouseEvent) {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
-        setPickerOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleClick);
-    return () => document.removeEventListener("mousedown", handleClick);
-  }, []);
+  const { data: invData, loading: invLoading } = usePolling<{ investigations: Investigation[] }>(
+    "/api/ai/investigations/list",
+    15000
+  );
 
-  /* ── Fetch alerts ── */
-  useEffect(() => {
-    const fetchAlerts = async () => {
-      try {
-        const res = await fetch("/api/alerts", { cache: "no-store" });
-        if (res.ok) {
-          const json = await res.json();
-          let fetched = (json.alerts ?? []).filter((a: Alert) => a.severity >= 2);
-          setAlerts(fetched);
-        }
-      } catch {
-        // alerts fetch failed
-      }
-    };
-    fetchAlerts();
-    const t = setInterval(fetchAlerts, 15_000);
-    return () => clearInterval(t);
-  }, []);
+  /* ── Derived data ── */
+  const severityData = useMemo(() => {
+    if (!metrics?.severityDistribution?.length) return [];
+    return metrics.severityDistribution.map((d) => ({
+      name: SEVERITY_MAP[d.severity]?.name ?? `Sev ${d.severity}`,
+      count: d.count,
+      color: SEVERITY_MAP[d.severity]?.color ?? "#64748b",
+    }));
+  }, [metrics?.severityDistribution]);
 
-  /* ── Fetch investigations ── */
-  useEffect(() => {
-    const fetchInv = async () => {
-      try {
-        const res = await fetch("/api/ai/agents", { cache: "no-store" });
-        if (res.ok) {
-          const json = await res.json();
-          setInvestigations(json.investigations ?? []);
-        }
-      } catch {
-        /* silent */
-      }
-    };
-    fetchInv();
-    const t = setInterval(fetchInv, 30_000);
-    return () => clearInterval(t);
-  }, []);
-
-  const uptime = data?.uptime ? `${data.uptime}%` : "—";
+  const severityTotal = useMemo(
+    () => severityData.reduce((s, d) => s + d.count, 0),
+    [severityData]
+  );
 
   const timelineData = useMemo(() => {
-    if (!mounted) return [];
-    return (data?.eventsTimeline ?? []).map((d) => ({
-      time: new Date(d.time + "Z").toLocaleTimeString("en-US", {
-        hour: "2-digit",
-        minute: "2-digit",
-      }),
-      count: d.count,
+    if (!metrics?.eventsTimeline?.length) return [];
+    return metrics.eventsTimeline.map((d) => ({
+      time: formatTimeLabel(d.time),
+      events: d.count,
     }));
-  }, [data?.eventsTimeline, mounted]);
+  }, [metrics?.eventsTimeline]);
 
-  const severityData = (data?.severityDistribution ?? [])
-    .filter((d) => d.severity >= 1)
-    .sort((a, b) => a.severity - b.severity)
-    .map((d) => ({
-      label: severityLabel(d.severity),
-      count: d.count,
-      severity: d.severity,
-    }));
+  const investigations = invData?.investigations ?? [];
+  const recentInvestigations = investigations.slice(0, 4);
 
-  const filteredInvestigations = investigations.filter(
-    (inv) =>
-      !invSearch ||
-      inv.category?.toLowerCase().includes(invSearch.toLowerCase()) ||
-      inv.investigation_id?.toLowerCase().includes(invSearch.toLowerCase()),
-  );
+  const criticalAlerts = metrics?.criticalAlertCount ?? 0;
+  const riskTrendPct = metrics?.riskTrend ?? 0;
+  const alertTrendPct =
+    metrics?.prevActiveAlerts && metrics.prevActiveAlerts > 0
+      ? Math.round(((metrics.activeAlerts - metrics.prevActiveAlerts) / metrics.prevActiveAlerts) * 100)
+      : 0;
 
-  const activeIncidents = investigations.filter(
-    (i) => i.status === "completed",
-  ).length;
-
-  const selectedLabel =
-    TIME_RANGES.find((r) => r.value === timeRange)?.label ?? "Last 24 hours";
-
-  // Risk Score & MTTR
-  const riskScore = data?.riskScore ?? 0;
-  const riskTrend = data?.riskTrend ?? 0;
-  const mttr = data?.mttr ?? 0;
-  const alertTrend = data?.riskTrend ?? 0; // alerts trend same computation
-
-  // MITRE heatmap helpers
-  const tacticHeatmap = data?.mitreTacticHeatmap ?? [];
-  const maxAlerts = Math.max(1, ...tacticHeatmap.map((t) => t.alerts));
-
-  // Risky entities
-  const riskyEntities = data?.riskyEntities ?? [];
-  const maxEntityRisk = Math.max(1, ...riskyEntities.map((e) => e.riskScore));
+  /* ── Loading skeleton ── */
+  if (metricsLoading && !metrics) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3 text-slate-400">
+          <Loader2 className="w-8 h-8 animate-spin" />
+          <p className="text-sm font-medium">Loading dashboard…</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
-    <div className="space-y-6">
-      {/* ── Header with Time Range Picker ── */}
-      <div className="flex items-start justify-between">
-        <div>
-          <h1 className="text-[26px] font-bold tracking-tight text-foreground">
-            Security Operations Center
-          </h1>
-          <p className="text-sm text-gray-500 dark:text-neutral-400">
-            Real-time threat monitoring and incident response
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          {/* System Status Badge */}
-          <div className="inline-flex items-center gap-2 rounded-full border border-green-200 dark:border-green-800 bg-green-50 dark:bg-green-500/10 px-3.5 py-1.5">
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75" />
-              <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-green-500" />
-            </span>
-            <span className="text-xs font-semibold text-green-700 dark:text-green-400">
-              SYSTEM STATUS: Operational
-            </span>
-          </div>
-          {/* Time Range Picker */}
-        <div className="relative" ref={pickerRef}>
-          <button
-            onClick={() => setPickerOpen(!pickerOpen)}
-            className="inline-flex items-center gap-2 rounded-lg border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 px-3 py-2 text-sm font-medium text-foreground shadow-sm hover:bg-gray-50 dark:hover:bg-neutral-700/50 transition-colors"
-          >
-            <Clock className="h-4 w-4 text-gray-400" />
-            {selectedLabel}
-            <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
-          </button>
-          {pickerOpen && (
-            <div className="absolute right-0 z-50 mt-1 w-48 rounded-lg border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 py-1 shadow-lg">
-              {TIME_RANGES.map((r) => (
-                <button
-                  key={r.value}
-                  onClick={() => {
-                    setTimeRange(r.value);
-                    setPickerOpen(false);
-                  }}
-                  className={cn(
-                    "w-full px-3 py-2 text-left text-sm hover:bg-gray-50 dark:hover:bg-neutral-700/50 transition-colors",
-                    timeRange === r.value
-                      ? "font-semibold text-blue-600 dark:text-blue-400 bg-blue-50/50 dark:bg-blue-500/10"
-                      : "text-gray-700 dark:text-neutral-300",
-                  )}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        </div>
-      </div>
+    <>
+      <style dangerouslySetInnerHTML={{
+        __html: `
+        .ambient-glow { 
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: -1;
+            background: #f1f5f9;
+        }
+        .bg-gradient-vibrant { background: #059669; }
+        .bg-gradient-indigo { background: linear-gradient(135deg, #1e293b 0%, #334155 100%); }
+        .heatmap-cell { transition: all 0.2s ease; }
+        .heatmap-cell:hover { transform: translateY(-1px); border-color: #94a3b8; }
+      `}} />
 
-      {/* ── Error Banner ── */}
-      {error && (
-        <Card className="border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950">
-          <CardContent className="flex items-center gap-3 p-4">
-            <ShieldAlert className="h-5 w-5 shrink-0 text-red-500" />
-            <div className="flex-1 text-sm">
-              <p className="font-medium text-red-700">
-                Failed to load metrics
-              </p>
-              <p className="text-xs text-red-500">
-                {error} — retrying with exponential backoff
-              </p>
-            </div>
-          </CardContent>
-        </Card>
-      )}
+      <div className="ambient-glow"></div>
+      <div className="min-h-screen flex flex-col font-display bg-background-light text-slate-900 -mx-4 lg:-mx-6 -mt-4 lg:-mt-6">
 
-      {/* ── KPI Row — 6 cards ── */}
-      <div className="grid gap-4 grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <KpiCard
-          icon={MessageSquare}
-          iconColor="text-teal-600"
-          iconBg="bg-teal-50 dark:bg-teal-500/10"
-          title="TOTAL EVENTS"
-          value={data ? formatNumber(data.totalEvents) : "—"}
-          subtitle="All time ingested"
-          loading={loading}
-          borderAccent="border-l-teal-500"
-        />
-        <KpiCard
-          icon={TrendingUp}
-          iconColor="text-green-600"
-          iconBg="bg-green-50 dark:bg-green-500/10"
-          title="INGESTION RATE"
-          value={data ? formatRate(data.ingestRate) : "—"}
-          subtitle="Events per second"
-          loading={loading}
-          valueColor="text-green-600"
-          borderAccent="border-l-green-500"
-        />
-        <KpiCard
-          icon={ShieldAlert}
-          iconColor="text-red-600"
-          iconBg="bg-red-50 dark:bg-red-500/10"
-          title="ACTIVE ALERTS"
-          value={data ? formatNumber(data.activeAlerts) : "—"}
-          subtitle={selectedLabel}
-          loading={loading}
-          trend={alertTrend}
-          trendLabel={`vs previous period`}
-          borderAccent="border-l-red-500"
-        />
-        <KpiCard
-          icon={Flame}
-          iconColor="text-orange-600"
-          iconBg="bg-orange-50 dark:bg-orange-500/10"
-          title="ACTIVE INCIDENTS"
-          value={String(activeIncidents)}
-          subtitle="AI investigations"
-          loading={loading}
-          borderAccent="border-l-orange-500"
-        />
-        {/* ── NEW: Risk Score ── */}
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 overflow-hidden border-l-4 border-l-amber-500">
-          <CardContent className="p-5">
-            <div className="flex items-center gap-4">
-              <div className="rounded-xl p-3.5 bg-amber-50 dark:bg-amber-500/10">
-                <Gauge className="h-6 w-6 text-amber-600" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-neutral-300">
-                  RISK SCORE
-                </p>
-                <RiskGauge score={riskScore} loading={loading} />
-                <p className="text-[13px] font-medium text-gray-500 dark:text-neutral-400">
-                  {riskScore >= 70
-                    ? "High risk posture"
-                    : riskScore >= 40
-                      ? "Moderate risk"
-                      : "Low risk posture"}
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-        {/* ── NEW: MTTR ── */}
-        <KpiCard
-          icon={Timer}
-          iconColor="text-purple-600"
-          iconBg="bg-purple-50 dark:bg-purple-500/10"
-          title="MTTR"
-          value={formatMttr(mttr)}
-          subtitle="Mean time to respond"
-          loading={loading}
-          valueColor={
-            mttr > 3600
-              ? "text-red-500"
-              : mttr > 600
-                ? "text-amber-500"
-                : "text-green-500"
-          }
-          borderAccent="border-l-purple-500"
-        />
-      </div>
-
-      {/* ── Middle Row: Events Chart | Severity | Live Alerts ── */}
-      <div className="grid gap-4 grid-cols-1 lg:grid-cols-12">
-        {/* Events / Minute — 6 cols */}
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 lg:col-span-6">
-          <CardHeader className="pb-2">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-[15px] font-bold text-foreground">
-                Events / Minute
-              </CardTitle>
-              <div className="inline-flex items-center gap-1.5 rounded-full bg-green-50 dark:bg-green-500/10 px-2.5 py-1">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-green-400 opacity-75" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-green-500" />
-                </span>
-                <span className="text-[11px] font-semibold text-green-600 dark:text-green-400">LIVE</span>
-              </div>
-            </div>
-            <p className="text-xs font-medium text-gray-500 dark:text-neutral-400">Real-time ingestion traffic</p>
-          </CardHeader>
-          <CardContent className="pb-4">
-            {loading || timelineData.length === 0 ? (
-              <Skeleton className="h-[260px] w-full" />
-            ) : (
-              <ResponsiveContainer width="100%" height={260}>
-                <AreaChart
-                  data={timelineData}
-                  margin={{ top: 8, right: 8, bottom: 0, left: 0 }}
-                >
-                  <defs>
-                    <linearGradient
-                      id="areaGrad"
-                      x1="0"
-                      y1="0"
-                      x2="0"
-                      y2="1"
-                    >
-                      <stop
-                        offset="0%"
-                        stopColor="#3b82f6"
-                        stopOpacity={0.25}
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor="#3b82f6"
-                        stopOpacity={0.02}
-                      />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid stroke="hsl(var(--border))" strokeDasharray="3 3" />
-                  <XAxis
-                    dataKey="time"
-                    tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                    tickLine={false}
-                    axisLine={false}
-                    tickFormatter={(v) => formatNumber(v)}
-                  />
-                  <Tooltip content={<ChartTooltipContent />} />
-                  <Area
-                    type="monotone"
-                    dataKey="count"
-                    stroke="#3b82f6"
-                    strokeWidth={2}
-                    fill="url(#areaGrad)"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Severity — 3 cols */}
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 lg:col-span-3">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-[15px] font-bold text-foreground">
-              Severity ({selectedLabel.replace("Last ", "")})
-            </CardTitle>
-            <p className="text-xs font-medium text-gray-500 dark:text-neutral-400">Alerts by severity level</p>
-          </CardHeader>
-          <CardContent className="pb-4">
-            {loading || severityData.length === 0 ? (
-              <Skeleton className="h-[260px] w-full" />
-            ) : (
-              <ResponsiveContainer width="100%" height={260}>
-                <BarChart
-                  data={severityData}
-                  margin={{ top: 24, right: 8, bottom: 0, left: -16 }}
-                >
-                  <CartesianGrid stroke="hsl(var(--border))" strokeDasharray="3 3" />
-                  <XAxis
-                    dataKey="label"
-                    tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <Tooltip content={<ChartTooltipContent />} />
-                  <Bar dataKey="count" radius={[4, 4, 0, 0]}>
-                    {severityData.map((entry, idx) => (
-                      <Cell
-                        key={idx}
-                        fill={SEVERITY_COLORS[entry.severity] ?? "#64748b"}
-                      />
-                    ))}
-                    <LabelList
-                      dataKey="count"
-                      position="top"
-                      fill="hsl(var(--foreground))"
-                      fontSize={12}
-                      fontWeight={600}
-                      formatter={(v) => formatNumber(Number(v))}
-                    />
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Live Alerts — 3 cols */}
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 lg:col-span-3">
-          <CardHeader className="pb-2">
-            <div className="flex items-center justify-between">
-              <div>
-                <CardTitle className="text-[15px] font-bold text-foreground">
-                  Live Alerts
-                </CardTitle>
-                <p className="text-xs font-medium text-gray-500 dark:text-neutral-400">Real-time threat detection</p>
-              </div>
-              {alerts.length > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-red-500 px-2.5 py-1 text-[11px] font-bold text-white">
-                  {alerts.length > 99 ? "99+" : alerts.length} New
-                </span>
-              )}
-            </div>
-          </CardHeader>
-          <CardContent className="max-h-[268px] overflow-y-auto">
-            <div className="space-y-2.5">
-              {alerts.length === 0 ? (
-                <p className="py-10 text-center text-sm text-gray-400">
-                  No recent alerts
-                </p>
-              ) : (
-                alerts.slice(0, 10).map((a, i) => (
-                  <div
-                    key={a.event_id || i}
-                    className={cn(
-                      "rounded-lg border p-3 shadow-xs cursor-context-menu transition-colors overflow-hidden",
-                      a.severity >= 4
-                        ? "border-l-4 border-l-red-500 border-t-gray-100 border-r-gray-100 border-b-gray-100 dark:border-t-neutral-700 dark:border-r-neutral-700 dark:border-b-neutral-700"
-                        : a.severity >= 3
-                          ? "border-l-4 border-l-orange-500 border-t-gray-100 border-r-gray-100 border-b-gray-100 dark:border-t-neutral-700 dark:border-r-neutral-700 dark:border-b-neutral-700"
-                          : "border-l-4 border-l-amber-400 border-t-gray-100 border-r-gray-100 border-b-gray-100 dark:border-t-neutral-700 dark:border-r-neutral-700 dark:border-b-neutral-700",
-                    )}
-                    style={{
-                      background:
-                        a.severity >= 4
-                          ? "linear-gradient(to right, rgba(239,68,68,0.08) 0%, rgba(239,68,68,0.02) 40%, transparent 100%)"
-                          : a.severity >= 3
-                            ? "linear-gradient(to right, rgba(249,115,22,0.08) 0%, rgba(249,115,22,0.02) 40%, transparent 100%)"
-                            : "linear-gradient(to right, rgba(251,191,36,0.08) 0%, rgba(251,191,36,0.02) 40%, transparent 100%)",
-                    }}
-                    onContextMenu={(e) => openMenu(e, {
-                      event_id: a.event_id,
-                      timestamp: a.timestamp,
-                      severity: a.severity,
-                      category: a.category,
-                      description: a.description,
-                      hostname: a.hostname,
-                      event_type: a.category,
-                    }, a.investigation_id)}
-                  >
-                    <div className="mb-1 flex items-center gap-2">
-                      <Badge
-                        variant={SEV_VARIANT[a.severity] ?? "info"}
-                        className="text-[10px] px-2 py-0.5 rounded-sm"
-                      >
-                        {SEV_LABEL[a.severity] ?? "Info"}
-                      </Badge>
-                      <span className="text-sm font-bold text-foreground">
-                        {a.category || "Alert"}
-                      </span>
-                    </div>
-                    <p className="text-xs text-gray-500 leading-relaxed">
-                      Details: {a.description || a.category}
-                    </p>
-                    {a.hostname && (
-                      <p className="mt-0.5 text-xs text-gray-400">
-                        {a.hostname.includes(".") ? `Detaram: ${a.hostname}` : `Hostname: ${a.hostname}`}
-                      </p>
-                    )}
+        <main className="flex-1 space-y-6 p-5">
+          {/* HEADER SECTION */}
+          <section className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
+            <div className="grid grid-cols-12">
+              {/* Global Ingestion */}
+              <div className="col-span-12 lg:col-span-4 p-6 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col justify-between">
+                <div>
+                  <p className="text-[10px] font-black text-primary uppercase tracking-[0.1em] mb-1">Global Ingestion</p>
+                  <p className="text-xs text-slate-400 mb-6">Total Events Ingested</p>
+                  <div className="flex items-baseline gap-2 mb-2">
+                    <h2 className="text-5xl font-black text-emerald-600 tracking-tight">
+                      {formatNumber(metrics?.totalEvents ?? 0)}
+                    </h2>
                   </div>
-                ))
-              )}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* ── Bottom Row: MITRE Heatmap | Risky Entities | Recent Investigations ── */}
-      <div className="grid gap-4 grid-cols-1 lg:grid-cols-12">
-        {/* MITRE ATT&CK — 3 cols */}
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 lg:col-span-3 overflow-hidden border-l-4 border-l-red-400">
-          <CardHeader className="pb-1">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-[15px] font-bold text-foreground">
-                MITRE ATT&CK
-              </CardTitle>
-              <span className="text-[10px] font-semibold text-gray-500 dark:text-neutral-400">
-                {tacticHeatmap.length} tactics
-              </span>
-            </div>
-          </CardHeader>
-          <CardContent className="px-4 pb-4">
-            {loading ? (
-              <Skeleton className="h-[320px] w-full" />
-            ) : tacticHeatmap.length === 0 ? (
-              <p className="py-10 text-center text-xs text-gray-400">
-                No MITRE data available
-              </p>
-            ) : (
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-gray-100 dark:border-neutral-700/50">
-                    <th className="pb-2 text-left text-[10px] font-semibold uppercase tracking-wider text-gray-400">Tactic</th>
-                    <th className="pb-2 text-right text-[10px] font-semibold uppercase tracking-wider text-gray-400 w-12">Tech</th>
-                    <th className="pb-2 text-right text-[10px] font-semibold uppercase tracking-wider text-gray-400 w-16">Alerts</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {tacticHeatmap.map((t) => {
-                    const intensity = t.alerts / maxAlerts;
-                    const key = t.tactic.toLowerCase().replace(/[\s-]+/g, "_");
-                    const label = TACTIC_SHORT[key] ?? t.tactic.replace(/[_-]/g, " ");
-                    return (
-                      <tr key={t.tactic} className="border-b border-gray-50 dark:border-neutral-800/50 last:border-0">
-                        <td className="py-2.5">
-                          <div className="flex items-center gap-2">
-                            <div className={cn("h-2 w-2 rounded-full shrink-0", heatColor(intensity))} />
-                            <span className="text-[13px] text-gray-700 dark:text-neutral-300 capitalize">
-                              {label}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <span className="text-[13px] tabular-nums text-gray-500 dark:text-neutral-400">
-                            {t.techniques}
-                          </span>
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <span className={cn("text-[13px] font-semibold tabular-nums", heatTextColor(intensity))}>
-                            {formatNumber(t.alerts)}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Risky Entities — 3 cols */}
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 lg:col-span-3 overflow-hidden border-l-4 border-l-violet-400">
-          <CardHeader className="pb-1">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-[15px] font-bold text-foreground">
-                Risky Entities
-              </CardTitle>
-              <span className="text-[10px] font-semibold text-gray-500 dark:text-neutral-400">
-                by risk score
-              </span>
-            </div>
-          </CardHeader>
-          <CardContent className="px-4 pb-4">
-            {loading ? (
-              <Skeleton className="h-[320px] w-full" />
-            ) : riskyEntities.length === 0 ? (
-              <p className="py-10 text-center text-xs text-gray-400">
-                No entity data
-              </p>
-            ) : (
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-gray-100 dark:border-neutral-700/50">
-                    <th className="pb-2 text-left text-[10px] font-semibold uppercase tracking-wider text-gray-400 w-6">#</th>
-                    <th className="pb-2 text-left text-[10px] font-semibold uppercase tracking-wider text-gray-400">Entity</th>
-                    <th className="pb-2 text-right text-[10px] font-semibold uppercase tracking-wider text-gray-400 w-14">Alerts</th>
-                    <th className="pb-2 text-right text-[10px] font-semibold uppercase tracking-wider text-gray-400 w-16">Score</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {riskyEntities.slice(0, 8).map((e, i) => {
-                    const pct = (e.riskScore / maxEntityRisk) * 100;
-                    return (
-                      <tr key={`${e.entity}-${i}`} className="border-b border-gray-50 dark:border-neutral-800/50 last:border-0">
-                        <td className="py-2.5 text-[11px] text-gray-400 dark:text-neutral-500 tabular-nums">
-                          {i + 1}
-                        </td>
-                        <td className="py-2.5">
-                          <div className="flex items-center gap-2">
-                            <EntityIcon type={e.type} />
-                            <div className="min-w-0">
-                              <span className="text-[13px] font-medium text-gray-700 dark:text-neutral-300 truncate block">
-                                {e.entity}
-                              </span>
-                              <span className={cn(
-                                "text-[9px] font-medium",
-                                e.type === "user" ? "text-blue-500" : e.type === "host" ? "text-violet-500" : "text-cyan-500",
-                              )}>
-                                {e.type}
-                              </span>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <span className="text-[13px] tabular-nums text-gray-500 dark:text-neutral-400">
-                            {formatNumber(e.alertCount)}
-                          </span>
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <span className={cn(
-                            "text-[13px] font-semibold tabular-nums",
-                            pct >= 80 ? "text-red-500" : pct >= 50 ? "text-amber-500" : "text-blue-500",
-                          )}>
-                            {formatNumber(e.riskScore)}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Recent Investigations — 6 cols */}
-        <Card className="shadow-sm border-gray-200/80 dark:border-neutral-700/80 lg:col-span-6 overflow-hidden border-l-4 border-l-blue-400">
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between">
-              <CardTitle className="text-[15px] font-bold text-foreground">
-                Recent Investigations
-              </CardTitle>
-              <div className="relative">
-                <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-gray-400" />
-                <input
-                  type="text"
-                  placeholder="Search"
-                  className="h-8 w-44 rounded-lg border border-gray-200 dark:border-neutral-700 bg-white dark:bg-neutral-800 pl-8 pr-3 text-sm text-gray-700 dark:text-neutral-300 placeholder:text-gray-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500/20"
-                  value={invSearch}
-                  onChange={(e) => setInvSearch(e.target.value)}
-                />
+                  <div className="flex items-center gap-1 text-primary text-sm font-bold">
+                    <TrendingUp className="w-4 h-4" /> Live
+                  </div>
+                </div>
+              </div>
+              {/* Incident Response */}
+              <div className="col-span-12 md:col-span-6 lg:col-span-3 p-6 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.1em] mb-6">Incident Response</p>
+                <div className="flex items-center gap-4 mb-2">
+                  <span className="text-4xl font-black text-slate-800 tracking-tight">
+                    {formatNumber(metrics?.activeAlerts ?? 0)}
+                  </span>
+                  {criticalAlerts > 0 && (
+                    <span className="text-xs font-black text-red-500 uppercase tracking-wider">
+                      {criticalAlerts} Critical
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-auto">Active alerts requiring triage</p>
+              </div>
+              {/* Risk Assessment */}
+              <div className="col-span-12 md:col-span-6 lg:col-span-3 p-6 border-b lg:border-b-0 lg:border-r border-slate-200 flex flex-col">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.1em] mb-6">Risk Assessment</p>
+                <div className="flex items-center gap-4 mb-2">
+                  <span className="text-4xl font-black text-slate-800 tracking-tight">
+                    {metrics?.riskScore ?? 0}
+                  </span>
+                  {riskTrendPct !== 0 && (
+                    <span className={`text-xs font-black uppercase tracking-wider ${riskTrendPct < 0 ? "text-emerald-500" : "text-red-400"}`}>
+                      {riskTrendPct < 0 ? "" : "+"}{riskTrendPct}%{" "}
+                      {riskTrendPct < 0 ? "Improvement" : "Increase"}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400 mt-auto">Overall infrastructure risk score</p>
+              </div>
+              {/* Evidence Chain */}
+              <div className="col-span-12 md:col-span-6 lg:col-span-2 p-6 bg-slate-50/50 border-b lg:border-b-0 border-slate-200 flex flex-col">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.1em] mb-6">Evidence Chain</p>
+                <div className="flex items-center gap-4 mb-2">
+                  <span className="text-4xl font-black text-primary tracking-tight">
+                    {formatNumber(metrics?.evidenceAnchored ?? 0)}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-400 mt-auto">
+                  {metrics?.evidenceBatches ?? 0} batches anchored
+                </p>
               </div>
             </div>
-          </CardHeader>
-          <CardContent>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-gray-200 dark:border-neutral-700">
-                    <th className="pb-3 text-left text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-neutral-400">
-                      Case ID
-                    </th>
-                    <th className="pb-3 text-left text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-neutral-400">
-                      Title / Description
-                    </th>
-                    <th className="pb-3 text-left text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-neutral-400">
-                      Status
-                    </th>
-                    <th className="pb-3 text-left text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-neutral-400">
-                      Assignee
-                    </th>
-                    <th className="pb-3 text-left text-[11px] font-bold uppercase tracking-wider text-gray-500 dark:text-neutral-400">
-                      Last Updated
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredInvestigations.length === 0 ? (
-                    <tr>
-                      <td
-                        colSpan={5}
-                        className="py-8 text-center text-xs text-gray-400"
-                      >
-                        No investigations yet — run one from the AI Agents page
-                      </td>
-                    </tr>
-                  ) : (
-                    filteredInvestigations.slice(0, 5).map((inv) => (
-                      <tr
-                        key={inv.investigation_id}
-                        className="border-b border-gray-50 last:border-0 cursor-pointer hover:bg-muted/20"
-                        onContextMenu={(e) => openMenu(e, {
-                          event_id: inv.investigation_id,
-                          category: inv.category,
-                          event_type: inv.category,
-                        }, inv.investigation_id)}
-                        onClick={() => window.location.href = `/investigations/live/${inv.investigation_id}`}
-                      >
-                        <td className="py-3 pr-3 font-mono text-xs font-semibold text-gray-700">
-                          {inv.investigation_id}
-                        </td>
-                        <td className="max-w-[200px] truncate py-3 pr-3 text-xs text-gray-700">
-                          {inv.category}
-                          {inv.verdict
-                            ? ` — ${inv.verdict.replace(/_/g, " ")}`
-                            : ""}
-                        </td>
-                        <td className="py-3 pr-3">
-                          <Badge
-                            variant={
-                              inv.status === "completed"
-                                ? "low"
-                                : inv.status === "closed"
-                                  ? "closed"
-                                  : inv.status === "in_progress"
-                                    ? "in_progress"
-                                    : inv.status === "open"
-                                      ? "open"
-                                      : "medium"
-                            }
-                            className="rounded-full text-[9px] whitespace-nowrap px-2.5"
-                          >
-                            {inv.status?.replace(/_/g, " ").toUpperCase()}
-                          </Badge>
-                        </td>
-                        <td className="py-3 pr-3 text-xs text-gray-600">
-                          AI Agent
-                        </td>
-                        <td className="whitespace-nowrap py-3 text-xs text-gray-500" suppressHydrationWarning>
-                          {mounted
-                            ? `${new Date(inv.created_at).toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "2-digit" })}, ${new Date(inv.created_at).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}`
-                            : ""}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
+            {/* Bottom Stats Row */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 border-t border-slate-200">
+              <div className="p-6 border-r border-slate-200">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.1em] mb-2">Ingest Rate</p>
+                <p className="text-3xl font-black text-slate-800 tracking-tight">
+                  {formatRate(metrics?.ingestRate ?? 0)}
+                </p>
+              </div>
+              <div className="p-6 border-r border-slate-200">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.1em] mb-2">MTTR</p>
+                <div className="flex items-baseline gap-2">
+                  <p className="text-3xl font-black text-slate-800 tracking-tight">
+                    {formatMTTR(metrics?.mttr ?? 0)}
+                  </p>
+                </div>
+              </div>
+              <div className="p-6 border-r border-slate-200">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.1em] mb-2">SLA Uptime</p>
+                <div className="flex items-baseline gap-2">
+                  <p className="text-3xl font-black text-slate-800 tracking-tight">
+                    {metrics?.uptime && metrics.uptime !== "—" ? `${metrics.uptime}%` : "—"}
+                  </p>
+                </div>
+              </div>
+              <div className="p-6">
+                <p className="text-[10px] font-black text-slate-400 uppercase tracking-[0.1em] mb-2">Alert Trend</p>
+                <div className="flex items-baseline gap-2">
+                  <p className="text-3xl font-black text-slate-800 tracking-tight">
+                    {alertTrendPct > 0 ? "+" : ""}{alertTrendPct}%
+                  </p>
+                  <p className="text-[10px] font-bold text-slate-400">vs prior period</p>
+                </div>
+              </div>
             </div>
-          </CardContent>
-        </Card>
+          </section>
+
+          {/* MIDDLE SECTION */}
+          <section className="grid grid-cols-12 gap-4">
+            {/* Event Volume Timeline */}
+            <div className="col-span-12 lg:col-span-8 bg-white border border-slate-200 rounded-xl shadow-sm p-5 flex flex-col">
+              <div className="flex justify-between items-center mb-6">
+                <h3 className="font-bold text-slate-800">Event Volume Timeline</h3>
+                <div className="flex gap-2">
+                  <span className="px-3 py-1 text-xs font-semibold bg-primary text-white rounded">Live</span>
+                </div>
+              </div>
+              <div className="flex-1 min-h-[16rem] w-full bg-slate-50 rounded-lg p-4 relative">
+                {timelineData.length > 0 ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={timelineData} margin={{ top: 5, right: 5, bottom: 5, left: -20 }}>
+                      <defs>
+                        <linearGradient id="colorNetwork" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#3b82f6" stopOpacity={0.3} />
+                          <stop offset="95%" stopColor="#3b82f6" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                      <XAxis dataKey="time" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} dy={10} />
+                      <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} />
+                      <RechartsTooltip
+                        contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+                        labelStyle={{ color: '#64748b', marginBottom: '4px' }}
+                      />
+                      <Area type="monotone" dataKey="events" name="Events" stroke="#3b82f6" strokeWidth={2} fillOpacity={1} fill="url(#colorNetwork)" />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <div className="flex items-center justify-center h-full text-sm text-slate-400">
+                    No timeline data available
+                  </div>
+                )}
+                <div className="absolute left-6 top-6 space-y-2 pointer-events-none">
+                  <div className="flex items-center gap-2 text-[10px] font-bold text-slate-400">
+                    <span className="w-2 h-2 rounded-full bg-blue-500"></span> EVENTS TIMELINE
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Alert Severity Breakdown */}
+            <div className="col-span-12 lg:col-span-4 bg-white border border-slate-200 rounded-xl shadow-sm p-5 flex flex-col">
+              <h3 className="font-bold text-slate-800 mb-6">Alert Severity Breakdown</h3>
+              <div className="flex flex-col flex-1">
+                {severityData.length > 0 ? (
+                  <>
+                    <div className="w-full flex-1 min-h-[12rem] mb-6">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={severityData} margin={{ top: 5, right: 5, bottom: 5, left: -20 }}>
+                          <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                          <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} dy={10} />
+                          <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: '#64748b' }} />
+                          <RechartsTooltip
+                            cursor={{ fill: '#f1f5f9' }}
+                            contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+                          />
+                          <Bar dataKey="count" radius={[4, 4, 0, 0]} maxBarSize={40}>
+                            {severityData.map((entry, index) => (
+                              <Cell key={`cell-${index}`} fill={entry.color} />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div className="w-full space-y-3 mt-auto">
+                      {severityData.map((entry) => (
+                        <div key={entry.name} className="flex justify-between items-center text-xs">
+                          <div className="flex items-center gap-2 font-semibold text-slate-600">
+                            <span className="w-2 h-2 rounded-full" style={{ backgroundColor: entry.color }}></span>
+                            {entry.name}
+                          </div>
+                          <span className="font-bold">
+                            {severityTotal > 0 ? Math.round((entry.count / severityTotal) * 100) : 0}%
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex items-center justify-center flex-1 text-sm text-slate-400">
+                    No severity data available
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* MITRE ATT&CK Heatmap */}
+            <div className="col-span-12 bg-white border border-slate-200 rounded-xl shadow-sm p-5">
+              <h3 className="font-bold text-slate-800 mb-6">MITRE ATT&CK Coverage</h3>
+              {metrics?.mitreTacticHeatmap && metrics.mitreTacticHeatmap.length > 0 ? (
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4">
+                  {metrics.mitreTacticHeatmap.map((tactic) => {
+                    const intensity =
+                      tactic.alerts > 100 ? "bg-rose-50 border-rose-400 text-rose-900" :
+                      tactic.alerts > 50 ? "bg-amber-50 border-amber-400 text-amber-900" :
+                      tactic.alerts > 10 ? "bg-blue-50 border-blue-300 text-blue-900" :
+                      "bg-slate-50 border-slate-200 text-slate-500";
+                    return (
+                      <div key={tactic.tactic} className="space-y-2">
+                        <p className="text-[10px] font-black text-slate-400 uppercase mb-2 truncate" title={tactic.tactic}>
+                          {tactic.tactic}
+                        </p>
+                        <div className={`heatmap-cell h-16 border-l-4 flex flex-col justify-center px-3 rounded ${intensity}`}>
+                          <span className="text-[10px] font-bold">{tactic.techniques} techniques</span>
+                          <span className="text-[10px] font-bold opacity-70">{formatNumber(tactic.alerts)} alerts</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="text-sm text-slate-400 text-center py-8">
+                  No MITRE ATT&CK data available yet — alerts will populate this heatmap
+                </div>
+              )}
+
+              {/* Top Techniques */}
+              {metrics?.mitreTopTechniques && metrics.mitreTopTechniques.length > 0 && (
+                <div className="mt-6 pt-4 border-t border-slate-100">
+                  <p className="text-[10px] font-black text-slate-400 uppercase mb-3">Top Techniques</p>
+                  <div className="flex flex-wrap gap-2">
+                    {metrics.mitreTopTechniques.slice(0, 8).map((t) => (
+                      <span key={t.technique} className="px-2 py-1 text-[10px] font-bold bg-slate-100 text-slate-700 rounded">
+                        {t.technique} ({t.count})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Risky Entities */}
+            <div className="col-span-12 lg:col-span-6 bg-white border border-slate-200 rounded-xl shadow-sm p-5">
+              <h3 className="font-bold text-slate-800 mb-6">Risky Entities</h3>
+              <div className="space-y-4">
+                {metrics?.riskyEntities && metrics.riskyEntities.length > 0 ? (
+                  metrics.riskyEntities.slice(0, 5).map((entity, i) => (
+                    <div key={`${entity.entity}-${i}`} className="flex items-center justify-between p-3 bg-slate-50 rounded-lg">
+                      <div className="flex items-center gap-3">
+                        <div className="w-10 h-10 rounded-full bg-slate-200 flex items-center justify-center text-slate-500">
+                          <span className="text-xs font-bold">
+                            {entity.type === "user" ? "U" : entity.type === "host" ? "H" : "IP"}
+                          </span>
+                        </div>
+                        <div>
+                          <p className="text-sm font-bold text-slate-800">{entity.entity}</p>
+                          <p className="text-[10px] text-slate-500">{entity.alertCount} alerts · {entity.type}</p>
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <span className={`font-black ${entity.riskScore >= 80 ? "text-red-500" : entity.riskScore >= 50 ? "text-amber-500" : "text-slate-500"}`}>
+                          {entity.riskScore}
+                        </span>
+                        <p className="text-[10px] text-slate-400 uppercase font-bold">Risk Score</p>
+                      </div>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-sm text-slate-400 text-center py-6">
+                    No risky entities detected
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Top Log Sources */}
+            <div className="col-span-12 lg:col-span-6 bg-white border border-slate-200 rounded-xl shadow-sm p-5">
+              <h3 className="font-bold text-slate-800 mb-6">Top Log Sources</h3>
+              <div className="space-y-5">
+                {metrics?.topSources && metrics.topSources.length > 0 ? (
+                  metrics.topSources.slice(0, 5).map((src) => {
+                    const maxCount = metrics.topSources![0].count;
+                    const pct = maxCount > 0 ? Math.round((src.count / maxCount) * 100) : 0;
+                    return (
+                      <div key={src.source} className="space-y-1">
+                        <div className="flex justify-between text-xs font-bold mb-1">
+                          <span className="text-slate-600">{src.source}</span>
+                          <span className="text-slate-800">{formatNumber(src.count)} events</span>
+                        </div>
+                        <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-primary rounded-full transition-all duration-1000"
+                            style={{ width: `${pct}%` }}
+                          ></div>
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <div className="text-sm text-slate-400 text-center py-6">
+                    No log source data available
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* BOTTOM SECTION */}
+          <section className="grid grid-cols-12 gap-4">
+            {/* Recent Investigations Table */}
+            <div className="col-span-12 lg:col-span-9 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden p-5">
+              <div className="p-6 border-b border-slate-100 flex justify-between items-center -mx-5 -mt-5 mb-5">
+                <h3 className="font-bold text-slate-800">Recent Investigations</h3>
+                <Link href="/investigations" className="text-xs font-bold text-primary hover:underline">
+                  View All Investigations
+                </Link>
+              </div>
+              {recentInvestigations.length > 0 ? (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left">
+                    <thead className="bg-slate-50 text-[10px] font-black text-slate-400 uppercase">
+                      <tr>
+                        <th className="px-6 py-4 rounded-tl-lg">ID</th>
+                        <th className="px-6 py-4">Alert Name</th>
+                        <th className="px-6 py-4">Status</th>
+                        <th className="px-6 py-4">Priority</th>
+                        <th className="px-6 py-4">Assignee</th>
+                        <th className="px-6 py-4 rounded-tr-lg">Time</th>
+                      </tr>
+                    </thead>
+                    <tbody className="text-xs divide-y divide-slate-100">
+                      {recentInvestigations.map((inv) => {
+                        const statusStyle =
+                          inv.status === "Open" || inv.status === "In Progress"
+                            ? "bg-amber-50 text-amber-700 border-amber-200"
+                            : inv.status === "Closed"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-slate-50 text-slate-600 border-slate-200";
+                        const sevColor =
+                          inv.severity >= 4 ? "text-red-500" :
+                          inv.severity >= 3 ? "text-amber-500" :
+                          inv.severity >= 2 ? "text-amber-400" :
+                          "text-slate-400";
+                        const sevDot =
+                          inv.severity >= 4 ? "bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.6)]" :
+                          inv.severity >= 3 ? "bg-amber-500" :
+                          "bg-slate-400";
+                        const sevLabel =
+                          inv.severity >= 4 ? "Critical" :
+                          inv.severity >= 3 ? "High" :
+                          inv.severity >= 2 ? "Med" :
+                          "Low";
+                        return (
+                          <tr
+                            key={inv.id}
+                            onClick={() => router.push(`/investigations/${inv.id}`)}
+                            className="hover:bg-slate-50/50 transition-colors cursor-pointer"
+                          >
+                            <td className="px-6 py-4 font-mono text-slate-500">{inv.id}</td>
+                            <td className="px-6 py-4 font-bold text-slate-800">{inv.title}</td>
+                            <td className="px-6 py-4">
+                              <span className={`px-2 py-1 rounded-sm font-bold border ${statusStyle}`}>
+                                {inv.status}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4">
+                              <span className={`flex items-center gap-1 font-bold ${sevColor}`}>
+                                <span className={`w-2 h-2 rounded-full ${sevDot}`}></span> {sevLabel}
+                              </span>
+                            </td>
+                            <td className="px-6 py-4">{inv.assignee || "Unassigned"}</td>
+                            <td className="px-6 py-4 text-slate-400">{timeAgo(inv.created)}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="text-sm text-slate-400 text-center py-8">
+                  {invLoading ? "Loading investigations…" : "No investigations found"}
+                </div>
+              )}
+            </div>
+
+            {/* Pipeline Stats */}
+            <div className="col-span-12 lg:col-span-3 space-y-6">
+              <div className="bg-white border border-slate-200 rounded-xl shadow-xl bg-gradient-indigo text-white border-none p-5">
+                <div className="flex items-center gap-2 mb-4 text-emerald-400">
+                  <Cpu className="w-4 h-4" />
+                  <h3 className="font-bold text-sm tracking-tight text-white">Data Pipeline</h3>
+                </div>
+                <div className="space-y-4">
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs text-slate-300">Total Events</span>
+                    <span className="text-lg font-bold">{formatNumber(metrics?.totalEvents ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs text-slate-300">Active Alerts</span>
+                    <span className="text-lg font-bold">{formatNumber(metrics?.activeAlerts ?? 0)}</span>
+                  </div>
+                  <div className="flex justify-between items-center">
+                    <span className="text-xs text-slate-300">Evidence Batches</span>
+                    <span className="text-sm font-bold text-emerald-400">{metrics?.evidenceBatches ?? 0}</span>
+                  </div>
+                  {metrics?.tableCounts && Object.keys(metrics.tableCounts).length > 0 && (
+                    <div className="pt-4 border-t border-slate-700/50">
+                      <div className="flex justify-between text-[10px] uppercase font-bold text-slate-400 mb-2">
+                        <span>Table Breakdown</span>
+                      </div>
+                      {Object.entries(metrics.tableCounts).map(([table, cnt]) => (
+                        <div key={table} className="flex justify-between text-[10px] text-slate-300 mb-1">
+                          <span>{table.replace(/_/g, " ")}</span>
+                          <span className="font-bold text-white">{formatNumber(cnt)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-5">
+                <h3 className="text-xs font-black text-slate-400 uppercase mb-4">Pipeline Status</h3>
+                <div className="space-y-3">
+                  <div className="flex items-center gap-3">
+                    <span className={`w-2 h-2 rounded-full ${(metrics?.ingestRate ?? 0) > 0 ? "bg-primary shadow-[0_0_8px_#059669]" : "bg-slate-300"}`}></span>
+                    <span className="text-xs font-bold text-slate-700">Data Ingestion</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className={`w-2 h-2 rounded-full ${(metrics?.totalEvents ?? 0) > 0 ? "bg-primary shadow-[0_0_8px_#059669]" : "bg-slate-300"}`}></span>
+                    <span className="text-xs font-bold text-slate-700">ClickHouse Storage</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className={`w-2 h-2 rounded-full ${(metrics?.activeAlerts ?? 0) >= 0 ? "bg-primary shadow-[0_0_8px_#059669]" : "bg-slate-300"}`}></span>
+                    <span className="text-xs font-bold text-slate-700">AI Triage Engine</span>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className={`w-2 h-2 rounded-full ${(metrics?.evidenceBatches ?? 0) > 0 ? "bg-primary shadow-[0_0_8px_#059669]" : "bg-amber-500 shadow-[0_0_8px_#f59e0b]"}`}></span>
+                    <span className="text-xs font-bold text-slate-700">Evidence Anchoring</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
       </div>
-      {ContextMenuPortal}
-    </div>
+    </>
   );
 }

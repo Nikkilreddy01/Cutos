@@ -35,30 +35,20 @@ export interface EventRow {
   [key: string]: unknown;
 }
 
-/* ── Investigation (from ClickHouse hunter_investigations + verifier_results) ── */
+/* ── Investigation (frontend-facing, mapped from ClickHouse in API layer) ── */
 export interface Investigation {
-  investigation_id: string;
-  alert_id: string;
-  started_at: string;
-  completed_at: string | null;
-  hunt_status: string;
-  hostname: string;
-  source_ip: string;
-  user_id: string;
-  trigger_score: number;
-  severity: string;
-  finding_type: string;
-  summary: string;
-  mitre_tactics: string[];
-  mitre_techniques: string[];
-  recommended_action: string;
-  hunt_confidence: number;
-  correlated_count: number;
-  verdict: string | null;
-  verify_confidence: number | null;
-  priority: string | null;
-  analyst_summary: string | null;
-  evidence_verified: boolean | null;
+  id: string;
+  title: string;
+  status: string;
+  severity: number;
+  created: string;
+  updated: string;
+  assignee: string;
+  eventCount: number;
+  description: string;
+  tags: string[];
+  hosts: string[];
+  users: string[];
 }
 
 /* ── Full investigation detail (from /api/investigations/[id]) ── */
@@ -205,6 +195,28 @@ export interface PendingApproval {
   created: string;
 }
 
+/* ── Threat Intel ── */
+export interface IOC {
+  type: string;
+  value: string;
+  source: string;
+  confidence: number;
+  firstSeen: string;
+  lastSeen: string;
+  mitre: string;
+  tags: string[];
+  matchedEvents: number;
+}
+
+export interface ThreatPattern {
+  name: string;
+  description: string;
+  mitre: string;
+  iocCount: number;
+  matchedEvents: number;
+  severity: number;
+}
+
 /* ── Evidence / Chain of Custody ── */
 export interface EvidenceBatch {
   id: string;
@@ -248,4 +260,14 @@ export interface Report {
   status: string;
   pages: number;
   size: string;
+}
+
+/* ── Users ── */
+export interface UserProfile {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  lastLogin: string;
 }

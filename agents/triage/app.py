@@ -394,17 +394,15 @@ class TriageProcessor:
             action_type = int(feat.get("action_type", 0))
 
             # Update kill-chain (only advances if score > gate)
+            ts = float(feat.get("_epoch", time.time()))
             kc_stage, kc_velocity = self._kill_chain.update(
-                hostname, action_type, score
+                hostname, action_type, score, ts
             )
             valid_features[i]["kill_chain_stage"] = float(kc_stage)
             valid_features[i]["kill_chain_velocity"] = kc_velocity
 
             # Update cross-host correlation
-            if score >= config.CROSS_HOST_MIN_SCORE:
-                count = self._cross_host.record(hostname)
-            else:
-                count = self._cross_host.count()
+            count = self._cross_host.record(ts, hostname, score)
             valid_features[i]["cross_host_correlation"] = float(count)
 
         # ── Step 4: Score fusion with adjustments ──────────────────────
@@ -500,7 +498,7 @@ class TriageProcessor:
             "fusion": self._fusion.get_stats(),
             "ewma": self._ewma.get_stats(),
             "kill_chain": self._kill_chain.get_stats(),
-            "cross_host": {"count": self._cross_host.count()},
+            "cross_host": self._cross_host.get_stats(),
         }
         if self._shap_worker:
             stats["shap"] = self._shap_worker.get_stats()

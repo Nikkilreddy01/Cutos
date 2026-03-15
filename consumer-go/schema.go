@@ -224,26 +224,33 @@ func buildNetworkEventRow(v *fastjson.Value) []any {
 }
 
 func buildTriageScoreRow(v *fastjson.Value) []any {
+	// Support both v7 (final_score, label, ae_score, user) and
+	// v6 (combined_score, action, eif_score, user_id) field names.
+	combinedScore := floatFallback(v, "final_score", "combined_score", 0.0)
+	aeOrEif := floatFallback(v, "ae_score", "eif_score", 0.0)
+	action := strFallback(v, "label", "action", "discard")
+	userID := strFallback(v, "user", "user_id", "")
+
 	return []any{
 		safeUUID(v, "event_id"),               // event_id
 		parseTimestamp(v, "timestamp"),         // timestamp
 		safeStr(v, "source_type", ""),         // source_type
 		safeStr(v, "hostname", ""),            // hostname
 		safeStr(v, "source_ip", ""),           // source_ip
-		safeStr(v, "user_id", ""),             // user_id
+		userID,                                 // user_id
 		safeStr(v, "template_id", ""),         // template_id
 		safeFloat(v, "template_rarity", 0.0),  // template_rarity
-		safeFloat(v, "combined_score", 0.0),   // combined_score
+		combinedScore,                          // combined_score ← v7: final_score
 		safeFloat(v, "lgbm_score", 0.0),       // lgbm_score
-		safeFloat(v, "eif_score", 0.0),        // eif_score
-		safeFloat(v, "arf_score", 0.0),        // arf_score
-		safeFloat(v, "score_std_dev", 0.0),    // score_std_dev
-		safeFloat(v, "agreement", 0.0),        // agreement
-		safeFloat(v, "ci_lower", 0.0),         // ci_lower
-		safeFloat(v, "ci_upper", 0.0),         // ci_upper
-		safeFloat(v, "asset_multiplier", 1.0), // asset_multiplier
-		safeFloat(v, "adjusted_score", 0.0),   // adjusted_score
-		safeStr(v, "action", "discard"),        // action (Enum8)
+		aeOrEif,                                // eif_score ← v7: ae_score
+		safeFloat(v, "arf_score", 0.0),        // arf_score (v6 only)
+		safeFloat(v, "score_std_dev", 0.0),    // score_std_dev (v6 only)
+		safeFloat(v, "agreement", 0.0),        // agreement (v6 only)
+		safeFloat(v, "ci_lower", 0.0),         // ci_lower (v6 only)
+		safeFloat(v, "ci_upper", 0.0),         // ci_upper (v6 only)
+		safeFloat(v, "asset_multiplier", 1.0), // asset_multiplier (v6 only)
+		combinedScore,                          // adjusted_score ← v7: same as final_score
+		action,                                 // action (Enum8) ← v7: label
 		safeInt(v, "ioc_match", 0),            // ioc_match
 		safeInt(v, "ioc_confidence", 0),       // ioc_confidence
 		safeStr(v, "mitre_tactic", ""),        // mitre_tactic
@@ -368,6 +375,26 @@ func safeFloat(v *fastjson.Value, key string, def float64) float64 {
 		return def
 	}
 	return n
+}
+
+// floatFallback tries primary key first, then fallback key, then default.
+func floatFallback(v *fastjson.Value, primary, fallback string, def float64) float64 {
+	if f := v.Get(primary); f != nil && f.Type() != fastjson.TypeNull {
+		if n, err := f.Float64(); err == nil {
+			return n
+		}
+	}
+	return safeFloat(v, fallback, def)
+}
+
+// strFallback tries primary key first, then fallback key, then default.
+func strFallback(v *fastjson.Value, primary, fallback string, def string) string {
+	if f := v.Get(primary); f != nil && f.Type() != fastjson.TypeNull {
+		if b, err := f.StringBytes(); err == nil {
+			return string(b)
+		}
+	}
+	return safeStr(v, fallback, def)
 }
 
 func safeUUID(v *fastjson.Value, key string) string {

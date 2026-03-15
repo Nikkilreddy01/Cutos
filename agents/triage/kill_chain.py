@@ -41,9 +41,19 @@ class _HostState:
     stage_events: List[Dict] = field(default_factory=list)
 
     def to_dict(self) -> Dict:
+        # Compute velocity from transitions
+        velocity = 0.0
+        if len(self.transitions) >= 2:
+            intervals = [
+                self.transitions[i] - self.transitions[i - 1]
+                for i in range(1, len(self.transitions))
+            ]
+            avg_interval = sum(intervals) / len(intervals)
+            velocity = 1.0 / max(avg_interval, 1.0)
         return {
             "stage": self.stage,
-            "transitions": self.transitions[-10:],  # Last 10 transitions
+            "velocity": velocity,
+            "transitions": self.transitions[-10:],
             "stage_events": self.stage_events[-10:],
         }
 

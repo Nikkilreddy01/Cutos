@@ -73,7 +73,7 @@ x-triage-env: &triage-env
   TOPIC_ANOMALY_ALERTS: "anomaly-alerts"
   TOPIC_HUNTER_TASKS: "hunter-tasks"
   TOPIC_DEAD_LETTER: "dead-letter"
-  KAFKA_OFFSET_RESET: "latest"
+  KAFKA_OFFSET_RESET: "earliest"
   # ── ClickHouse (native protocol, port 9000)
   CLICKHOUSE_HOST: ${DATA_IP}
   CLICKHOUSE_PORT: ${CLICKHOUSE_NATIVE_PORT:-9000}

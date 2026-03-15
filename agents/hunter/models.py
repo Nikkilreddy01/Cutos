@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional
 
 
 # ---------------------------------------------------------------------------
-# Feature vector definition — 42 dimensions, strictly ordered
+# Feature vector definition — 46 dimensions, strictly ordered
 # ---------------------------------------------------------------------------
 FEATURE_ORDER: List[str] = [
     # --- Triage passthrough (13) ---
@@ -64,9 +64,14 @@ FEATURE_ORDER: List[str] = [
     "spc_is_anomaly",
     "spc_baseline_mean",
     "spc_baseline_stddev",
+    # --- Triage v7 context (4) --- NEW
+    "ae_score",
+    "kill_chain_stage",
+    "kill_chain_velocity",
+    "entity_event_rate",
 ]
 
-assert len(FEATURE_ORDER) == 42, f"FEATURE_ORDER must have 42 entries, got {len(FEATURE_ORDER)}"
+assert len(FEATURE_ORDER) == 46, f"FEATURE_ORDER must have 46 entries, got {len(FEATURE_ORDER)}"
 
 # ---------------------------------------------------------------------------
 # Finding-type classification sets

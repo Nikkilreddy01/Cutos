@@ -47,7 +47,7 @@ def _query(payload: Dict[str, Any], ch_client: Any) -> MITREResult:
     template_id: str = str(payload.get("template_id", "")).lower()
     score_std_dev: float = float(payload.get("score_std_dev", 0.0))
     disagreement_flag: int = int(payload.get("disagreement_flag", 0))
-    eif_score: float = float(payload.get("eif_score", 0.0))
+    ae_score: float = float(payload.get("ae_score", 0.0))
 
     # ------------------------------------------------------------------
     # Derive active trigger feature names from TriageResult payload.
@@ -75,8 +75,8 @@ def _query(payload: Dict[str, Any], ch_client: Any) -> MITREResult:
         active.append("outbound")
     if score_std_dev > 0.3 or disagreement_flag:
         active.append("std_dev_high")
-    if eif_score > 0.7:
-        active.append("eif_high")
+    if ae_score > 0.7:
+        active.append("ae_high")
 
     result = MITREResult()
 

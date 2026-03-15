@@ -162,6 +162,7 @@ services:
       - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/users.xml:ro
       - ./clickhouse/storage_policy.xml:/etc/clickhouse-server/config.d/storage_policy.xml:ro
       - ./clickhouse/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./clickhouse/hunter_schema.sql:/docker-entrypoint-initdb.d/002_hunter_schema.sql:ro
     depends_on:
       clickhouse-keeper:
         condition: service_healthy
@@ -215,6 +216,7 @@ services:
       - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/users.xml:ro
       - ./clickhouse/storage_policy.xml:/etc/clickhouse-server/config.d/storage_policy.xml:ro
       - ./clickhouse/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
+      - ./clickhouse/hunter_schema.sql:/docker-entrypoint-initdb.d/002_hunter_schema.sql:ro
     depends_on:
       clickhouse-keeper:
         condition: service_healthy

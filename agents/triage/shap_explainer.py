@@ -1,84 +1,88 @@
 """
-CLIF Triage Agent — SHAP-like Feature Attribution
-====================================================
-Computes per-feature score contributions for escalated events using
-perturbation-based attribution against the LightGBM ONNX model.
+CLIF Triage Agent v7 — Async SHAP Feature Attribution
+========================================================
+Perturbation-based feature attribution for escalated events.
 
-For each escalated event, we zero-out each feature individually and
-measure the score delta — features that cause the biggest drop when
-removed are the most important for that specific prediction.
-
-This runs ONLY for escalated events (action == "escalate") to avoid
-adding latency to the 95%+ of events that are discarded/monitored.
-
-Output populates two fields on TriageResult:
-    shap_top_features: JSON string of top-5 feature→contribution pairs
-    shap_summary:      Human-readable sentence explaining the prediction
+v7 changes:
+  - Async queue: SHAP runs in a background thread, does NOT block
+    the main scoring pipeline. Results are delivered asynchronously
+    to the output topic.
+  - 32-feature vector support
+  - Batch perturbation: perturbs all features at once using a
+    single (F+1, 32) matrix instead of F sequential calls.
+  - Configurable queue depth and batch size
 """
+
 from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+import queue
+import threading
+import time
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
+
+import config
+from feature_extractor import FEATURE_NAMES, NUM_FEATURES
 
 logger = logging.getLogger("clif.triage.shap")
 
 
 class FeatureAttributor:
     """
-    Perturbation-based feature attribution for ONNX LightGBM predictions.
+    Perturbation-based feature attribution for the LightGBM ONNX model.
 
-    Computes the marginal contribution of each feature by measuring the
-    score delta when that feature is replaced with a baseline value (0.0).
+    For each escalated event, creates a (F+1, 32) perturbation matrix:
+      Row 0: original event
+      Row i: event with feature i zeroed out
+
+    One batched model call computes all perturbation scores at once.
     """
 
-    def __init__(self, lgbm_model: Any, feature_names: List[str]) -> None:
-        """
-        Args:
-            lgbm_model: LightGBMONNX instance with a predict_batch method.
-            feature_names: Ordered list of feature column names.
-        """
+    def __init__(self, lgbm_model: Any) -> None:
         self._model = lgbm_model
-        self._feature_names = feature_names
-        self._num_features = len(feature_names)
 
     def explain(self, X_single: np.ndarray) -> Tuple[str, str]:
         """
         Compute feature attributions for a single event.
 
         Args:
-            X_single: shape (1, num_features) float32 array.
+            X_single: shape (1, 32) float32
 
         Returns:
             (shap_top_features_json, shap_summary_text)
         """
         try:
-            base_score = float(self._model.predict_batch(X_single)[0])
+            # Build perturbation matrix: (33, 32)
+            n_feat = X_single.shape[1]
+            perturb = np.tile(X_single, (n_feat + 1, 1))  # (33, 32)
+            for i in range(n_feat):
+                perturb[i + 1, i] = 0.0
 
-            # Compute per-feature deltas
+            # Single batched model call
+            scores = self._model.predict_batch(perturb.astype(np.float32))
+            base_score = float(scores[0])
+
+            # Feature contributions
             contributions: List[Tuple[str, float, float]] = []
-            for i in range(self._num_features):
-                perturbed = X_single.copy()
-                perturbed[0, i] = 0.0
-                perturbed_score = float(self._model.predict_batch(perturbed)[0])
-                delta = base_score - perturbed_score
-                contributions.append(
-                    (self._feature_names[i], round(delta, 6), round(float(X_single[0, i]), 4))
-                )
+            for i in range(n_feat):
+                delta = base_score - float(scores[i + 1])
+                contributions.append((
+                    FEATURE_NAMES[i],
+                    round(delta, 6),
+                    round(float(X_single[0, i]), 4),
+                ))
 
-            # Sort by absolute contribution (most impactful first)
             contributions.sort(key=lambda x: abs(x[1]), reverse=True)
             top_5 = contributions[:5]
 
-            # Build JSON output
             shap_json = json.dumps(
                 {name: {"contribution": delta, "value": val} for name, delta, val in top_5},
                 default=str,
             )
 
-            # Build human-readable summary
             parts = []
             for name, delta, val in top_5:
                 direction = "+" if delta > 0 else ""
@@ -91,27 +95,86 @@ class FeatureAttributor:
             logger.warning("Feature attribution failed: %s", e)
             return "{}", ""
 
-    def explain_batch_escalated(
+
+class AsyncSHAPWorker:
+    """
+    Background thread that processes SHAP explanation requests.
+    Escalated events are enqueued without blocking the main pipeline.
+    Results are delivered via a callback function.
+    """
+
+    def __init__(
         self,
-        X: np.ndarray,
-        actions: List[str],
-    ) -> List[Tuple[str, str]]:
+        lgbm_model: Any,
+        result_callback: Callable[[str, str, str], None],
+        max_queue_size: int = 1000,
+    ):
         """
-        Compute attributions only for escalated events in a batch.
-
         Args:
-            X: shape (N, num_features) float32 array.
-            actions: list of routing decisions, one per event.
-
-        Returns:
-            List of (shap_top_features_json, shap_summary_text) per event.
-            Non-escalated events get ("", "").
+            lgbm_model: LightGBMONNX instance
+            result_callback: fn(event_id, shap_json, shap_summary)
+            max_queue_size: max pending SHAP requests
         """
-        results = []
-        for i in range(len(actions)):
-            if actions[i] == "escalate":
-                x_single = X[i:i+1].copy()
-                results.append(self.explain(x_single))
-            else:
-                results.append(("", ""))
-        return results
+        self._attributor = FeatureAttributor(lgbm_model)
+        self._callback = result_callback
+        self._queue: queue.Queue = queue.Queue(maxsize=max_queue_size)
+        self._thread: Optional[threading.Thread] = None
+        self._stop = threading.Event()
+        self._total_processed = 0
+        self._total_dropped = 0
+
+    def start(self) -> None:
+        """Start the background SHAP worker thread."""
+        self._stop.clear()
+        self._thread = threading.Thread(
+            target=self._worker_loop,
+            name="shap-worker",
+            daemon=True,
+        )
+        self._thread.start()
+        logger.info("Async SHAP worker started (queue_size=%d)", self._queue.maxsize)
+
+    def stop(self) -> None:
+        """Signal the worker to stop and wait for drain."""
+        self._stop.set()
+        if self._thread and self._thread.is_alive():
+            self._thread.join(timeout=5.0)
+        logger.info(
+            "Async SHAP worker stopped (processed=%d, dropped=%d)",
+            self._total_processed, self._total_dropped,
+        )
+
+    def enqueue(self, event_id: str, X_single: np.ndarray) -> bool:
+        """
+        Enqueue an escalated event for SHAP computation.
+        Returns False if the queue is full (non-blocking).
+        """
+        try:
+            self._queue.put_nowait((event_id, X_single))
+            return True
+        except queue.Full:
+            self._total_dropped += 1
+            return False
+
+    def _worker_loop(self) -> None:
+        """Process SHAP requests until stopped."""
+        while not self._stop.is_set():
+            try:
+                event_id, X_single = self._queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+
+            try:
+                shap_json, shap_summary = self._attributor.explain(X_single)
+                self._callback(event_id, shap_json, shap_summary)
+                self._total_processed += 1
+            except Exception as e:
+                logger.error("SHAP worker error for %s: %s", event_id, e)
+
+    def get_stats(self) -> Dict[str, Any]:
+        return {
+            "queue_size": self._queue.qsize(),
+            "total_processed": self._total_processed,
+            "total_dropped": self._total_dropped,
+            "alive": self._thread.is_alive() if self._thread else False,
+        }

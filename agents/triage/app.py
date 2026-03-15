@@ -1,26 +1,38 @@
 """
-CLIF Triage Agent — Main Service
-====================================
-High-throughput Kafka consumer that batches events, extracts features,
-runs the 3-model ensemble, fuses scores, and publishes routing decisions.
+CLIF Triage Agent v7 — Main Service
+========================================
+High-throughput Kafka consumer that batches events, extracts 32 features
+in parallel, runs the 2-model ONNX ensemble, fuses scores with kill-chain
+and cross-host context, and publishes routing decisions.
 
 Architecture:
-    Kafka (4 topics) → Batch Collector → Feature Extractor → Model Ensemble
-    → Score Fusion → Kafka Producer (triage-scores, anomaly-alerts)
-                    → ClickHouse (arf_replay_buffer for warm restart)
-                    → ClickHouse (triage_scores table via consumer)
+    Kafka (4 topics) → Batch Collector (2000 events)
+      → Feature Extraction (ThreadPoolExecutor, 4 workers)
+      → Model Inference (batched ONNX: LGBM + AE)
+      → Score Fusion (vectorized numpy + kill-chain + cross-host)
+      → Kafka Producer (triage-scores, anomaly-alerts, hunter-tasks)
+      → Async SHAP (background thread, escalated only)
+
+v7 changes:
+  - 32-feature vector (Universal 12 + Network 8 + Text 6 + Behavioral 6)
+  - 2-model ensemble (LightGBM 0.85 + Autoencoder 0.15)
+  - Parallel feature extraction (4 threads)
+  - Async SHAP (background thread)
+  - Kill-chain state machine per host
+  - Cross-host correlation for campaign detection
+  - EWMA entity rate tracking
+  - Batch size 2000 (up from 500)
+  - Removed: ARF, EIF, replay buffer, warm restart
 
 Event linkage:
-    Each Kafka message receives a deterministic UUID-v5 derived from
-    topic:partition:offset.  The consumer service uses the same UUID for
-    raw_logs.event_id, so triage_scores can JOIN back to raw_logs.
+    Deterministic UUID-v5 from topic:partition:offset ensures
+    triage_scores.event_id == raw_logs.event_id for joins.
 
 Startup sequence:
-    1. Wait for ClickHouse + Kafka to become healthy (retry with backoff)
-    2. Load all 3 models (ARF does warm restart from replay buffer)
+    1. Wait for Kafka to become healthy
+    2. Load 2 ONNX models + scaler + calibration
     3. Run self-test: synthetic event through full pipeline
-    4. Verify ARF probabilities vary (not constant)
-    5. Only then accept real traffic
+    4. Accept real traffic
 
 Health endpoint on HEALTH_PORT (default 8300).
 """
@@ -35,8 +47,7 @@ import sys
 import threading
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional
 
 import numpy as np
@@ -46,14 +57,21 @@ from flask import Flask, jsonify
 
 import config
 from drain3_miner import Drain3Miner
-from feature_extractor import ConnectionTracker, FeatureExtractor, FEATURE_NAMES
+from ewma_tracker import CrossHostCorrelator, EWMATracker
+from feature_extractor import (
+    FeatureExtractor,
+    FEATURE_NAMES,
+    NUM_FEATURES,
+    ShardedConnectionTracker,
+    SourceNoveltyTracker,
+    classify_action,
+)
+from kill_chain import KillChainTracker
 from model_ensemble import ModelEnsemble
-from score_fusion import AllowlistChecker, DriftMonitor, IOCLookup, ScoreFusion, TriageResult
-from shap_explainer import FeatureAttributor
+from score_fusion import ScoreFusion
+from shap_explainer import AsyncSHAPWorker
 
-# ── Deterministic event_id from Kafka coordinates ────────────────────────────
-# Must use the SAME namespace as consumer/app.py so that
-# raw_logs.event_id == triage_scores.event_id for the same event.
+# ── Deterministic event_id ──────────────────────────────────────────────────
 
 _CLIF_EVENT_NS = uuid.UUID("c71f0000-e1d0-4a6b-b5c3-deadbeef0042")
 
@@ -61,6 +79,7 @@ _CLIF_EVENT_NS = uuid.UUID("c71f0000-e1d0-4a6b-b5c3-deadbeef0042")
 def deterministic_event_id(topic: str, partition: int, offset: int) -> str:
     """Derive a stable UUID-v5 from Kafka message coordinates."""
     return str(uuid.uuid5(_CLIF_EVENT_NS, f"{topic}:{partition}:{offset}"))
+
 
 # ── Logging ─────────────────────────────────────────────────────────────────
 
@@ -70,64 +89,6 @@ logging.basicConfig(
     datefmt="%Y-%m-%dT%H:%M:%S",
 )
 logger = logging.getLogger("clif.triage.app")
-
-
-# ── ClickHouse client ──────────────────────────────────────────────────────
-
-def create_ch_client(required: bool = False):
-    """
-    Create a ClickHouse client.
-
-    Args:
-        required: If True, retry with backoff until connected. If False,
-                  return None on failure (degraded mode).
-    """
-    from clickhouse_driver import Client
-
-    max_retries = config.STARTUP_HEALTH_RETRIES if required else 1
-    delay = config.STARTUP_HEALTH_DELAY_SEC
-
-    for attempt in range(1, max_retries + 1):
-        try:
-            client = Client(
-                host=config.CLICKHOUSE_HOST,
-                port=config.CLICKHOUSE_PORT,
-                user=config.CLICKHOUSE_USER,
-                password=config.CLICKHOUSE_PASSWORD,
-                database=config.CLICKHOUSE_DB,
-                connect_timeout=5,
-                send_receive_timeout=10,
-            )
-            # Test connection
-            client.execute("SELECT 1")
-            logger.info(
-                "ClickHouse connected: %s:%d/%s (attempt %d)",
-                config.CLICKHOUSE_HOST,
-                config.CLICKHOUSE_PORT,
-                config.CLICKHOUSE_DB,
-                attempt,
-            )
-            return client
-        except Exception as e:
-            if attempt < max_retries:
-                logger.warning(
-                    "ClickHouse unavailable (attempt %d/%d): %s — retrying in %.1fs",
-                    attempt, max_retries, e, delay,
-                )
-                time.sleep(delay)
-                delay = min(delay * 1.5, 30.0)  # Exponential backoff, cap at 30s
-            else:
-                if required:
-                    logger.error(
-                        "ClickHouse still unavailable after %d attempts — aborting",
-                        max_retries,
-                    )
-                    raise
-                else:
-                    logger.warning(
-                        "ClickHouse unavailable (%s) — running without IOC/threshold caches", e
-                    )
-                    return None
 
 
 # ── Kafka helpers ───────────────────────────────────────────────────────────
@@ -145,27 +106,26 @@ def check_kafka_health() -> bool:
             metadata = admin.list_topics(timeout=5)
             topic_names = list(metadata.topics.keys())
             logger.info(
-                "Kafka healthy (attempt %d): %d topics visible — %s",
+                "Kafka healthy (attempt %d): %d topics — %s",
                 attempt, len(topic_names), topic_names[:10],
             )
-            # Verify our input topics exist
             missing = [t for t in config.INPUT_TOPICS if t not in topic_names]
             if missing:
-                logger.warning("Input topics not yet created: %s — will auto-create on first produce", missing)
+                logger.warning("Input topics not yet created: %s", missing)
             return True
         except Exception as e:
             if attempt < max_retries:
                 logger.warning(
-                    "Kafka not ready (attempt %d/%d): %s — retrying in %.1fs",
+                    "Kafka not ready (%d/%d): %s — retrying in %.1fs",
                     attempt, max_retries, e, delay,
                 )
                 time.sleep(delay)
                 delay = min(delay * 1.5, 30.0)
             else:
-                logger.error(
-                    "Kafka still unavailable after %d attempts — aborting", max_retries
+                raise RuntimeError(
+                    f"Kafka brokers unreachable after {max_retries} attempts: "
+                    f"{config.KAFKA_BROKERS}"
                 )
-                raise RuntimeError(f"Kafka brokers unreachable: {config.KAFKA_BROKERS}")
     return False
 
 
@@ -181,16 +141,14 @@ def create_consumer() -> Consumer:
         "max.poll.interval.ms": 300000,
         "session.timeout.ms": 30000,
         "fetch.min.bytes": 1,
-        "fetch.max.bytes": 52428800,  # 50 MB
-        "max.partition.fetch.bytes": 10485760,  # 10 MB
+        "fetch.max.bytes": 52428800,
+        "max.partition.fetch.bytes": 10485760,
     }
     consumer = Consumer(conf)
     consumer.subscribe(config.INPUT_TOPICS)
     logger.info(
-        "Kafka consumer started: group=%s, topics=%s, brokers=%s",
-        config.CONSUMER_GROUP_ID,
-        config.INPUT_TOPICS,
-        config.KAFKA_BROKERS,
+        "Kafka consumer: group=%s, topics=%s",
+        config.CONSUMER_GROUP_ID, config.INPUT_TOPICS,
     )
     return consumer
 
@@ -206,14 +164,10 @@ def create_producer() -> Producer:
         "retries": 3,
         "retry.backoff.ms": 100,
         "queue.buffering.max.messages": 100000,
-        "queue.buffering.max.kbytes": 131072,  # 128 MB
+        "queue.buffering.max.kbytes": 131072,
     }
-    producer = Producer(conf)
-    logger.info("Kafka producer started: brokers=%s", config.KAFKA_BROKERS)
-    return producer
+    return Producer(conf)
 
-
-# ── Delivery callback ──────────────────────────────────────────────────────
 
 _delivery_errors = 0
 
@@ -222,124 +176,113 @@ def _delivery_callback(err, msg):
     global _delivery_errors
     if err:
         _delivery_errors += 1
-        logger.error("Delivery failed for %s: %s", msg.topic(), err)
+        if _delivery_errors <= 10 or _delivery_errors % 100 == 0:
+            logger.error("Delivery failed for %s: %s", msg.topic(), err)
 
 
-# ── Batch processing ───────────────────────────────────────────────────────
+# ── Triage Processor ───────────────────────────────────────────────────────
 
 class TriageProcessor:
     """
-    The core processing engine. Holds all components and processes
-    batches of events through the complete pipeline.
+    Core processing engine. Holds all stateful components and processes
+    batches through the full pipeline.
 
-    Startup: ClickHouse health gate → model load (ARF warm restart) →
-             self-test → accept traffic.
+    Pipeline per batch:
+      1. Parallel feature extraction (4 threads)
+      2. Batched ONNX inference (LGBM + AE)
+      3. Kill-chain state update
+      4. Score fusion with adjustments
+      5. Async SHAP for escalated events
     """
 
-    # ── ARF replay buffer column names for INSERT ───────────────────────
-    _REPLAY_COLS = (
-        "timestamp", "event_id", "source_type",
-        *FEATURE_NAMES,
-        "label",
-    )
-
     def __init__(self):
-        # ─── Health gate: ClickHouse ───────────────────────────────────
-        self._ch_client = create_ch_client(required=True)
-
-        # Verify source_thresholds are seeded
-        self._verify_source_thresholds()
-
+        # ── Shared stateful components ─────────────────────────────────
         self._drain3 = Drain3Miner()
-        self._conn_tracker = ConnectionTracker(
+        self._ewma = EWMATracker(
+            half_lives=[
+                config.EWMA_HALF_LIFE_FAST,
+                config.EWMA_HALF_LIFE_MEDIUM,
+                config.EWMA_HALF_LIFE_SLOW,
+            ],
+            max_entities=config.EWMA_MAX_ENTITIES,
+        )
+        self._kill_chain = KillChainTracker(
+            decay_sec=config.KILL_CHAIN_DECAY_SEC,
+            score_gate=config.KILL_CHAIN_SCORE_GATE,
+        )
+        self._cross_host = CrossHostCorrelator(
+            window_sec=config.CROSS_HOST_WINDOW_SEC,
+        )
+        self._conn_tracker = ShardedConnectionTracker(
+            num_shards=config.CONN_TRACKER_SHARDS,
             time_window_sec=config.CONN_TIME_WINDOW_SEC,
             host_window_size=config.CONN_HOST_WINDOW_SIZE,
-            cleanup_interval_sec=config.CONN_CLEANUP_INTERVAL_SEC,
         )
+        self._novelty = SourceNoveltyTracker()
 
-        # Score fusion + ClickHouse caches
-        self._fusion = ScoreFusion(
-            ch_client=self._ch_client,
-            weights=config.SCORE_WEIGHTS,
-        )
-
-        # Wire IOC lookup into feature extractor
-        ioc_fn = None
-        if self._fusion.ioc_lookup is not None:
-            ioc_fn = self._fusion.ioc_lookup.check
-
+        # ── Feature extractor ──────────────────────────────────────────
         self._extractor = FeatureExtractor(
             drain3_miner=self._drain3,
-            ioc_lookup_fn=ioc_fn,
+            ewma_tracker=self._ewma,
             conn_tracker=self._conn_tracker,
+            novelty_tracker=self._novelty,
+            ioc_lookup_fn=None,  # IOC loaded separately if available
         )
 
-        # Model ensemble — pass ch_client for ARF warm restart
+        # ── Model ensemble ─────────────────────────────────────────────
         self._ensemble = ModelEnsemble()
-        self._ensemble.load(ch_client=self._ch_client)
+        self._ensemble.load()
 
-        # Update model version in fusion
-        version = self._ensemble.manifest.get("version", "unknown")
-        self._fusion._model_version = version
+        # ── Score fusion ───────────────────────────────────────────────
+        self._fusion = ScoreFusion()
 
-        # SHAP feature attribution for escalated events
-        self._attributor = FeatureAttributor(
-            self._ensemble._lgbm, FEATURE_NAMES
+        # ── Thread pool for parallel feature extraction ────────────────
+        self._executor = ThreadPoolExecutor(
+            max_workers=config.INFERENCE_WORKERS,
+            thread_name_prefix="feat-worker",
         )
 
-        # Drift monitor (PSI + KL divergence)
-        self._drift_monitor = DriftMonitor(
-            ch_client=self._ch_client,
-            feature_names=list(FEATURE_NAMES),
-        )
+        # ── Async SHAP ─────────────────────────────────────────────────
+        self._shap_worker: Optional[AsyncSHAPWorker] = None
+        self._shap_results: Dict[str, tuple] = {}  # event_id → (json, summary)
+        self._shap_lock = threading.Lock()
 
-        # ─── Startup self-test ─────────────────────────────────────────
+        if config.SHAP_ENABLED:
+            self._shap_worker = AsyncSHAPWorker(
+                lgbm_model=self._ensemble._lgbm,
+                result_callback=self._shap_callback,
+                max_queue_size=config.SHAP_QUEUE_SIZE,
+            )
+            self._shap_worker.start()
+
+        # ── Self-test ──────────────────────────────────────────────────
+        self._selftest_passed = True
         if config.SELFTEST_ENABLED:
             self._run_selftest()
 
-        # Stats
+        # ── Stats ──────────────────────────────────────────────────────
         self._events_processed = 0
         self._batches_processed = 0
         self._errors = 0
         self._last_batch_time_ms = 0.0
         self._avg_batch_time_ms = 0.0
-        self._replay_buffer_writes = 0
-        self._selftest_passed = True
 
-    def _verify_source_thresholds(self) -> None:
-        """Verify that source_thresholds table has the expected 10 rows."""
-        try:
-            rows = self._ch_client.execute(
-                "SELECT count() FROM clif_logs.source_thresholds"
-            )
-            count = rows[0][0] if rows else 0
-            if count >= 10:
-                logger.info("source_thresholds verified: %d rows", count)
-            elif count > 0:
-                logger.warning(
-                    "source_thresholds has only %d rows (expected ≥10)", count
-                )
-            else:
-                logger.warning(
-                    "source_thresholds is EMPTY — all events will use default thresholds "
-                    "(suspicious=%.2f, anomalous=%.2f)",
-                    config.DEFAULT_SUSPICIOUS_THRESHOLD,
-                    config.DEFAULT_ANOMALOUS_THRESHOLD,
-                )
-        except Exception as e:
-            logger.warning("Could not verify source_thresholds: %s", e)
+    def _shap_callback(self, event_id: str, shap_json: str, shap_summary: str):
+        """Async SHAP results callback — stores for later retrieval."""
+        with self._shap_lock:
+            self._shap_results[event_id] = (shap_json, shap_summary)
+            # Trim old results
+            if len(self._shap_results) > config.SHAP_QUEUE_SIZE * 2:
+                keys = list(self._shap_results.keys())
+                for k in keys[:len(keys) // 2]:
+                    self._shap_results.pop(k, None)
 
     def _run_selftest(self) -> None:
-        """
-        Push a synthetic event through the full pipeline before accepting
-        real traffic. Verifies: feature extraction, all 3 model scores,
-        score fusion, and that ARF probabilities are NOT constant.
-        """
+        """Push synthetic events through the full pipeline."""
         logger.info("=" * 50)
         logger.info("Running startup self-test...")
         logger.info("=" * 50)
 
-        # Synthetic syslog event
         synthetic_event = {
             "timestamp": "2024-01-15T10:30:00Z",
             "hostname": "selftest-host",
@@ -348,352 +291,223 @@ class TriageProcessor:
             "severity": "medium",
             "original_log_level": 2,
             "source_type": "syslog",
-            "message": "selftest: Jan 15 10:30:00 sshd[12345]: Failed password for root from 10.0.0.1 port 22 ssh2",
             "message_body": "Failed password for root from 10.0.0.1 port 22 ssh2",
         }
 
         try:
-            # Step 1: Feature extraction
             feat = self._extractor.extract(synthetic_event, "raw-logs")
-            feat_vals = [feat[name] for name in FEATURE_NAMES]
-            logger.info(
-                "Self-test: feature extraction OK (%d features)", len(feat_vals)
-            )
-
-            # Step 2: Model inference
-            X = np.array([feat_vals], dtype=np.float32)
+            X = self._extractor.batch_to_numpy([feat])
             scores = self._ensemble.predict_batch(X)
 
-            lgbm_s = float(scores["lgbm"][0])
-            eif_s = float(scores["eif"][0])
-            arf_s = float(scores["arf"][0])
-
             logger.info(
-                "Self-test: model scores — lgbm=%.4f, eif=%.4f, arf=%.4f",
-                lgbm_s, eif_s, arf_s,
+                "Self-test: lgbm=%.4f, ae=%.4f, combined=%.4f",
+                float(scores["lgbm_scores"][0]),
+                float(scores["ae_scores"][0]),
+                float(scores["combined"][0]),
             )
 
-            # Verify all scores are in [0, 1]
-            for name, s in [("lgbm", lgbm_s), ("eif", eif_s), ("arf", arf_s)]:
-                if not (0.0 <= s <= 1.0):
-                    raise ValueError(
-                        f"Self-test FAILED: {name} score {s} not in [0, 1]"
-                    )
-
-            # Step 3: Score fusion
-            events_for_fusion = [synthetic_event]
-            results = self._fusion.fuse_batch(scores, [feat], events_for_fusion)
-            if not results:
-                raise ValueError("Self-test FAILED: score fusion returned empty")
-
-            result = results[0]
+            results = self._fusion.fuse_batch([feat], scores)
+            r = results[0]
             logger.info(
-                "Self-test: fusion OK — combined=%.4f, action=%s, "
-                "std_dev=%.4f, ci=[%.4f, %.4f]",
-                result.combined_score,
-                result.action,
-                result.score_std_dev,
-                result.ci_lower,
-                result.ci_upper,
+                "Self-test: fusion OK — score=%.4f, label=%s",
+                r["final_score"], r["label"],
             )
-
-            # Step 4: Verify ARF is not returning constant probabilities
-            synthetic_event_2 = {
-                **synthetic_event,
-                "severity": "critical",
-                "original_log_level": 4,
-                "message_body": "CRITICAL kernel panic: not syncing: Fatal exception",
-                "ip_address": "10.99.99.99",
-            }
-            feat_2 = self._extractor.extract(synthetic_event_2, "security-events")
-            X_2 = np.array(
-                [[feat_2[name] for name in FEATURE_NAMES]], dtype=np.float32
-            )
-            scores_2 = self._ensemble.predict_batch(X_2)
-            arf_s2 = float(scores_2["arf"][0])
-
-            if abs(arf_s - arf_s2) < 1e-9 and self._ensemble.arf.rows_replayed > 0:
-                logger.error(
-                    "Self-test WARNING: ARF probabilities appear CONSTANT "
-                    "(%.6f vs %.6f) despite %d replay rows — "
-                    "20%% of fused score may be unreliable!",
-                    arf_s, arf_s2, self._ensemble.arf.rows_replayed,
-                )
-            else:
-                logger.info(
-                    "Self-test: ARF proba verified varying (%.4f vs %.4f, delta=%.6f)",
-                    arf_s, arf_s2, abs(arf_s - arf_s2),
-                )
 
             logger.info("=" * 50)
-            logger.info("Self-test PASSED — ready to accept real traffic")
+            logger.info("Self-test PASSED")
             logger.info("=" * 50)
 
         except Exception as e:
             logger.error("Self-test FAILED: %s", e, exc_info=True)
             self._selftest_passed = False
-            # Don't crash — allow degraded startup, but log prominently
-            logger.error(
-                "!!! SELF-TEST FAILED — model outputs may be unreliable !!!"
-            )
 
     def process_batch(
         self, events: List[Dict[str, Any]], topics: List[str]
-    ) -> List[TriageResult]:
+    ) -> List[Dict[str, Any]]:
         """
-        Process a batch of events through the full pipeline:
-        1. Feature extraction
-        2. Model inference (3 models)
-        3. Score fusion + routing
-        4. Write scored events to arf_replay_buffer for warm restart
-        5. Online-learn ARF on scored events
+        Process a batch through the full pipeline.
 
-        Args:
-            events: Raw event dicts from Kafka.
-            topics: Corresponding topic for each event.
+        1. Parallel feature extraction (4 workers)
+        2. Batched model inference
+        3. Kill-chain update + score fusion
+        4. Async SHAP for escalated events
 
-        Returns:
-            List of TriageResult objects.
+        Returns list of result dicts ready for Kafka produce.
         """
         if not events:
             return []
 
         batch_start = time.monotonic()
+        n = len(events)
 
-        # ── Step 1: Feature extraction ──────────────────────────────────
-        features_list = []
-        valid_indices = []
-        for i, (event, topic) in enumerate(zip(events, topics)):
+        # ── Step 1: Parallel feature extraction ────────────────────────
+        features_list = [None] * n
+        chunk_size = max(1, n // config.INFERENCE_WORKERS)
+        futures = {}
+
+        for start in range(0, n, chunk_size):
+            end = min(start + chunk_size, n)
+            chunk_events = events[start:end]
+            chunk_topics = topics[start:end]
+            future = self._executor.submit(
+                self._extract_chunk, chunk_events, chunk_topics, start
+            )
+            futures[future] = (start, end)
+
+        valid_mask = [False] * n
+        for future in as_completed(futures):
+            start_idx, _ = futures[future]
             try:
-                feat = self._extractor.extract(event, topic)
-                features_list.append(feat)
-                valid_indices.append(i)
+                chunk_results = future.result()
+                for offset, feat in chunk_results:
+                    features_list[offset] = feat
+                    valid_mask[offset] = True
             except Exception as e:
                 self._errors += 1
-                logger.error(
-                    "Feature extraction failed for event %d: %s", i, e,
-                    exc_info=True,
-                )
+                logger.error("Feature extraction chunk failed: %s", e)
 
-        if not features_list:
+        # Filter valid
+        valid_features = [f for f, ok in zip(features_list, valid_mask) if ok and f]
+        valid_events = [e for e, ok in zip(events, valid_mask) if ok]
+        valid_topics = [t for t, ok in zip(topics, valid_mask) if ok]
+
+        if not valid_features:
             return []
 
-        # ── Step 2: Model inference ─────────────────────────────────────
-        X = self._extractor.batch_to_numpy(features_list)
-
-        # Shape guard: if the feature matrix has wrong width, try per-event
-        expected_cols = len(FEATURE_NAMES)
-        if X.ndim != 2 or X.shape[1] != expected_cols:
-            logger.error(
-                "Batch X shape mismatch: got %s, expected (N, %d). "
-                "Falling back to single-event inference.",
-                X.shape, expected_cols,
-            )
-            return self._process_batch_single(features_list, valid_indices, events)
+        # ── Step 2: Batched model inference ────────────────────────────
+        X = self._extractor.batch_to_numpy(valid_features)
+        source_types = [f.get("_source_type", "unknown") for f in valid_features]
 
         try:
-            model_scores = self._ensemble.predict_batch(X)
+            model_scores = self._ensemble.predict_batch(X, source_types)
         except Exception as e:
-            logger.error(
-                "Batch inference failed (X.shape=%s): %s — "
-                "falling back to single-event inference.",
-                X.shape, e,
+            logger.error("Batch inference failed: %s", e)
+            self._errors += len(valid_features)
+            return []
+
+        # ── Step 3: Kill-chain update ──────────────────────────────────
+        combined = model_scores["combined"]
+
+        for i, feat in enumerate(valid_features):
+            score = float(combined[i])
+            hostname = feat.get("_hostname", "unknown")
+            action_type = int(feat.get("action_type", 0))
+
+            # Update kill-chain (only advances if score > gate)
+            kc_stage, kc_velocity = self._kill_chain.update(
+                hostname, action_type, score
             )
-            return self._process_batch_single(features_list, valid_indices, events)
+            valid_features[i]["kill_chain_stage"] = float(kc_stage)
+            valid_features[i]["kill_chain_velocity"] = kc_velocity
 
-        # ── Step 2b: Drift monitoring ───────────────────────────────────
-        self._drift_monitor.record_batch(X)
+            # Update cross-host correlation
+            if score >= config.CROSS_HOST_MIN_SCORE:
+                count = self._cross_host.record(hostname)
+            else:
+                count = self._cross_host.count()
+            valid_features[i]["cross_host_correlation"] = float(count)
 
-        # ── Step 3: Score fusion + routing ──────────────────────────────
-        valid_events = [events[i] for i in valid_indices]
-        results = self._fusion.fuse_batch(model_scores, features_list, valid_events)
+        # ── Step 4: Score fusion with adjustments ──────────────────────
+        results = self._fusion.fuse_batch(valid_features, model_scores)
 
-        # ── Step 3b: SHAP attribution for escalated events ─────────────
-        actions = [r.action for r in results]
-        shap_results = self._attributor.explain_batch_escalated(X, actions)
-        for r, (shap_json, shap_text) in zip(results, shap_results):
-            r.shap_top_features = shap_json
-            r.shap_summary = shap_text
+        # ── Step 5: Enrich results with event metadata ─────────────────
+        for i, result in enumerate(results):
+            event = valid_events[i]
+            result["event_id"] = event.get("event_id", "")
+            result["timestamp"] = event.get("timestamp", "")
+            result["model_version"] = self._ensemble.manifest.get("version", "v7")
 
-        # ── Step 4: Write to arf_replay_buffer + online ARF learning ───
-        if results and self._ch_client is not None:
-            self._write_replay_buffer(results, features_list)
+            # Async SHAP for escalated events
+            if (
+                result["label"] == "escalate"
+                and self._shap_worker is not None
+            ):
+                x_single = X[i:i+1].copy()
+                self._shap_worker.enqueue(result["event_id"], x_single)
 
-        # ── Stats update ────────────────────────────────────────────────
+        # ── Stats ──────────────────────────────────────────────────────
         elapsed_ms = (time.monotonic() - batch_start) * 1000
         self._events_processed += len(results)
         self._batches_processed += 1
         self._last_batch_time_ms = elapsed_ms
-        # Exponential moving average
         if self._avg_batch_time_ms == 0:
             self._avg_batch_time_ms = elapsed_ms
         else:
-            self._avg_batch_time_ms = 0.9 * self._avg_batch_time_ms + 0.1 * elapsed_ms
+            self._avg_batch_time_ms = (
+                0.9 * self._avg_batch_time_ms + 0.1 * elapsed_ms
+            )
 
-        if self._batches_processed % 100 == 0:
+        if self._batches_processed % 50 == 0:
+            eps = self._events_processed / max(
+                time.monotonic() - batch_start, 0.001
+            )
             logger.info(
-                "Batch %d: %d events in %.1f ms (avg %.1f ms/batch, %.1f ms/event)",
+                "Batch %d: %d events in %.1f ms (avg %.1f ms/batch, "
+                "%.1f ms/event, ~%.0f EPS total)",
                 self._batches_processed,
                 len(results),
                 elapsed_ms,
                 self._avg_batch_time_ms,
-                elapsed_ms / max(1, len(results)),
+                elapsed_ms / max(len(results), 1),
+                self._events_processed / max(
+                    (time.monotonic() - batch_start) * self._batches_processed, 1
+                ),
             )
 
         return results
 
-    def _process_batch_single(
+    def _extract_chunk(
         self,
-        features_list: List[Dict[str, Any]],
-        valid_indices: List[int],
         events: List[Dict[str, Any]],
-    ) -> List[TriageResult]:
-        """
-        Per-event fallback when batch inference fails.
-        Processes each event individually so a single bad event doesn't
-        silently drop the entire batch.
-        """
-        all_results: List[TriageResult] = []
-        ok = 0
-        fail = 0
-
-        for idx, feat in enumerate(features_list):
+        topics: List[str],
+        start_idx: int,
+    ) -> List[tuple]:
+        """Extract features for a chunk of events. Returns (global_idx, features)."""
+        results = []
+        for i, (event, topic) in enumerate(zip(events, topics)):
             try:
-                X_single = np.array(
-                    [[feat[name] for name in FEATURE_NAMES]], dtype=np.float32,
-                )
-                X_single = np.nan_to_num(X_single, nan=0.0, posinf=1e9, neginf=-1e9)
-
-                if X_single.shape[1] != len(FEATURE_NAMES):
-                    fail += 1
-                    continue
-
-                scores = self._ensemble.predict_batch(X_single)
-                orig_idx = valid_indices[idx]
-                ev = events[orig_idx]
-                result = self._fusion.fuse_batch(scores, [feat], [ev])
-                if result:
-                    all_results.extend(result)
-                    ok += 1
+                feat = self._extractor.extract(event, topic)
+                results.append((start_idx + i, feat))
             except Exception as e:
-                fail += 1
-                if fail <= 3:
-                    logger.warning("Single-event inference failed (idx=%d): %s", idx, e)
-
-        self._errors += fail
-        logger.info(
-            "Single-event fallback: %d/%d succeeded, %d failed",
-            ok, ok + fail, fail,
-        )
-        return all_results
-
-    def _write_replay_buffer(
-        self,
-        results: List[TriageResult],
-        features_list: List[Dict[str, Any]],
-    ) -> None:
-        """
-        Write scored events to arf_replay_buffer for warm restart data.
-        Also feed each event through ARF.learn_one() for online adaptation.
-
-        LABEL STRATEGY (fixes label leakage):
-          Instead of using the combined action (which includes ARF's own score),
-          we use only LightGBM's score as a pseudo-label. This prevents the ARF
-          from learning from its own predictions creating a feedback loop.
-          - LightGBM score > ARF_PSEUDO_LABEL_HIGH → label = 1 (malicious)
-          - LightGBM score < ARF_PSEUDO_LABEL_LOW  → label = 0 (normal)
-          - Otherwise → skip learning (ambiguous zone, don't poison ARF)
-        """
-        try:
-            from datetime import datetime, timezone
-
-            rows = []
-            arf = self._ensemble.arf
-            use_lgbm_pseudo = config.ARF_LABEL_SOURCE == "lgbm_pseudo"
-
-            for result, feat in zip(results, features_list):
-                # Determine label for ARF learning
-                if use_lgbm_pseudo:
-                    # Use only LightGBM score as pseudo-label (no label leakage)
-                    lgbm_s = result.lgbm_score
-                    if lgbm_s >= config.ARF_PSEUDO_LABEL_HIGH:
-                        label = 1
-                    elif lgbm_s <= config.ARF_PSEUDO_LABEL_LOW:
-                        label = 0
-                    else:
-                        label = -1  # ambiguous — skip ARF learning
-                else:
-                    # Legacy: use combined action (has label leakage)
-                    label = 1 if result.action == "escalate" else 0
-
-                # Parse timestamp
-                ts_str = result.timestamp
-                try:
-                    ts = datetime.fromisoformat(ts_str.replace("Z", "+00:00"))
-                except Exception:
-                    ts = datetime.now(timezone.utc)
-
-                row = [
-                    ts,
-                    result.event_id or str(uuid.uuid4()),
-                    result.source_type,
-                ]
-                # 20 canonical feature values in order
-                feature_vals = {}
-                for name in FEATURE_NAMES:
-                    val = float(feat.get(name, 0.0))
-                    row.append(val)
-                    feature_vals[name] = val
-                row.append(max(0, label))  # store 0 for ambiguous in replay buffer
-                rows.append(row)
-
-                # Online ARF learning (non-blocking, fast per-event)
-                # Skip learning for ambiguous cases (label == -1) to avoid
-                # poisoning ARF with uncertain pseudo-labels
-                if arf is not None and label >= 0:
-                    arf.learn_one(feature_vals, label)
-
-            # Batch INSERT into ClickHouse
-            if rows:
-                self._ch_client.execute(
-                    "INSERT INTO clif_logs.arf_replay_buffer "
-                    f"({', '.join(self._REPLAY_COLS)}) VALUES",
-                    rows,
+                logger.warning(
+                    "Feature extraction failed for event %d: %s",
+                    start_idx + i, e,
                 )
-                self._replay_buffer_writes += len(rows)
-
-        except Exception as e:
-            # Non-fatal: replay buffer write failure doesn't block inference
-            logger.warning("Replay buffer write failed: %s", e)
+        return results
 
     def shutdown(self):
-        """Graceful shutdown — persist Drain3 state."""
+        """Graceful shutdown."""
+        if self._shap_worker:
+            self._shap_worker.stop()
+        self._executor.shutdown(wait=False)
         self._drain3.shutdown()
         logger.info(
             "Processor shutdown: %d events, %d batches, %d errors",
-            self._events_processed,
-            self._batches_processed,
-            self._errors,
+            self._events_processed, self._batches_processed, self._errors,
         )
 
     def get_stats(self) -> Dict[str, Any]:
-        return {
+        stats = {
             "events_processed": self._events_processed,
             "batches_processed": self._batches_processed,
             "errors": self._errors,
             "last_batch_time_ms": round(self._last_batch_time_ms, 2),
             "avg_batch_time_ms": round(self._avg_batch_time_ms, 2),
-            "replay_buffer_writes": self._replay_buffer_writes,
             "selftest_passed": self._selftest_passed,
             "drain3": self._drain3.get_stats(),
             "extractor": self._extractor.get_stats(),
             "ensemble": self._ensemble.get_stats(),
             "fusion": self._fusion.get_stats(),
-            "drift": self._drift_monitor.get_stats(),
+            "ewma": self._ewma.get_stats(),
+            "kill_chain": self._kill_chain.get_stats(),
+            "cross_host": {"count": self._cross_host.count()},
         }
+        if self._shap_worker:
+            stats["shap"] = self._shap_worker.get_stats()
+        return stats
 
 
-# ── Main consumer loop ─────────────────────────────────────────────────────
+# ── Main Agent ──────────────────────────────────────────────────────────────
 
 class TriageAgent:
     """
@@ -709,20 +523,11 @@ class TriageAgent:
 
     def start(self):
         """Initialize all components and start the consumer loop."""
-        logger.info("=" * 60)
-        logger.info("CLIF Triage Agent starting...")
-        logger.info("=" * 60)
-
-        # Init processor (loads models)
         self._processor = TriageProcessor()
-
-        # Init Kafka
         self._consumer = create_consumer()
         self._producer = create_producer()
-
         self._running = True
 
-        # Register signal handlers
         signal.signal(signal.SIGTERM, self._handle_signal)
         signal.signal(signal.SIGINT, self._handle_signal)
 
@@ -736,24 +541,23 @@ class TriageAgent:
     def _consumer_loop(self):
         """
         Main loop: poll Kafka → collect batch → process → publish.
-        Batch collection uses a time-and-size bounded approach.
+        Time-and-size bounded batch collection.
         """
         batch_events: List[Dict[str, Any]] = []
         batch_topics: List[str] = []
-        batch_deadline = time.monotonic() + 0.5  # Max 500ms to fill a batch
+        batch_timeout_sec = config.BATCH_TIMEOUT_MS / 1000.0
+        batch_deadline = time.monotonic() + batch_timeout_sec
 
         try:
             while self._running:
-                # Poll with short timeout for responsiveness
                 msg = self._consumer.poll(timeout=0.1)
 
                 if msg is None:
-                    # No message — check if we have a pending batch to flush
                     if batch_events and time.monotonic() >= batch_deadline:
                         self._flush_batch(batch_events, batch_topics)
                         batch_events = []
                         batch_topics = []
-                        batch_deadline = time.monotonic() + 0.5
+                        batch_deadline = time.monotonic() + batch_timeout_sec
                     continue
 
                 if msg.error():
@@ -762,15 +566,12 @@ class TriageAgent:
                     logger.error("Kafka error: %s", msg.error())
                     continue
 
-                # Parse message
                 try:
                     event = orjson.loads(msg.value())
                 except Exception as e:
                     logger.warning("Failed to parse message: %s", e)
                     continue
 
-                # Embed deterministic event_id so triage_scores.event_id
-                # matches raw_logs.event_id for the same Kafka message.
                 event["event_id"] = deterministic_event_id(
                     msg.topic(), msg.partition(), msg.offset(),
                 )
@@ -778,27 +579,23 @@ class TriageAgent:
                 batch_events.append(event)
                 batch_topics.append(msg.topic())
 
-                # Flush when batch is full
                 if len(batch_events) >= config.BATCH_SIZE:
                     self._flush_batch(batch_events, batch_topics)
                     batch_events = []
                     batch_topics = []
-                    batch_deadline = time.monotonic() + 0.5
+                    batch_deadline = time.monotonic() + batch_timeout_sec
 
-                # Time-bounded flush
-                if time.monotonic() >= batch_deadline and batch_events:
+                elif time.monotonic() >= batch_deadline and batch_events:
                     self._flush_batch(batch_events, batch_topics)
                     batch_events = []
                     batch_topics = []
-                    batch_deadline = time.monotonic() + 0.5
+                    batch_deadline = time.monotonic() + batch_timeout_sec
 
         except KafkaException as e:
             logger.error("Fatal Kafka error: %s", e)
         finally:
-            # Flush remaining events
             if batch_events:
                 self._flush_batch(batch_events, batch_topics)
-
             self._shutdown()
 
     def _flush_batch(
@@ -810,15 +607,7 @@ class TriageAgent:
             return
 
         for result in results:
-            # Serialize to JSON
-            result_dict = asdict(result)
-
-            # event_id is always set by deterministic_event_id();
-            # fallback only guards against impossible edge cases.
-            if not result_dict.get("event_id"):
-                result_dict["event_id"] = str(uuid.uuid4())
-
-            payload = orjson.dumps(result_dict)
+            payload = orjson.dumps(result)
 
             # Always publish to triage-scores
             self._producer.produce(
@@ -827,26 +616,55 @@ class TriageAgent:
                 callback=_delivery_callback,
             )
 
-            # Escalated events also go to anomaly-alerts + hunter-tasks
-            if result.action == "escalate":
+            # Escalated events also → anomaly-alerts + hunter-tasks
+            if result.get("label") == "escalate":
                 self._producer.produce(
                     topic=config.TOPIC_ANOMALY_ALERTS,
                     value=payload,
                     callback=_delivery_callback,
                 )
-                # Publish to hunter-tasks work queue so the Hunter Agent
-                # can pick up investigations.  Same payload — the hunter
-                # maps event_id → alert_id, adjusted_score → trigger_score.
+
+                # Enrich hunter-task with kill-chain context
+                hunter_payload = self._build_hunter_task(result)
                 self._producer.produce(
                     topic=config.TOPIC_HUNTER_TASKS,
-                    value=payload,
+                    value=orjson.dumps(hunter_payload),
                     callback=_delivery_callback,
                 )
 
-        # Flush producer (non-blocking poll + final flush)
         self._producer.poll(0)
         if len(results) > 100:
             self._producer.flush(timeout=5)
+
+    def _build_hunter_task(self, result: Dict[str, Any]) -> Dict[str, Any]:
+        """Build hunter-tasks payload with kill-chain context and v7 features."""
+        hostname = result.get("hostname", "")
+        kc_state = self._processor._kill_chain.get_host_state(hostname)
+
+        task = {
+            "event_id": result.get("event_id", ""),
+            "alert_id": result.get("event_id", ""),
+            "trigger_score": result.get("final_score", 0.0),
+            "lgbm_score": result.get("lgbm_score", 0.0),
+            "ae_score": result.get("ae_score", 0.0),
+            "hostname": hostname,
+            "user": result.get("user", ""),
+            "source_type": result.get("source_type", ""),
+            "timestamp": result.get("timestamp", ""),
+            "action_type": result.get("action_type_name", ""),
+            "adjustments": result.get("adjustments", ""),
+            "model_version": result.get("model_version", "v7"),
+            # v7: entity EWMA rates for Hunter feature vector
+            "entity_event_rate": result.get("entity_event_rate", 0.0),
+            "entity_error_rate": result.get("entity_error_rate", 0.0),
+        }
+
+        if kc_state:
+            task["kill_chain_stage"] = kc_state["stage"]
+            task["kill_chain_velocity"] = kc_state["velocity"]
+            task["kill_chain_history"] = kc_state.get("stage_events", [])
+
+        return task
 
     def _shutdown(self):
         """Graceful shutdown."""
@@ -854,48 +672,39 @@ class TriageAgent:
 
         if self._processor:
             self._processor.shutdown()
-
         if self._producer:
             self._producer.flush(timeout=10)
-            logger.info("Producer flushed")
-
         if self._consumer:
             self._consumer.close()
-            logger.info("Consumer closed")
 
         logger.info("Triage agent shutdown complete")
 
 
-# ── Flask health endpoint ───────────────────────────────────────────────────
+# ── Flask health endpoint ──────────────────────────────────────────────────
 
 flask_app = Flask("clif-triage-agent")
-_agent_instance: Optional[TriageAgent] = None
 _processor_ref: Optional[TriageProcessor] = None
 
 
 @flask_app.route("/health")
 def health():
-    """Health check endpoint for Docker healthcheck and load balancers."""
     stats = {}
     if _processor_ref:
         try:
             stats = _processor_ref.get_stats()
         except Exception:
             pass
-
     return jsonify({
         "status": "healthy",
-        "service": "clif-triage-agent",
+        "service": "clif-triage-agent-v7",
         "events_processed": stats.get("events_processed", 0),
         "batches_processed": stats.get("batches_processed", 0),
         "avg_batch_time_ms": stats.get("avg_batch_time_ms", 0),
-        "models_loaded": stats.get("ensemble", {}).get("loaded", False),
     }), 200
 
 
 @flask_app.route("/stats")
 def stats():
-    """Detailed statistics endpoint."""
     if _processor_ref:
         return jsonify(_processor_ref.get_stats()), 200
     return jsonify({"error": "Processor not initialized"}), 503
@@ -903,8 +712,7 @@ def stats():
 
 @flask_app.route("/ready")
 def ready():
-    """Readiness probe — returns 200 only when models are loaded."""
-    if _processor_ref and _processor_ref._ensemble.is_loaded:
+    if _processor_ref and _processor_ref._ensemble.is_ready:
         return jsonify({"ready": True}), 200
     return jsonify({"ready": False}), 503
 
@@ -914,20 +722,22 @@ def ready():
 def main():
     global _processor_ref
 
-    logger.info("CLIF Triage Agent v1.0.0")
-    logger.info("Config: batch_size=%d, workers=%d, health_port=%d",
-                config.BATCH_SIZE, config.INFERENCE_WORKERS, config.HEALTH_PORT)
-    logger.info("Weights: %s", config.SCORE_WEIGHTS)
-    logger.info("Thresholds: suspicious=%.2f, anomalous=%.2f, disagreement=%.2f",
-                config.DEFAULT_SUSPICIOUS_THRESHOLD,
-                config.DEFAULT_ANOMALOUS_THRESHOLD,
-                config.DISAGREEMENT_THRESHOLD)
-    logger.info("ARF warm restart: %s (replay_hours=%d, max_rows=%d)",
-                config.ARF_WARM_RESTART,
-                config.ARF_REPLAY_HOURS,
-                config.ARF_REPLAY_MAX_ROWS)
+    logger.info("CLIF Triage Agent v7.0.0")
+    logger.info(
+        "Config: batch=%d, workers=%d, port=%d",
+        config.BATCH_SIZE, config.INFERENCE_WORKERS, config.HEALTH_PORT,
+    )
+    logger.info(
+        "Weights: lgbm=%.2f, ae=%.2f",
+        config.LGBM_WEIGHT, config.AUTOENCODER_WEIGHT,
+    )
+    logger.info(
+        "Thresholds: suspicious=%.2f, anomalous=%.2f",
+        config.DEFAULT_SUSPICIOUS_THRESHOLD,
+        config.DEFAULT_ANOMALOUS_THRESHOLD,
+    )
 
-    # Start Flask health server in a background thread
+    # Health server
     health_thread = threading.Thread(
         target=lambda: flask_app.run(
             host="0.0.0.0",
@@ -938,22 +748,13 @@ def main():
         daemon=True,
     )
     health_thread.start()
-    logger.info("Health endpoint started on port %d", config.HEALTH_PORT)
+    logger.info("Health endpoint on port %d", config.HEALTH_PORT)
 
-    # ── Health Gate: Kafka ──────────────────────────────────────────────
-    logger.info("Checking Kafka brokers: %s", config.KAFKA_BROKERS)
+    # Kafka health gate
     check_kafka_health()
-    logger.info("Kafka health check PASSED")
 
-    # ── Initialize Agent ───────────────────────────────────────────────
+    # Initialize and start
     agent = TriageAgent()
-
-    logger.info("=" * 60)
-    logger.info("CLIF Triage Agent starting...")
-    logger.info("=" * 60)
-
-    # TriageProcessor does: ClickHouse health gate → model load (ARF warm
-    # restart) → self-test — all inside __init__
     agent._processor = TriageProcessor()
     _processor_ref = agent._processor
 
@@ -965,7 +766,7 @@ def main():
     signal.signal(signal.SIGINT, agent._handle_signal)
 
     logger.info("=" * 60)
-    logger.info("Triage agent ready — entering consumer loop")
+    logger.info("CLIF Triage Agent v7 ready — entering consumer loop")
     logger.info("=" * 60)
     agent._consumer_loop()
 

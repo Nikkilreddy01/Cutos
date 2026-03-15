@@ -1,7 +1,7 @@
 """
 Fusion Engine – implements the Triple-Layer decision matrix.
 
-Takes the combined output from all L1/L2 threads, builds the 42-dim
+Takes the combined output from all L1/L2 threads, builds the 46-dim
 feature vector, and derives the final hunter_score plus finding_type
 using the 9-cell decision table from the plan.
 
@@ -64,7 +64,7 @@ class FusionEngine:
         Returns:
             finding_type : str
             hunter_score : float (0-1)
-            feature_vector : list[float] (42 dims, in FEATURE_ORDER)
+            feature_vector : list[float] (46 dims, in FEATURE_ORDER)
         """
         fv = self._build_feature_vector(
             payload,
@@ -160,7 +160,7 @@ class FusionEngine:
         mitre_result: MITREResult,
         campaign_result: CampaignResult,
     ) -> List[float]:
-        """Return 42-dim float list in FEATURE_ORDER."""
+        """Return 46-dim float list in FEATURE_ORDER."""
 
         # Group 1 – Triage passthrough (13)
         # Field mapping: TriageResult field → feature name
@@ -257,7 +257,15 @@ class FusionEngine:
             float(spc_result.baseline_stddev),
         ]
 
-        fv = triage + graph + temporal + sim + mitre + campaign + sigma + spc
+        # Group 9 – Triage v7 context (4) — NEW
+        triage_v7 = [
+            float(payload.get("ae_score", 0.0)),            # ae_score
+            float(payload.get("kill_chain_stage", 0.0)),    # kill_chain_stage (0-5)
+            float(payload.get("kill_chain_velocity", 0.0)), # kill_chain_velocity
+            float(payload.get("entity_event_rate", 0.0)),   # entity_event_rate (EWMA)
+        ]
+
+        fv = triage + graph + temporal + sim + mitre + campaign + sigma + spc + triage_v7
         assert len(fv) == len(FEATURE_ORDER), (
             f"Feature vector length {len(fv)} != FEATURE_ORDER {len(FEATURE_ORDER)}"
         )

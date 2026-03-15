@@ -3,7 +3,7 @@ Drift Detector – monitors for feature distribution shift between a
 7-day baseline window and the most recent 1-day window.
 
 Three signals are combined:
-  1. KL Divergence averaged across all 42 features
+  1. KL Divergence averaged across all feature dimensions
   2. PSI (Population Stability Index) on 4 sentinel features
   3. Triage-Anchored Divergence – mean score drift between the two windows
 

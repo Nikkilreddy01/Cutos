@@ -1,19 +1,18 @@
 """
-CLIF XAI Backend Service (port 8200)
-=====================================
-FastAPI service providing SHAP-based explanations for the dashboard.
+CLIF XAI Backend Service (port 8200) — v7
+==========================================
+FastAPI service providing perturbation-based explanations for the dashboard.
 
 Endpoints:
   GET  /xai/status       → service health + model metadata
   GET  /model/features   → global feature importance (Gini impurity)
-  POST /explain          → per-event SHAP attribution + classification
+  POST /explain          → per-event perturbation attribution + classification
 """
 from __future__ import annotations
 
 import json
 import logging
 import os
-import pickle
 import re
 import time
 from pathlib import Path
@@ -33,63 +32,97 @@ logger = logging.getLogger("clif.xai")
 # ── Configuration ────────────────────────────────────────────────────────────
 
 MODEL_DIR = os.getenv("MODEL_DIR", "/models")
-MODEL_LGBM_PATH = os.getenv("MODEL_LGBM_PATH", f"{MODEL_DIR}/lgbm_v6.0.0.onnx")
-FEATURE_COLS_PATH = os.getenv("FEATURE_COLS_PATH", f"{MODEL_DIR}/feature_cols.pkl")
-MANIFEST_PATH = os.getenv("MANIFEST_PATH", f"{MODEL_DIR}/manifest.json")
-LGBM_TXT_PATH = os.getenv("LGBM_TXT_PATH", f"{MODEL_DIR}/lgbm_v6.0.0.txt")
+MODEL_LGBM_PATH = os.getenv("MODEL_LGBM_PATH", f"{MODEL_DIR}/lgbm_v7.onnx")
+FEATURE_SCALER_PATH = os.getenv("FEATURE_SCALER_PATH", f"{MODEL_DIR}/feature_scaler_v7.json")
+MANIFEST_PATH = os.getenv("MANIFEST_PATH", f"{MODEL_DIR}/manifest_v7.json")
+LGBM_TXT_PATH = os.getenv("LGBM_TXT_PATH", f"{MODEL_DIR}/lgbm_v7.txt")
 TOP_K = int(os.getenv("SHAP_TOP_K", "10"))
 HOST = os.getenv("XAI_HOST", "0.0.0.0")
 PORT = int(os.getenv("XAI_PORT", "8200"))
 
-# ── Feature display names ────────────────────────────────────────────────────
+# ── v7 32-feature display names ─────────────────────────────────────────────
 
 DISPLAY_NAMES = {
+    # Track A — Universal (12)
     "hour_of_day": "Hour of Day",
     "day_of_week": "Day of Week",
+    "is_off_hours": "Off-Hours Flag",
     "severity_numeric": "Severity Level",
-    "source_type_numeric": "Source Type",
-    "src_bytes": "Source Bytes",
-    "dst_bytes": "Destination Bytes",
-    "event_freq_1m": "Event Frequency (1m)",
-    "protocol": "Protocol",
+    "event_id_risk_score": "Event ID Risk Score",
+    "action_type": "Action Type",
+    "is_admin_action": "Admin Action",
+    "has_known_ioc": "Known IOC Match",
+    "entity_event_rate": "Entity Event Rate",
+    "entity_error_rate": "Entity Error Rate",
+    "entity_unique_actions": "Unique Actions",
+    "source_novelty": "Source Novelty",
+    # Track B — Network (8)
     "dst_port": "Destination Port",
-    "threat_intel_flag": "Threat Intel Match",
-    "duration": "Duration",
-    "same_srv_rate": "Same Service Rate",
-    "diff_srv_rate": "Different Service Rate",
-    "serror_rate": "SYN Error Rate",
-    "rerror_rate": "REJ Error Rate",
-    "count": "Connection Count",
-    "srv_count": "Service Count",
-    "dst_host_count": "Dest Host Count",
-    "dst_host_srv_count": "Dest Host Service Count",
+    "protocol_numeric": "Protocol",
+    "byte_ratio": "Byte Ratio",
+    "total_bytes_log": "Total Bytes (log)",
+    "conn_rate_fast": "Conn Rate (fast)",
+    "conn_rate_slow": "Conn Rate (slow)",
+    "rate_acceleration": "Rate Acceleration",
+    "port_entropy": "Port Entropy",
+    # Track C — Text (6)
+    "message_entropy": "Message Entropy",
+    "message_length_log": "Message Length (log)",
+    "numeric_ratio": "Numeric Ratio",
+    "special_char_ratio": "Special Char Ratio",
+    "keyword_threat_score": "Threat Keyword Score",
+    "template_novelty": "Template Novelty",
+    # Track D — Behavioral (6)
+    "host_score_baseline_z": "Host Baseline Z-Score",
+    "user_score_baseline_z": "User Baseline Z-Score",
+    "kill_chain_stage": "Kill Chain Stage",
+    "kill_chain_velocity": "Kill Chain Velocity",
+    "cross_host_correlation": "Cross-Host Correlation",
+    "dns_query_entropy": "DNS Query Entropy",
 }
 
 FEATURE_CATEGORIES = {
+    # Track A
     "hour_of_day": "temporal",
     "day_of_week": "temporal",
+    "is_off_hours": "temporal",
     "severity_numeric": "metadata",
-    "source_type_numeric": "metadata",
-    "src_bytes": "traffic",
-    "dst_bytes": "traffic",
-    "event_freq_1m": "frequency",
-    "protocol": "network",
+    "event_id_risk_score": "risk",
+    "action_type": "metadata",
+    "is_admin_action": "identity",
+    "has_known_ioc": "threat_intel",
+    "entity_event_rate": "frequency",
+    "entity_error_rate": "frequency",
+    "entity_unique_actions": "behavior",
+    "source_novelty": "behavior",
+    # Track B
     "dst_port": "network",
-    "threat_intel_flag": "threat_intel",
-    "duration": "temporal",
-    "same_srv_rate": "behavior",
-    "diff_srv_rate": "behavior",
-    "serror_rate": "error",
-    "rerror_rate": "error",
-    "count": "frequency",
-    "srv_count": "frequency",
-    "dst_host_count": "behavior",
-    "dst_host_srv_count": "behavior",
+    "protocol_numeric": "network",
+    "byte_ratio": "traffic",
+    "total_bytes_log": "traffic",
+    "conn_rate_fast": "frequency",
+    "conn_rate_slow": "frequency",
+    "rate_acceleration": "frequency",
+    "port_entropy": "network",
+    # Track C
+    "message_entropy": "text",
+    "message_length_log": "text",
+    "numeric_ratio": "text",
+    "special_char_ratio": "text",
+    "keyword_threat_score": "threat_intel",
+    "template_novelty": "text",
+    # Track D
+    "host_score_baseline_z": "baseline",
+    "user_score_baseline_z": "baseline",
+    "kill_chain_stage": "kill_chain",
+    "kill_chain_velocity": "kill_chain",
+    "cross_host_correlation": "correlation",
+    "dns_query_entropy": "network",
 }
 
 # ── Global state ─────────────────────────────────────────────────────────────
 
-app = FastAPI(title="CLIF XAI Service", version="1.0.0")
+app = FastAPI(title="CLIF XAI Service", version="2.0.0")
 
 _lgbm_session = None
 _lgbm_input_name: str = ""
@@ -106,14 +139,15 @@ def _load_models() -> None:
 
     import onnxruntime as ort
 
-    # Feature columns
-    fc_path = Path(FEATURE_COLS_PATH)
-    if fc_path.exists():
-        with open(fc_path, "rb") as f:
-            _feature_cols = pickle.load(f)
-        logger.info("Feature columns loaded: %d", len(_feature_cols))
+    # Feature columns — load from v7 scaler JSON or fallback to defaults
+    fs_path = Path(FEATURE_SCALER_PATH)
+    if fs_path.exists():
+        with open(fs_path) as f:
+            scaler_data = json.load(f)
+        _feature_cols = scaler_data.get("feature_names", list(DISPLAY_NAMES.keys()))
+        logger.info("Feature columns loaded from scaler: %d", len(_feature_cols))
     else:
-        logger.warning("feature_cols.pkl not found — using hardcoded defaults")
+        logger.warning("feature_scaler not found — using hardcoded v7 defaults")
         _feature_cols = list(DISPLAY_NAMES.keys())
 
     # Manifest

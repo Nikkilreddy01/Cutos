@@ -1,14 +1,14 @@
 """
-Heuristic Scorer – weighted linear combination of the 42-dim feature vector.
+Heuristic Scorer – weighted linear combination of the 46-dim feature vector.
 
-Weights are calibrated so that events passing the score gate (≥0.70)
+Weights are calibrated so that events passing the score gate (≥0.80)
 produce heuristic scores in a usable range (0.30–0.65) for the fusion
 decision matrix.  Features that are always zero in the current pipeline
 (temporal_boost, destination_risk, high/medium_severity_count) are zeroed
 so the weight budget goes to features that actually carry signal.
 
-v3  – 2026-03: boosted triage passthrough weights so reported confidence
-      better reflects triage model certainty.  0.93 triage → ~0.55 hunter.
+v4  – 2026: added triage v7 context features (ae_score, kill_chain_stage,
+      kill_chain_velocity, entity_event_rate).  Score gate raised to 0.80.
 """
 from __future__ import annotations
 
@@ -70,6 +70,11 @@ HEURISTIC_WEIGHTS: Dict[str, float] = {
     "spc_is_anomaly": 0.03,
     "spc_baseline_mean": 0.00,   # informational only
     "spc_baseline_stddev": 0.00, # informational only
+    # Triage v7 context — NEW
+    "ae_score": 0.06,              # autoencoder anomaly signal
+    "kill_chain_stage": 0.04,      # higher stage → higher threat
+    "kill_chain_velocity": 0.03,   # rapid progression → higher threat
+    "entity_event_rate": 0.02,     # burst activity from EWMA tracker
 }
 
 # Sanity check at import time
@@ -99,6 +104,9 @@ _CAPS: Dict[str, float] = {
     "event_count": 1000.0,
     "correlated_alert_count": 50.0,
     "spc_z_score": 10.0,
+    "kill_chain_stage": 5.0,         # stages 0-5
+    "kill_chain_velocity": 5.0,      # transitions/min
+    "entity_event_rate": 100.0,      # EWMA event rate
 }
 
 
@@ -108,7 +116,7 @@ def score(feature_vector: List[float]) -> float:
 
     Parameters
     ----------
-    feature_vector : list of 42 floats in FEATURE_ORDER.
+    feature_vector : list of 46 floats in FEATURE_ORDER.
 
     Returns
     -------

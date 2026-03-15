@@ -44,7 +44,7 @@ VALUES
     ('account_creation',  40, ['template_user_created', 'off_hours'],  1.0,  'T1136', 'Create Account',                'persistence',          'MEDIUM', 'New account creation during off-hours'),
     ('privilege_esc',     50, ['template_priv_escalation'],            1.0,  'T1068', 'Exploitation for Priv Esc',     'privilege-escalation',  'HIGH',   'Privilege escalation template detected'),
     ('data_exfil',        60, ['template_data_exfil', 'large_payload'],1.0,  'T1041', 'Exfiltration Over C2 Channel',  'exfiltration',         'HIGH',   'Data exfiltration with large payload'),
-    ('zero_day',          70, ['eif_high', 'lgbm_low', 'novel_template'],0.0,'T1190', 'Exploit Public-Facing App',     'initial-access',       'MEDIUM', 'EIF anomaly + unknown to LightGBM'),
+    ('zero_day',          70, ['ae_high', 'lgbm_low', 'novel_template'],0.0,'T1190', 'Exploit Public-Facing App',     'initial-access',       'MEDIUM', 'Autoencoder anomaly + unknown to LightGBM'),
     ('network_recon',     80, ['template_port_scan', 'multi_port'],    1.0,  'T1046', 'Network Service Discovery',     'discovery',            'HIGH',   'Port scan / network reconnaissance'),
     ('model_disagreement',90, ['std_dev_high'],                        0.35, 'UNKNOWN_TTP', 'Model Disagreement',      '',                     'LOW',    'High model disagreement — requires analyst review');
 

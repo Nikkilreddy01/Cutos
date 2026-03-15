@@ -1,11 +1,11 @@
 # =============================================================================
-# CLIF Triage Agent — Production Dockerfile
+# CLIF Triage Agent v7 — Production Dockerfile
 # =============================================================================
-# 3-model ML ensemble (LightGBM ONNX + EIF + River ARF) with Drain3 template
-# mining, sliding-window feature extraction, and score fusion routing.
+# 2-model ML ensemble (LightGBM ONNX + Autoencoder ONNX) with EWMA rate
+# tracking, kill-chain state machine, and parallel feature extraction.
 #
 # Input:  raw-logs, security-events, process-events, network-events (Kafka)
-# Output: triage-scores, anomaly-alerts (Kafka → ClickHouse via consumer)
+# Output: triage-scores, anomaly-alerts, hunter-tasks (Kafka)
 # =============================================================================
 FROM python:3.11-slim AS base
 
@@ -15,11 +15,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# System dependencies required by confluent-kafka (librdkafka) and eif (C++ Cython)
+# System dependencies required by confluent-kafka (librdkafka)
 RUN apt-get update && \
     apt-get install -y --no-install-recommends \
         build-essential \
-        g++ \
         librdkafka-dev \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
@@ -32,6 +31,8 @@ RUN pip install --no-cache-dir -r requirements.txt && \
 # Copy application code
 COPY config.py .
 COPY drain3_miner.py .
+COPY ewma_tracker.py .
+COPY kill_chain.py .
 COPY feature_extractor.py .
 COPY model_ensemble.py .
 COPY score_fusion.py .
@@ -39,15 +40,17 @@ COPY shap_explainer.py .
 COPY app.py .
 COPY drain3.ini .
 
-# Supplementary files (created by the training pipeline — may not exist initially)
-# drain3_state.bin    : Pre-seeded Drain3 templates (1,024 clusters) for cold-start
-# features_arf_*.csv  : ARF bootstrap data used when arf_replay_buffer is empty
-# Using shell trick: COPY with glob silently skips if no files match (BuildKit)
+# Pre-seeded Drain3 templates (optional, for cold-start)
 COPY drain3_state.bi[n] ./
-COPY features_arf_stream_features.cs[v] ./
 
 # Models are mounted as a read-only volume at /models
 # (see docker-compose.pc2.yml: ./agents/triage/models:/models:ro)
+# Expected files:
+#   /models/lgbm_v7.onnx
+#   /models/autoencoder_v7.onnx
+#   /models/ae_calibration_v7.json
+#   /models/feature_scaler_v7.json
+#   /models/manifest_v7.json
 
 EXPOSE 8300
 

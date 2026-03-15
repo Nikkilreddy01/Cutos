@@ -621,7 +621,7 @@ services:
       CONSUMER_FLUSH_INTERVAL_SEC: ${CONSUMER_FLUSH_INTERVAL_SEC:-2}
       CONSUMER_MAX_RETRIES: ${CONSUMER_MAX_RETRIES:-10}
       CONSUMER_POLL_BATCH: ${CONSUMER_POLL_BATCH:-50000}
-      CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-2}
+      CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-4}
       LOG_LEVEL: INFO
     depends_on:
       clickhouse01:
@@ -644,11 +644,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.5'
-          memory: 512M
+          cpus: '1.0'
+          memory: 1G
         reservations:
-          cpus: '0.25'
-          memory: 128M
+          cpus: '0.5'
+          memory: 256M
 
   # =========================================================================
   # Go Consumer 2 (horizontal scaling — same consumer group)
@@ -673,7 +673,7 @@ services:
       CONSUMER_FLUSH_INTERVAL_SEC: ${CONSUMER_FLUSH_INTERVAL_SEC:-2}
       CONSUMER_MAX_RETRIES: ${CONSUMER_MAX_RETRIES:-10}
       CONSUMER_POLL_BATCH: ${CONSUMER_POLL_BATCH:-50000}
-      CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-2}
+      CONSUMER_FLUSH_WORKERS: ${CONSUMER_FLUSH_WORKERS:-4}
       LOG_LEVEL: INFO
     depends_on:
       clickhouse01:
@@ -696,8 +696,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.5'
-          memory: 512M
+          cpus: '1.0'
+          memory: 1G
         reservations:
-          cpus: '0.25'
-          memory: 128M
+          cpus: '0.5'
+          memory: 256M

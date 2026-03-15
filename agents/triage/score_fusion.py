@@ -256,15 +256,21 @@ class ScoreFusion:
                 adjustments_log[i].append(f"ioc_boost:{ioc_boost:.3f}")
 
             # ── 4. Disagreement escalation ──────────────────────────────
+            # Only escalate when BOTH models show elevated scores and
+            # disagree — prevents false escalation from a single noisy model.
             disagreement = abs(float(lgbm[i]) - float(ae[i]))
+            min_score = min(float(lgbm[i]), float(ae[i]))
             max_score = max(float(lgbm[i]), float(ae[i]))
             if (
                 disagreement > config.DISAGREEMENT_THRESHOLD
                 and max_score > config.DISAGREEMENT_ESCALATION_FLOOR
+                and min_score > 0.30  # both models must show some signal
             ):
-                combined[i] = max(combined[i], 0.95)
+                # Damped escalation: blend toward 0.95 rather than hard-set
+                escalation_target = 0.90 + 0.05 * min(disagreement, 1.0)
+                combined[i] = max(combined[i], escalation_target)
                 adjustments_log[i].append(
-                    f"disagree_escalate(Δ={disagreement:.2f})"
+                    f"disagree_escalate(Δ={disagreement:.2f},target={escalation_target:.2f})"
                 )
 
         # Clamp to [0, 1]

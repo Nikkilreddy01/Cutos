@@ -97,10 +97,10 @@ x-triage-env: &triage-env
   # ── v7 Score fusion (2-model weights)
   LGBM_WEIGHT: "0.85"
   AUTOENCODER_WEIGHT: "0.15"
-  DEFAULT_SUSPICIOUS_THRESHOLD: "0.40"
-  DEFAULT_ANOMALOUS_THRESHOLD: "0.90"
-  DISAGREEMENT_THRESHOLD: "0.40"
-  DISAGREEMENT_ESCALATION_FLOOR: "0.70"
+  DEFAULT_SUSPICIOUS_THRESHOLD: "0.45"
+  DEFAULT_ANOMALOUS_THRESHOLD: "0.92"
+  DISAGREEMENT_THRESHOLD: "0.50"
+  DISAGREEMENT_ESCALATION_FLOOR: "0.75"
   # ── v7 Operational
   BATCH_SIZE: "2000"
   BATCH_TIMEOUT_MS: "500"
@@ -185,7 +185,7 @@ x-hunter-env: &hunter-env
   LANCEDB_CIRCUIT_THRESHOLD: "3"
   # ── Hunter service
   HUNTER_PORT: "8400"
-  HUNTER_SCORE_GATE: "0.80"
+  HUNTER_SCORE_GATE: "0.65"
   INVESTIGATION_WINDOW_MIN: "15"
   HUNTER_CONCURRENCY: "12"
   DEDUP_WINDOW_SEC: "300"
@@ -638,6 +638,40 @@ services:
           memory: 256M
 
   # =========================================================================
+  # Alertmanager — Alert routing and deduplication
+  # =========================================================================
+  alertmanager:
+    image: prom/alertmanager:v0.27.0
+    container_name: clif-alertmanager
+    hostname: alertmanager
+    ports:
+      - "${ALERTMANAGER_PORT:-9093}:9093"
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+    command:
+      - "--config.file=/etc/alertmanager/alertmanager.yml"
+      - "--storage.path=/alertmanager"
+    networks:
+      - clif-frontend
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:9093/-/healthy || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.25'
+          memory: 128M
+        reservations:
+          cpus: '0.05'
+          memory: 64M
+
+  # =========================================================================
   # Prometheus (scrapes both PC1 data tier & local compute tier)
   # =========================================================================
   prometheus:
@@ -697,6 +731,8 @@ services:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-clif_grafana_change_me}
       GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/clif-overview.json
+      GF_UNIFIED_ALERTING_ENABLED: "true"
+      GF_ALERTING_ENABLED: "false"
     volumes:
       - grafana_data:/var/lib/grafana
       - ./monitoring/grafana-dashboard.json:/var/lib/grafana/dashboards/clif-overview.json:ro
@@ -706,6 +742,7 @@ services:
       - clif-frontend
     depends_on:
       - prometheus
+      - alertmanager
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://localhost:3000/api/health || exit 1"]
       interval: 15s

@@ -296,6 +296,10 @@ func RunConsumer(ctx context.Context, cfg *Config, pool *WriterPool) error {
 	flushTicker := time.NewTicker(time.Duration(float64(time.Second) * cfg.FlushInterval))
 	defer flushTicker.Stop()
 
+	// Backpressure: pause fetching when buffer exceeds high watermark
+	highWatermark := int64(cfg.BatchSize) * 3
+	var backpressureActive bool
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -303,6 +307,23 @@ func RunConsumer(ctx context.Context, cfg *Config, pool *WriterPool) error {
 		case <-flushTicker.C:
 			doFlushAndCommit("timer")
 		default:
+		}
+
+		// Backpressure check: if buffer is too large, flush and skip fetch
+		buffered := totalBuffered.Load()
+		if buffered >= highWatermark {
+			if !backpressureActive {
+				slog.Warn("Backpressure activated — buffer exceeds high watermark",
+					"buffered", buffered, "watermark", highWatermark)
+				backpressureActive = true
+			}
+			doFlushAndCommit("backpressure")
+			time.Sleep(50 * time.Millisecond)
+			continue
+		}
+		if backpressureActive {
+			slog.Info("Backpressure released — buffer drained", "buffered", buffered)
+			backpressureActive = false
 		}
 
 		// Fetch message with short timeout so we can check flush triggers

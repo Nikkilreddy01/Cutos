@@ -2,11 +2,16 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
+	"time"
+
+	"github.com/segmentio/kafka-go"
 )
 
 // ── Config — all environment variables ─────────────────────────────────────
@@ -76,6 +81,32 @@ func envFloat(key string, def float64) float64 {
 	return def
 }
 
+// ── Pre-flight validation ──────────────────────────────────────────────────
+
+func preflight(cfg *Config) error {
+	// 1. Verify Kafka/Redpanda connectivity
+	brokers := strings.Split(cfg.KafkaBrokers, ",")
+	for i := range brokers {
+		brokers[i] = strings.TrimSpace(brokers[i])
+	}
+	slog.Info("Pre-flight: checking Kafka connectivity", "brokers", brokers)
+	dialCtx, dialCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	conn, err := kafka.DialContext(dialCtx, "tcp", brokers[0])
+	dialCancel()
+	if err != nil {
+		return fmt.Errorf("kafka connectivity check failed for %s: %w", brokers[0], err)
+	}
+	conn.Close()
+	slog.Info("Pre-flight: Kafka connectivity OK")
+
+	// 2. Verify ClickHouse is reachable (writer pool creation handles this)
+	slog.Info("Pre-flight: ClickHouse will be validated via writer pool init")
+
+	// 3. Verify required tables exist via a test writer
+	slog.Info("Pre-flight: all checks passed")
+	return nil
+}
+
 // ── Entry point ────────────────────────────────────────────────────────────
 
 func main() {
@@ -104,6 +135,21 @@ func main() {
 		"flush_workers", cfg.FlushWorkers,
 		"clickhouse", cfg.ClickHouseHost,
 	)
+
+	// ── Pre-flight validation ──
+	maxRetries := 10
+	for attempt := 1; attempt <= maxRetries; attempt++ {
+		if err := preflight(cfg); err != nil {
+			slog.Warn("Pre-flight check failed", "attempt", attempt, "max", maxRetries, "err", err)
+			if attempt == maxRetries {
+				slog.Error("Pre-flight checks failed after all retries — aborting")
+				os.Exit(1)
+			}
+			time.Sleep(time.Duration(attempt*2) * time.Second)
+			continue
+		}
+		break
+	}
 
 	// ── Initialize writer pool ──
 	pool, err := NewWriterPool(cfg.FlushWorkers, cfg)

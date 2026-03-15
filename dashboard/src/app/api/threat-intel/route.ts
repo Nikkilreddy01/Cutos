@@ -104,46 +104,39 @@ export async function GET(request: Request) {
       ]);
 
       return {
-        mitreStats:
-          mitreStats.status === "fulfilled"
-            ? mitreStats.value.data.map((r) => ({
-                technique: r.technique,
-                tactic: r.tactic,
-                count: Number(r.cnt),
-                maxSeverity: r.max_sev,
-              }))
-            : [],
-        topIOCs:
-          topIOCs.status === "fulfilled"
-            ? topIOCs.value.data.map((r) => ({
-                value: r.value,
-                type: r.type,
-                hits: Number(r.cnt),
-                maxSeverity: r.max_sev,
-              }))
-            : [],
-        recentAttacks:
-          recentAttacks.status === "fulfilled"
-            ? recentAttacks.value.data.map((r) => ({
-                hour: r.hour,
-                technique: r.technique,
-                count: Number(r.cnt),
-              }))
-            : [],
-        iocTable:
+        iocs:
           iocTable.status === "fulfilled"
             ? iocTable.value.data.map((r) => ({
-                indicator: r.indicator,
                 type: r.ioc_type,
-                source: r.source_type,
-                technique: r.technique,
-                tactic: r.tactic,
-                hits: Number(r.cnt),
-                maxSeverity: r.max_sev,
+                value: r.indicator,
+                source: r.source_type || "security_events",
+                confidence: Math.min(100, Math.round(50 + r.max_sev * 12.5)),
                 firstSeen: r.first_seen,
                 lastSeen: r.last_seen,
+                mitre: r.technique || r.tactic || "",
+                tags: [r.tactic, r.technique].filter(Boolean),
+                matchedEvents: Number(r.cnt),
               }))
             : [],
+        patterns:
+          mitreStats.status === "fulfilled"
+            ? mitreStats.value.data.map((r) => ({
+                name: r.technique,
+                description: `${r.tactic} technique observed across security events`,
+                mitre: r.technique,
+                iocCount: topIOCs.status === "fulfilled"
+                  ? topIOCs.value.data.filter((i) => Number(i.max_sev) >= r.max_sev).length
+                  : 0,
+                matchedEvents: Number(r.cnt),
+                severity: r.max_sev,
+              }))
+            : [],
+        stats: {
+          totalIOCs: iocTable.status === "fulfilled" ? iocTable.value.data.length : 0,
+          activeThreats: mitreStats.status === "fulfilled" ? mitreStats.value.data.filter((r) => r.max_sev >= 3).length : 0,
+          mitreTechniques: mitreStats.status === "fulfilled" ? mitreStats.value.data.length : 0,
+          lastUpdated: new Date().toISOString(),
+        },
       };
     });
 

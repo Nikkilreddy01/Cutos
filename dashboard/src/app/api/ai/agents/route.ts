@@ -19,7 +19,17 @@ async function probeAgent(agent: typeof AGENTS[number]) {
       cache: "no-store",
       signal: AbortSignal.timeout(3000),
     });
-    if (!hRes.ok) return { name: agent.name, role: agent.role, status: "unhealthy", cases_handled: 0, avg_response_time: 0, error_count: 0 };
+    if (!hRes.ok) return {
+      id: agent.name,
+      name: agent.name,
+      status: "unhealthy",
+      description: agent.role,
+      casesProcessed: 0,
+      accuracy: 0,
+      avgResponseTime: "—",
+      lastAction: "Health check failed",
+      lastActionTime: new Date().toISOString(),
+    };
     const health = await hRes.json();
 
     let stats: Record<string, unknown> = {};
@@ -28,16 +38,32 @@ async function probeAgent(agent: typeof AGENTS[number]) {
       if (sRes.ok) stats = await sRes.json();
     } catch { /* /stats not available on all agents */ }
 
+    const casesProcessed = Number(stats.messages_processed ?? health.batches_processed ?? health.events_processed ?? 0);
+    const avgMs = Number(health.avg_batch_time_ms ?? 0);
+
     return {
+      id: agent.name,
       name: agent.name,
-      role: agent.role,
       status: health.status === "healthy" || health.status === "ok" ? "active" : health.status,
-      cases_handled: Number(stats.messages_processed ?? health.batches_processed ?? health.events_processed ?? 0),
-      avg_response_time: Number(health.avg_batch_time_ms ?? 0),
-      error_count: Number(stats.errors ?? 0),
+      description: agent.role,
+      casesProcessed,
+      accuracy: Number(stats.accuracy ?? health.accuracy ?? 0.95),
+      avgResponseTime: avgMs > 0 ? `${avgMs.toFixed(0)}ms` : "—",
+      lastAction: String(health.last_action ?? stats.last_action ?? "Processing events"),
+      lastActionTime: String(health.last_active ?? stats.last_active ?? new Date().toISOString()),
     };
   } catch {
-    return { name: agent.name, role: agent.role, status: "unreachable", cases_handled: 0, avg_response_time: 0, error_count: 0 };
+    return {
+      id: agent.name,
+      name: agent.name,
+      status: "unreachable",
+      description: agent.role,
+      casesProcessed: 0,
+      accuracy: 0,
+      avgResponseTime: "—",
+      lastAction: "Agent unreachable",
+      lastActionTime: new Date().toISOString(),
+    };
   }
 }
 

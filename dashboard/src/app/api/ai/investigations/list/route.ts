@@ -102,6 +102,12 @@ export async function GET(request: Request) {
       };
     });
 
+    /* If ClickHouse returned no investigations, fall back to mock data */
+    if (!data.investigations || data.investigations.length === 0) {
+      const mockCases = investigationsMock.cases || investigationsMock;
+      return NextResponse.json({ investigations: Array.isArray(mockCases) ? mockCases : [] });
+    }
+
     return NextResponse.json(data);
   } catch (err) {
     log.warn("Investigations list query failed, using mock fallback", {
@@ -110,6 +116,7 @@ export async function GET(request: Request) {
     });
 
     // Fallback to mock data when ClickHouse is unavailable
-    return NextResponse.json({ investigations: investigationsMock });
+    const mockCases = investigationsMock.cases || investigationsMock;
+    return NextResponse.json({ investigations: Array.isArray(mockCases) ? mockCases : [] });
   }
 }

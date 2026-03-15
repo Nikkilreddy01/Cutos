@@ -303,8 +303,8 @@ services:
     command:
       - redpanda
       - start
-      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:29092
-      - --advertise-kafka-addr internal://redpanda02:9092,external://${DATA_IP:-localhost}:29092
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:29900
+      - --advertise-kafka-addr internal://redpanda02:9092,external://${DATA_IP:-localhost}:29900
       - --rpc-addr 0.0.0.0:33145
       - --advertise-rpc-addr redpanda02:33145
       - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:28082
@@ -315,7 +315,7 @@ services:
       - --default-log-level=warn
       - --seeds redpanda01:33145
     ports:
-      - "29092:29092"
+      - "29900:29900"
       - "28082:28082"
       - "9645:9644"           # Admin API (unique host port)
     volumes:

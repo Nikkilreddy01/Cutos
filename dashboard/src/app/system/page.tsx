@@ -158,9 +158,9 @@ export default function SystemPage() {
   const totalSourceEvents = topSources.reduce((s, src) => s + src.count, 0);
 
   return (
-    <div className="-m-6 -mt-4 bg-white">
+    <div className="-m-6 -mt-4 bg-card">
       {/* ═══ HERO ═══ */}
-      <div className="bg-white border-b border-border">
+      <div className="bg-card border-b border-border">
         <div className="px-10 py-12 max-w-[1600px] w-full mx-auto">
           {/* Alert Banner */}
           {alertMessage && (
@@ -218,7 +218,7 @@ export default function SystemPage() {
         <div className="col-span-12 xl:col-span-8 flex flex-col">
 
           {/* System Performance Trends */}
-          <section className="px-10 py-10 bg-white border-b border-border">
+          <section className="px-10 py-10 bg-card border-b border-border">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-primary/10 text-primary rounded-2xl">
@@ -234,7 +234,7 @@ export default function SystemPage() {
                 <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-violet-500" /><span className="text-[9px] font-black text-muted-foreground uppercase">Memory</span></span>
               </div>
             </div>
-            <div className="h-[300px] bg-white rounded-[2.5rem] border border-border p-6 shadow-sm">
+            <div className="h-[300px] bg-card rounded-[2.5rem] border border-border p-6 shadow-sm">
               <ResponsiveContainer>
                 <AreaChart data={history}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} opacity={0.3} />
@@ -249,7 +249,7 @@ export default function SystemPage() {
           </section>
 
           {/* Data Store Health */}
-          <section className="px-10 py-10 bg-white border-b border-border">
+          <section className="px-10 py-10 bg-card border-b border-border">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-blue-50 text-blue-500 rounded-2xl">
@@ -306,12 +306,12 @@ export default function SystemPage() {
                 </Link>
               </div>
               <div className="grid grid-cols-2 gap-4">
-                <div className="rounded-2xl border border-border bg-white p-5 text-center shadow-sm">
+                <div className="rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
                   <p className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mb-1">Batches</p>
                   <p className="text-2xl font-extrabold text-foreground">{formatNumber(metricsData?.evidenceBatches || 0)}</p>
                   <p className="text-[9px] text-muted-foreground mt-0.5">Merkle-anchored</p>
                 </div>
-                <div className="rounded-2xl border border-border bg-white p-5 text-center shadow-sm">
+                <div className="rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
                   <p className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mb-1">Anchored Events</p>
                   <p className="text-2xl font-extrabold text-foreground">{formatNumber(metricsData?.evidenceAnchored || 0)}</p>
                   <p className="text-[9px] text-muted-foreground mt-0.5">SHA-256 verified</p>
@@ -321,7 +321,7 @@ export default function SystemPage() {
           </section>
 
           {/* Top Data Sources */}
-          <section className="px-10 py-10 bg-white border-b border-border">
+          <section className="px-10 py-10 bg-card border-b border-border">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-cyan-50 text-cyan-600 rounded-2xl">
@@ -371,12 +371,12 @@ export default function SystemPage() {
             {/* Ingestion rate summary */}
             <div className="mt-8 pt-6 border-t border-border/50">
               <div className="grid grid-cols-2 gap-4">
-                <div className="rounded-2xl border border-border bg-white p-5 text-center shadow-sm">
+                <div className="rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
                   <p className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mb-1">Ingestion Rate</p>
                   <p className="text-2xl font-extrabold text-foreground">{formatNumber(metricsData?.ingestRate || 0)}</p>
                   <p className="text-[9px] text-muted-foreground mt-0.5">events/sec</p>
                 </div>
-                <div className="rounded-2xl border border-border bg-white p-5 text-center shadow-sm">
+                <div className="rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
                   <p className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mb-1">Total Events</p>
                   <p className="text-2xl font-extrabold text-foreground">{formatNumber(metricsData?.totalEvents || 0)}</p>
                   <p className="text-[9px] text-muted-foreground mt-0.5">across all tables</p>
@@ -386,7 +386,7 @@ export default function SystemPage() {
           </section>
 
           {/* Service Status Table */}
-          <section className="px-10 py-10 bg-white">
+          <section className="px-10 py-10 bg-card">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
@@ -446,7 +446,7 @@ export default function SystemPage() {
         </div>
 
         {/* RIGHT SIDEBAR */}
-        <aside className="col-span-12 xl:col-span-4 bg-white border-l border-border/80 p-8 space-y-10">
+        <aside className="col-span-12 xl:col-span-4 bg-card border-l border-border/80 p-8 space-y-10">
 
           {/* Resource Usage */}
           <section>
@@ -456,7 +456,7 @@ export default function SystemPage() {
               </div>
               <h3 className="text-lg font-extrabold text-foreground">Resource Usage</h3>
             </div>
-            <div className="bg-white rounded-2xl p-5 border border-border shadow-sm space-y-5">
+            <div className="bg-card rounded-2xl p-5 border border-border shadow-sm space-y-5">
               {[
                 { label: "CPU Usage", value: resources.cpuPercent, warn: 60, crit: 80 },
                 { label: "Memory", value: resources.memoryPercent, warn: 70, crit: 85 },
@@ -486,7 +486,7 @@ export default function SystemPage() {
               </div>
               <Link href="/ai-agents" className="text-[10px] font-black text-primary uppercase tracking-[0.15em] hover:underline">View</Link>
             </div>
-            <div className="bg-white rounded-2xl p-5 border border-border shadow-sm space-y-4">
+            <div className="bg-card rounded-2xl p-5 border border-border shadow-sm space-y-4">
               {[
                 { name: "Triage Agent", icon: Crosshair, iconBg: "bg-amber-50", iconColor: "text-amber-500", status: "Healthy", statusColor: "bg-emerald-500", textColor: "text-emerald-600", metric: "124", unit: "ms", sub: "98.2% acc" },
                 { name: "Hunter Agent", icon: SearchIcon, iconBg: "bg-cyan-50", iconColor: "text-cyan-600", status: "Running", statusColor: "bg-emerald-500", textColor: "text-emerald-600", metric: "1.2", unit: "k/m", sub: "99.1% success" },
@@ -522,7 +522,7 @@ export default function SystemPage() {
               </div>
               <h3 className="text-lg font-extrabold text-foreground">Health Summary</h3>
             </div>
-            <div className="bg-white rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
+            <div className="bg-card rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
               {[
                 { label: "Services Online", value: `${healthyCount}/${services.length}`, color: healthyCount === services.length ? "text-emerald-500" : "text-amber-500" },
                 { label: "Uptime (avg)", value: "99.96%", color: "text-emerald-500" },

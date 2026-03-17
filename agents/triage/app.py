@@ -266,6 +266,7 @@ class TriageProcessor:
         self._errors = 0
         self._last_batch_time_ms = 0.0
         self._avg_batch_time_ms = 0.0
+        self._start_time = time.monotonic()
 
     def _shap_callback(self, event_id: str, shap_json: str, shap_summary: str):
         """Async SHAP results callback — stores for later retrieval."""
@@ -340,6 +341,16 @@ class TriageProcessor:
         batch_start = time.monotonic()
         n = len(events)
 
+        # ── Step 0: Pre-compute Drain3 templates (sequential) ─────────
+        # Drain3 requires a global lock. Mining the entire batch here
+        # under one lock acquisition eliminates per-event contention
+        # with the parallel feature-extraction workers.
+        messages = [
+            str(e.get("message_body", e.get("message", e.get("description", ""))))
+            for e in events
+        ]
+        precomputed_templates = self._drain3.batch_mine(messages)
+
         # ── Step 1: Parallel feature extraction ────────────────────────
         features_list = [None] * n
         chunk_size = max(1, n // config.INFERENCE_WORKERS)
@@ -349,8 +360,10 @@ class TriageProcessor:
             end = min(start + chunk_size, n)
             chunk_events = events[start:end]
             chunk_topics = topics[start:end]
+            chunk_templates = precomputed_templates[start:end]
             future = self._executor.submit(
-                self._extract_chunk, chunk_events, chunk_topics, start
+                self._extract_chunk, chunk_events, chunk_topics, start,
+                chunk_templates,
             )
             futures[future] = (start, end)
 
@@ -411,9 +424,32 @@ class TriageProcessor:
         # ── Step 5: Enrich results with event metadata ─────────────────
         for i, result in enumerate(results):
             event = valid_events[i]
+            feat = valid_features[i]
             result["event_id"] = event.get("event_id", "")
             result["timestamp"] = event.get("timestamp", "")
             result["model_version"] = self._ensemble.manifest.get("version", "v7")
+            # Fields consumed by Hunter agent and stored in triage_scores
+            result["source_ip"] = str(
+                event.get("src_ip",
+                event.get("source_ip",
+                event.get("SrcIP", "")))
+            )
+            result["user_id"] = str(
+                event.get("user",
+                event.get("user_id",
+                event.get("windows_target_user",
+                event.get("k8s_user",
+                event.get("cloud_user", "")))))
+            )
+            result["has_known_ioc"] = float(feat.get("has_known_ioc", 0.0))
+            result["template_rarity"] = float(feat.get("template_novelty", 0.0))
+            result["mitre_tactic"] = str(event.get("mitre_tactic", "unknown"))
+            result["mitre_technique"] = str(event.get("mitre_technique", ""))
+            result["message"] = str(
+                event.get("message_body",
+                event.get("message",
+                event.get("description", "")))
+            )[:4000]
 
             # Async SHAP for escalated events
             if (
@@ -436,9 +472,8 @@ class TriageProcessor:
             )
 
         if self._batches_processed % 50 == 0:
-            eps = self._events_processed / max(
-                time.monotonic() - batch_start, 0.001
-            )
+            uptime_sec = max(time.monotonic() - self._start_time, 0.001)
+            eps = self._events_processed / uptime_sec
             logger.info(
                 "Batch %d: %d events in %.1f ms (avg %.1f ms/batch, "
                 "%.1f ms/event, ~%.0f EPS total)",
@@ -447,9 +482,7 @@ class TriageProcessor:
                 elapsed_ms,
                 self._avg_batch_time_ms,
                 elapsed_ms / max(len(results), 1),
-                self._events_processed / max(
-                    (time.monotonic() - batch_start) * self._batches_processed, 1
-                ),
+                eps,
             )
 
         return results
@@ -459,12 +492,16 @@ class TriageProcessor:
         events: List[Dict[str, Any]],
         topics: List[str],
         start_idx: int,
+        templates: Optional[List[tuple]] = None,
     ) -> List[tuple]:
         """Extract features for a chunk of events. Returns (global_idx, features)."""
         results = []
         for i, (event, topic) in enumerate(zip(events, topics)):
             try:
-                feat = self._extractor.extract(event, topic)
+                tmpl = templates[i] if templates else None
+                feat = self._extractor.extract(
+                    event, topic, precomputed_template=tmpl,
+                )
                 results.append((start_idx + i, feat))
             except Exception as e:
                 logger.warning(
@@ -519,71 +556,65 @@ class TriageAgent:
         self._producer: Optional[Producer] = None
         self._processor: Optional[TriageProcessor] = None
 
-    def start(self):
-        """Initialize all components and start the consumer loop."""
-        self._processor = TriageProcessor()
-        self._consumer = create_consumer()
-        self._producer = create_producer()
-        self._running = True
-
-        signal.signal(signal.SIGTERM, self._handle_signal)
-        signal.signal(signal.SIGINT, self._handle_signal)
-
-        logger.info("Triage agent ready — entering consumer loop")
-        self._consumer_loop()
-
     def _handle_signal(self, signum, frame):
         logger.info("Signal %d received — shutting down", signum)
         self._running = False
 
     def _consumer_loop(self):
         """
-        Main loop: poll Kafka → collect batch → process → publish.
-        Time-and-size bounded batch collection.
+        Main loop: batch-consume Kafka → process → publish.
+        Time-and-size bounded batch collection using consume() for
+        efficient multi-message fetching instead of per-message poll().
         """
         batch_events: List[Dict[str, Any]] = []
         batch_topics: List[str] = []
         batch_timeout_sec = config.BATCH_TIMEOUT_MS / 1000.0
         batch_deadline = time.monotonic() + batch_timeout_sec
+        last_cleanup = time.monotonic()
+        cleanup_interval = 60.0  # seconds between memory cleanups
 
         try:
             while self._running:
-                msg = self._consumer.poll(timeout=0.1)
+                # ── Periodic memory cleanup ──────────────────────────
+                now = time.monotonic()
+                if now - last_cleanup > cleanup_interval:
+                    self._run_periodic_cleanup(now)
+                    last_cleanup = now
+                remaining = config.BATCH_SIZE - len(batch_events)
+                time_left = max(batch_deadline - time.monotonic(), 0.01)
 
-                if msg is None:
-                    if batch_events and time.monotonic() >= batch_deadline:
-                        self._flush_batch(batch_events, batch_topics)
-                        batch_events = []
-                        batch_topics = []
-                        batch_deadline = time.monotonic() + batch_timeout_sec
-                    continue
-
-                if msg.error():
-                    if msg.error().code() == KafkaError._PARTITION_EOF:
-                        continue
-                    logger.error("Kafka error: %s", msg.error())
-                    continue
-
-                try:
-                    event = orjson.loads(msg.value())
-                except Exception as e:
-                    logger.warning("Failed to parse message: %s", e)
-                    continue
-
-                event["event_id"] = deterministic_event_id(
-                    msg.topic(), msg.partition(), msg.offset(),
+                # Batch consume: fetch up to `remaining` messages in one
+                # call instead of 2000 individual poll() calls.
+                msgs = self._consumer.consume(
+                    num_messages=remaining,
+                    timeout=min(time_left, 0.5),
                 )
 
-                batch_events.append(event)
-                batch_topics.append(msg.topic())
+                for msg in msgs:
+                    if msg.error():
+                        if msg.error().code() == KafkaError._PARTITION_EOF:
+                            continue
+                        logger.error("Kafka error: %s", msg.error())
+                        continue
 
-                if len(batch_events) >= config.BATCH_SIZE:
-                    self._flush_batch(batch_events, batch_topics)
-                    batch_events = []
-                    batch_topics = []
-                    batch_deadline = time.monotonic() + batch_timeout_sec
+                    try:
+                        event = orjson.loads(msg.value())
+                    except Exception as e:
+                        logger.warning("Failed to parse message: %s", e)
+                        continue
 
-                elif time.monotonic() >= batch_deadline and batch_events:
+                    event["event_id"] = deterministic_event_id(
+                        msg.topic(), msg.partition(), msg.offset(),
+                    )
+
+                    batch_events.append(event)
+                    batch_topics.append(msg.topic())
+
+                # Flush on batch-full or deadline exceeded with pending data
+                if (
+                    len(batch_events) >= config.BATCH_SIZE
+                    or (batch_events and time.monotonic() >= batch_deadline)
+                ):
                     self._flush_batch(batch_events, batch_topics)
                     batch_events = []
                     batch_topics = []
@@ -595,6 +626,24 @@ class TriageAgent:
             if batch_events:
                 self._flush_batch(batch_events, batch_topics)
             self._shutdown()
+
+    def _run_periodic_cleanup(self, now: float):
+        """Evict stale entries from stateful trackers to bound memory."""
+        try:
+            # Baseline trackers (host + user z-score baselines)
+            if hasattr(self._processor, '_fusion'):
+                self._processor._fusion.cleanup()
+            # Kill-chain host states
+            removed_kc = 0
+            if hasattr(self._processor, '_kill_chain'):
+                removed_kc = self._processor._kill_chain.cleanup_stale(now)
+            # EWMA tracker (has internal cleanup, trigger it explicitly)
+            if hasattr(self._processor, '_ewma'):
+                self._processor._ewma._cleanup_stale(now)
+            if removed_kc > 0:
+                logger.info("Periodic cleanup: kc_hosts_removed=%d", removed_kc)
+        except Exception as e:
+            logger.warning("Periodic cleanup error: %s", e)
 
     def _flush_batch(
         self, events: List[Dict[str, Any]], topics: List[str]
@@ -635,24 +684,57 @@ class TriageAgent:
             self._producer.flush(timeout=5)
 
     def _build_hunter_task(self, result: Dict[str, Any]) -> Dict[str, Any]:
-        """Build hunter-tasks payload with kill-chain context and v7 features."""
+        """
+        Build hunter-tasks payload with all fields the Hunter agent expects.
+
+        Critical field mapping (triage → hunter):
+          final_score   → adjusted_score  (Hunter's primary score field)
+          final_score   → combined_score  (used as base_score in fusion)
+          has_known_ioc → ioc_match       (integer 0/1)
+          user / user_id→ user_id         (Hunter uses user_id)
+        """
         hostname = result.get("hostname", "")
         kc_state = self._processor._kill_chain.get_host_state(hostname)
+        final_score = result.get("final_score", 0.0)
+        source_ip = result.get("source_ip", "")
+        user_id = result.get("user_id", "") or result.get("user", "")
+        action_name = result.get("action_type_name", "info")
 
         task = {
+            # ── Identity ──────────────────────────────────────────────
             "event_id": result.get("event_id", ""),
             "alert_id": result.get("event_id", ""),
-            "trigger_score": result.get("final_score", 0.0),
-            "lgbm_score": result.get("lgbm_score", 0.0),
-            "ae_score": result.get("ae_score", 0.0),
             "hostname": hostname,
-            "user": result.get("user", ""),
+            "source_ip": source_ip,
+            "user_id": user_id,
             "source_type": result.get("source_type", ""),
             "timestamp": result.get("timestamp", ""),
-            "action_type": result.get("action_type_name", ""),
+            # ── Scores (Hunter reads 'adjusted_score' as primary) ─────
+            "adjusted_score": final_score,
+            "combined_score": final_score,
+            "lgbm_score": result.get("lgbm_score", 0.0),
+            "ae_score": result.get("ae_score", 0.0),
+            # ── Triage context for Hunter fusion vector ───────────────
+            "asset_multiplier": 1.0,
+            "ioc_match": int(result.get("has_known_ioc", 0)),
+            "ioc_confidence": 100 if result.get("has_known_ioc", 0) else 0,
+            "template_rarity": result.get("template_rarity", 0.0),
+            "template_id": result.get("template_id", ""),
+            # ── MITRE context (best-effort from raw event) ────────────
+            "mitre_tactic": result.get("mitre_tactic", "unknown"),
+            "mitre_technique": result.get("mitre_technique", ""),
+            # ── Text for Sigma keyword matching and narrative ─────────
+            "message": result.get("message", ""),
+            "summary": (
+                f"{hostname} {source_ip} {action_name} "
+                f"score={final_score:.3f}"
+            ),
+            # ── Action and routing ────────────────────────────────────
+            "action": result.get("label", ""),
+            "action_type": action_name,
             "adjustments": result.get("adjustments", ""),
             "model_version": result.get("model_version", "v7"),
-            # v7: entity EWMA rates for Hunter feature vector
+            # ── v7: entity EWMA rates for Hunter feature vector ───────
             "entity_event_rate": result.get("entity_event_rate", 0.0),
             "entity_error_rate": result.get("entity_error_rate", 0.0),
         }

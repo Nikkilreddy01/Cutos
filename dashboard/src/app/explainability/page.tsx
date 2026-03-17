@@ -233,9 +233,9 @@ export default function ExplainabilityPage() {
   }
 
   return (
-    <div className="-m-6 -mt-4 bg-white">
+    <div className="-m-6 -mt-4 bg-card">
       {/* ═══ STATS HERO ═══ */}
-      <div className="bg-white border-b border-border">
+      <div className="bg-card border-b border-border">
         <div className="px-10 py-12 max-w-[1600px] w-full mx-auto">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8 mb-10">
             <div className="space-y-4">
@@ -277,7 +277,7 @@ export default function ExplainabilityPage() {
               </div>
             </div>
             <div className="space-y-2">
-              <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">ARF Confidence</p>
+              <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Autoencoder Confidence</p>
               <div className="flex items-baseline gap-2">
                 <h3 className="text-4xl font-extrabold text-foreground">0.94</h3>
                 <span className="text-emerald-500 text-xs font-bold flex items-center gap-0.5"><TrendingUp className="w-3 h-3" /> ADWIN</span>
@@ -298,7 +298,7 @@ export default function ExplainabilityPage() {
         <div className="col-span-12 xl:col-span-8 flex flex-col">
 
           {/* Agent XAI Radar */}
-          <section className="px-10 py-12 bg-white border-t border-border">
+          <section className="px-10 py-12 bg-card border-t border-border">
             <div className="flex items-center justify-between mb-8">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-primary/10 text-primary rounded-2xl">
@@ -315,7 +315,7 @@ export default function ExplainabilityPage() {
                 <div className="flex items-center gap-2"><div className="w-2.5 h-2.5 rounded-full bg-emerald-500" /><span className="text-[10px] font-black text-muted-foreground uppercase">Verifier</span></div>
               </div>
             </div>
-            <div className="h-[380px] bg-white rounded-[2.5rem] border border-border p-8 shadow-sm">
+            <div className="h-[380px] bg-card rounded-[2.5rem] border border-border p-8 shadow-sm">
               <ResponsiveContainer>
                 <RadarChart data={RADAR_DATA}>
                   <PolarGrid stroke="hsl(var(--border))" />
@@ -331,7 +331,7 @@ export default function ExplainabilityPage() {
           </section>
 
           {/* Feature Interaction Strengths */}
-          <section className="px-10 py-12 bg-white border-t border-border">
+          <section className="px-10 py-12 bg-card border-t border-border">
             <div className="flex items-center gap-4 mb-8">
               <div className="p-3 bg-purple-50 text-purple-600 rounded-2xl">
                 <Layers className="w-5 h-5" />
@@ -341,7 +341,7 @@ export default function ExplainabilityPage() {
                 <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">SHAP interaction values — joint feature influence</p>
               </div>
             </div>
-            <div className="h-[260px] bg-white rounded-[2.5rem] border border-border p-8 shadow-sm">
+            <div className="h-[260px] bg-card rounded-[2.5rem] border border-border p-8 shadow-sm">
               <ResponsiveContainer>
                 <BarChart data={xai.featureInteractions} layout="vertical" margin={{ left: 160 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" horizontal={false} />
@@ -355,7 +355,7 @@ export default function ExplainabilityPage() {
           </section>
 
           {/* Live Event Explainer */}
-          <section className="px-10 py-12 bg-white border-t border-border">
+          <section className="px-10 py-12 bg-card border-t border-border">
             <div className="flex items-center gap-4 mb-8">
               <div className="p-3 bg-amber-50 text-amber-500 rounded-2xl">
                 <Zap className="w-5 h-5" />
@@ -372,7 +372,7 @@ export default function ExplainabilityPage() {
                   onClick={() => handleExplain(i)}
                   className={cn(
                     "text-left rounded-2xl border-2 p-5 transition-all hover:border-primary/50",
-                    selectedEvent === i ? "border-primary bg-primary/5 shadow-md" : "border-border bg-white"
+                    selectedEvent === i ? "border-primary bg-primary/5 shadow-md" : "border-border bg-card"
                   )}
                 >
                   <p className="text-sm font-bold text-foreground mb-3">{ev.label}</p>
@@ -394,7 +394,7 @@ export default function ExplainabilityPage() {
             )}
 
             {explanation && !explaining && (
-              <div className="rounded-2xl border border-border bg-white p-6 space-y-4 shadow-sm">
+              <div className="rounded-2xl border border-border bg-card p-6 space-y-4 shadow-sm">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-3">
                     <span className={cn(
@@ -445,7 +445,7 @@ export default function ExplainabilityPage() {
           </section>
 
           {/* Tabbed Deep-Dive */}
-          <section className="px-10 py-12 bg-white border-t border-border flex-1">
+          <section className="px-10 py-12 bg-card border-t border-border flex-1">
             <Tabs value={view} onValueChange={setView}>
               <div className="flex items-center justify-between mb-8">
                 <div className="flex items-center gap-4">
@@ -467,7 +467,7 @@ export default function ExplainabilityPage() {
                 <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
                   <div>
                     <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-4 px-1">Global SHAP Values</p>
-                    <div className="h-[320px] bg-white rounded-2xl border border-border p-6 shadow-sm">
+                    <div className="h-[320px] bg-card rounded-2xl border border-border p-6 shadow-sm">
                       <ResponsiveContainer>
                         <BarChart data={xai.globalFeatures} layout="vertical" margin={{ left: 100 }}>
                           <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" horizontal={false} />
@@ -485,7 +485,7 @@ export default function ExplainabilityPage() {
                   </div>
                   <div>
                     <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-4 px-1">Feature Detail — All 10 Features</p>
-                    <div className="bg-white rounded-2xl border border-border p-6 shadow-sm space-y-3">
+                    <div className="bg-card rounded-2xl border border-border p-6 shadow-sm space-y-3">
                       {xai.globalFeatures.map((f) => {
                         const pct = (Math.abs(f.importance) / 0.4) * 100;
                         return (
@@ -514,7 +514,7 @@ export default function ExplainabilityPage() {
               {/* DECISION BOUNDARY */}
               <TabsContent value="boundary" className="mt-0">
                 <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-4 px-1">2D Projection — Top-2 Features</p>
-                <div className="h-[360px] bg-white rounded-2xl border border-border p-6 shadow-sm">
+                <div className="h-[360px] bg-card rounded-2xl border border-border p-6 shadow-sm">
                   <ResponsiveContainer>
                     <ScatterChart>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
@@ -539,7 +539,7 @@ export default function ExplainabilityPage() {
               <TabsContent value="cohorts" className="mt-0">
                 <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                   {(xai.cohortAnalysis || []).map((c) => (
-                    <div key={c.cohort} className="bg-white rounded-2xl border border-border p-6 shadow-sm">
+                    <div key={c.cohort} className="bg-card rounded-2xl border border-border p-6 shadow-sm">
                       <div className="flex items-center justify-between mb-4">
                         <h4 className="text-base font-extrabold text-foreground">{c.cohort}</h4>
                         <span className="text-[9px] font-black text-muted-foreground uppercase bg-muted/50 px-2.5 py-1 rounded">{c.count.toLocaleString()} events</span>
@@ -574,7 +574,7 @@ export default function ExplainabilityPage() {
               {/* MODEL CARDS */}
               <TabsContent value="model-card" className="mt-0 space-y-4">
                 {(xai.modelCards || MOCK_DATA.modelCards!).map((mc) => (
-                  <div key={mc.model} className="bg-white rounded-2xl border border-border p-6 shadow-sm">
+                  <div key={mc.model} className="bg-card rounded-2xl border border-border p-6 shadow-sm">
                     <div className="flex items-center justify-between mb-6">
                       <div>
                         <h4 className="text-base font-extrabold text-foreground">{mc.model}</h4>
@@ -614,7 +614,7 @@ export default function ExplainabilityPage() {
         </div>
 
         {/* RIGHT SIDEBAR */}
-        <aside className="col-span-12 xl:col-span-4 bg-white border-l border-border/80 p-8 space-y-10">
+        <aside className="col-span-12 xl:col-span-4 bg-card border-l border-border/80 p-8 space-y-10">
 
           {/* Triage Agent XAI */}
           <section>
@@ -624,7 +624,7 @@ export default function ExplainabilityPage() {
               </div>
               <h3 className="text-lg font-extrabold text-foreground">Triage Agent XAI</h3>
             </div>
-            <div className="bg-white rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
+            <div className="bg-card rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
               {[
                 { label: "Explainer", value: "TreeSHAP (ONNX)" },
                 { label: "Features", value: "20 per prediction" },
@@ -648,7 +648,7 @@ export default function ExplainabilityPage() {
               </div>
               <h3 className="text-lg font-extrabold text-foreground">Hunter Agent XAI</h3>
             </div>
-            <div className="bg-white rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
+            <div className="bg-card rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
               {[
                 { label: "L1 Modules", value: "Sigma, SPC, Graph, Temporal, LanceDB" },
                 { label: "Meta-model", value: "CatBoost (SHAP)" },
@@ -672,7 +672,7 @@ export default function ExplainabilityPage() {
               </div>
               <h3 className="text-lg font-extrabold text-foreground">Verifier Agent XAI</h3>
             </div>
-            <div className="bg-white rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
+            <div className="bg-card rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
               {[
                 { label: "Formula", value: "40% hunter + 20% evidence" },
                 { label: "", value: "+ 20% IOC + 10% FP + 10% timeline" },
@@ -703,7 +703,7 @@ export default function ExplainabilityPage() {
               <div className="space-y-3">
                 {investigations.slice(0, 4).map((inv) => (
                   <Link key={inv.id} href={`/investigations/${inv.id}`}>
-                    <div className="bg-white rounded-2xl p-4 border border-border shadow-sm hover:border-primary/30 transition-all flex items-center gap-3">
+                    <div className="bg-card rounded-2xl p-4 border border-border shadow-sm hover:border-primary/30 transition-all flex items-center gap-3">
                       <span className={cn("px-2.5 py-1 text-[9px] font-black uppercase rounded shrink-0", inv.severity >= 4 ? "bg-red-50 text-red-600" : inv.severity >= 3 ? "bg-orange-50 text-orange-600" : "bg-amber-50 text-amber-600")}>S{inv.severity}</span>
                       <div className="flex-1 min-w-0">
                         <p className="text-xs font-bold text-foreground truncate">{inv.title}</p>

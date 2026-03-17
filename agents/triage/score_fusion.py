@@ -236,7 +236,10 @@ class ScoreFusion:
             # ── 1. Kill-chain boost ─────────────────────────────────────
             kc_stage = feat.get("kill_chain_stage", 0.0)
             if kc_stage >= 2:
-                boost = 1.0 + kc_stage * 0.10  # max 1.5 at stage 5
+                boost = min(
+                    1.0 + kc_stage * config.KILL_CHAIN_BOOST_PER_STAGE,
+                    config.KILL_CHAIN_BOOST_MAX,
+                )
                 combined[i] *= boost
                 adjustments_log[i].append(
                     f"kc_boost:{boost:.2f}(stage={int(kc_stage)})"
@@ -244,9 +247,9 @@ class ScoreFusion:
 
             # ── 2. Cross-host correlation boost ─────────────────────────
             xhost = feat.get("cross_host_correlation", 0.0)
-            if xhost >= 3.0:
-                combined[i] *= 1.20
-                adjustments_log[i].append(f"xhost_boost:1.20(hosts={xhost:.0f})")
+            if xhost >= config.CROSS_HOST_MIN_HOSTS:
+                combined[i] *= config.CROSS_HOST_BOOST
+                adjustments_log[i].append(f"xhost_boost:{config.CROSS_HOST_BOOST:.2f}(hosts={xhost:.0f})")
 
             # ── 3. IOC context-aware boost ──────────────────────────────
             has_ioc = feat.get("has_known_ioc", 0.0)

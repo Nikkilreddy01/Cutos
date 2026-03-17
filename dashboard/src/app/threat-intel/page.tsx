@@ -158,7 +158,7 @@ export default function ThreatIntelPage() {
   return (
     <div className="-m-6 -mt-4">
       {/* ═══ STATS HERO ═══ */}
-      <div className="bg-white border-b border-border">
+      <div className="bg-card border-b border-border">
         <div className="px-10 py-12 max-w-[1600px] w-full mx-auto">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8 mb-10">
             <div className="space-y-4">
@@ -216,7 +216,7 @@ export default function ThreatIntelPage() {
         <div className="col-span-12 xl:col-span-8 flex flex-col">
 
           {/* Attack Timeline */}
-          <section className="px-10 py-12 bg-white border-t border-border">
+          <section className="px-10 py-12 bg-card border-t border-border">
             <div className="flex items-center justify-between mb-8">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-red-50 text-red-500 rounded-2xl">
@@ -233,7 +233,7 @@ export default function ThreatIntelPage() {
                 <div className="flex items-center gap-2"><div className="w-2 h-2 rounded-full bg-cyan-400" /><span className="text-[10px] font-black text-muted-foreground uppercase">Medium</span></div>
               </div>
             </div>
-            <div className="h-[420px] bg-white rounded-[2.5rem] border border-border p-8 shadow-sm">
+            <div className="h-[420px] bg-card rounded-[2.5rem] border border-border p-8 shadow-sm">
               <ResponsiveContainer>
                 <AreaChart data={TIMELINE_DATA}>
                   <defs>
@@ -254,7 +254,7 @@ export default function ThreatIntelPage() {
           </section>
 
           {/* Threat Feed Status Table */}
-          <section className="px-10 py-12 bg-white border-t border-border">
+          <section className="px-10 py-12 bg-card border-t border-border">
             <div className="flex items-center justify-between mb-8">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-slate-900 text-white rounded-2xl">
@@ -298,7 +298,7 @@ export default function ThreatIntelPage() {
           </section>
 
           {/* IOC Matches Table */}
-          <section className="px-10 py-16 bg-white border-t border-border flex-1">
+          <section className="px-10 py-16 bg-card border-t border-border flex-1">
             <div className="flex items-center justify-between mb-8">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-primary/10 text-primary rounded-2xl">
@@ -392,7 +392,7 @@ export default function ThreatIntelPage() {
         </div>
 
         {/* RIGHT SIDEBAR */}
-        <aside className="col-span-12 xl:col-span-4 bg-white border-l border-border/80 p-8 space-y-10">
+        <aside className="col-span-12 xl:col-span-4 bg-card border-l border-border/80 p-8 space-y-10">
 
           {/* IOC Type Distribution */}
           <section>
@@ -505,7 +505,7 @@ export default function ThreatIntelPage() {
                 <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">{MITRE_BUBBLE_DATA.filter(t => t.active).length} Active · {MITRE_BUBBLE_DATA.filter(t => !t.active).length} Inactive</p>
               </div>
             </div>
-            <div className="bg-white rounded-2xl p-6 border border-border shadow-sm">
+            <div className="bg-card rounded-2xl p-6 border border-border shadow-sm">
               {/* Packed bubble cluster */}
               {(() => {
                 const sorted = [...MITRE_BUBBLE_DATA].sort((a, b) => b.z - a.z);
@@ -619,7 +619,7 @@ export default function ThreatIntelPage() {
       </div>
 
       {/* ═══ FULL-WIDTH: INVESTIGATION MATCHES + THREAT PATTERNS ═══ */}
-      <section className="px-10 py-16 bg-white border-t border-border">
+      <section className="px-10 py-16 bg-card border-t border-border">
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 max-w-[1600px] mx-auto">
           {/* Investigation Matches */}
           <div>

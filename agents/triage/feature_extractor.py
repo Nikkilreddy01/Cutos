@@ -496,6 +496,7 @@ class FeatureExtractor:
         cross_host_corr: float = 0.0,
         host_baseline_z: float = 0.0,
         user_baseline_z: float = 0.0,
+        precomputed_template: Optional[tuple] = None,
     ) -> Dict[str, Any]:
         """
         Extract 32 features from a single event.
@@ -503,6 +504,11 @@ class FeatureExtractor:
         Behavioral features (kill_chain_*, cross_host_*, baselines)
         are computed externally and passed in, since they depend on
         scores which create a circular dependency if computed here.
+
+        Args:
+            precomputed_template: Optional (template_id, template_str, rarity)
+                tuple from batch_mine(). When provided, skips the Drain3
+                call — eliminates lock contention with parallel workers.
 
         Returns:
             Dict with 32 features + metadata keys prefixed with '_'.
@@ -657,9 +663,12 @@ class FeatureExtractor:
         keyword_threat_score = compute_keyword_threat_score(message_body)
 
         # F25: Template novelty (Drain3)
-        template_id, template_str, template_rarity = self._drain3.mine(
-            message_body if message_body else ""
-        )
+        if precomputed_template is not None:
+            template_id, template_str, template_rarity = precomputed_template
+        else:
+            template_id, template_str, template_rarity = self._drain3.mine(
+                message_body if message_body else ""
+            )
         template_novelty = template_rarity  # Drain3 already computes 0-1 novelty
 
         # F31: DNS query entropy

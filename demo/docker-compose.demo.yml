@@ -1,0 +1,43 @@
+# =============================================================================
+# CLIF SecureBank Demo — Standalone Compose
+# =============================================================================
+# Use this to run ONLY the SecureBank demo app when the full CLIF pipeline
+# is already running via docker-compose.pc1.yml.
+#
+# Usage:
+#   docker compose -f demo/docker-compose.demo.yml up -d
+#
+# Prerequisites:
+#   - CLIF pipeline running (Vector must be accepting on :9514)
+#   - Network 'clif_clif-backend' must exist (created by pc1 compose)
+# =============================================================================
+
+services:
+  securebank:
+    build:
+      context: ./securebank
+      dockerfile: Dockerfile
+    container_name: clif-securebank
+    hostname: securebank-web01
+    ports:
+      - "5000:5000"
+    environment:
+      FLASK_SECRET_KEY: "clif-demo-secret-key"
+      VECTOR_HOST: clif-vector
+      VECTOR_PORT: "9514"
+      BANK_HOSTNAME: securebank-web01
+      PORT: "5000"
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/health')\" || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+networks:
+  clif-backend:
+    external: true
+    name: clif_clif-backend

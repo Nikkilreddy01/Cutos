@@ -29,7 +29,7 @@ async def run(
     payload: Dict[str, Any],
     ch_client: Any,
 ) -> CampaignResult:
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, _query, payload, ch_client)
 
 

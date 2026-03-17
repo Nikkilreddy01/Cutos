@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from typing import Any, Dict, List, Optional
 
 from config import (
@@ -46,8 +45,9 @@ class SPCEngine:
     Baselines are cached in-process and refreshed periodically.
     """
 
-    def __init__(self, ch_client: Any) -> None:
+    def __init__(self, ch_client: Any, ch_pool: Any = None) -> None:
         # ch_client kept for backward compat but not used directly
+        self._ch_pool = ch_pool
         self._baselines: Dict[str, Dict[str, float]] = {}  # key: hostname|source_ip
         self._last_refresh: float = 0.0
 
@@ -65,7 +65,7 @@ class SPCEngine:
             await asyncio.sleep(SPC_BASELINE_REFRESH_SEC)
 
     async def refresh_baselines(self) -> None:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, self._load_baselines)
 
     def _load_baselines(self) -> None:
@@ -83,8 +83,9 @@ class SPCEngine:
             WHERE window >= now() - INTERVAL {SPC_WINDOW_HOURS} HOUR
             GROUP BY hostname, source_ip
         """
+        ch = None
         try:
-            ch = _make_ch()
+            ch = self._ch_pool.borrow() if self._ch_pool else _make_ch()
             rows = ch.query(q).result_rows
             new_baselines: Dict[str, Dict[str, float]] = {}
             for hostname, source_ip, mean, std in rows:
@@ -97,13 +98,16 @@ class SPCEngine:
             log.debug("SPC baselines refreshed: %d entities", len(new_baselines))
         except Exception as exc:  # noqa: BLE001
             log.warning("SPC baseline load failed: %s", exc)
+        finally:
+            if ch and self._ch_pool:
+                self._ch_pool.release(ch)
 
     # ------------------------------------------------------------------
     # Evaluation
     # ------------------------------------------------------------------
 
     async def evaluate(self, payload: Dict[str, Any]) -> SPCResult:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self._evaluate_sync, payload)
 
     def _evaluate_sync(self, payload: Dict[str, Any]) -> SPCResult:
@@ -176,13 +180,15 @@ class SPCEngine:
                 avg(event_count) AS mean_count,
                 stddevSamp(event_count) AS std_count
             FROM {CLICKHOUSE_DATABASE}.features_entity_freq
-            WHERE hostname = '{_s(hostname)}'
-              AND (source_ip = '{_s(source_ip)}' OR source_ip = '0.0.0.0')
+            WHERE hostname = {{p_hostname:String}}
+              AND (source_ip = {{p_source_ip:String}} OR source_ip = '0.0.0.0')
               AND window >= now() - INTERVAL {SPC_WINDOW_HOURS} HOUR
         """
+        params = {"p_hostname": hostname, "p_source_ip": source_ip}
+        ch = None
         try:
-            ch = _make_ch()
-            rows = ch.query(q).result_rows
+            ch = self._ch_pool.borrow() if self._ch_pool else _make_ch()
+            rows = ch.query(q, parameters=params).result_rows
             if rows and rows[0][0] is not None:
                 return {
                     "mean": float(rows[0][0] or 0.0),
@@ -190,6 +196,9 @@ class SPCEngine:
                 }
         except Exception as exc:  # noqa: BLE001
             log.debug("SPC entity baseline query failed: %s", exc)
+        finally:
+            if ch and self._ch_pool:
+                self._ch_pool.release(ch)
         return None
 
     def _query_current_count(self, hostname: str, source_ip: str, event_ts: str = "") -> float:
@@ -205,7 +214,7 @@ class SPCEngine:
         """
         # Anchor time: use event timestamp if available, else now()
         if event_ts:
-            _anchor = f"parseDateTimeBestEffort('{_s(event_ts)}')"
+            _anchor = "parseDateTimeBestEffort({p_event_ts:String})"
         else:
             _anchor = "now()"
 
@@ -213,27 +222,30 @@ class SPCEngine:
             SELECT max(cnt) FROM (
                 SELECT count() AS cnt
                 FROM {CLICKHOUSE_DATABASE}.network_events
-                WHERE hostname = '{_s(hostname)}'
-                  AND (toString(src_ip) = '{_s(source_ip)}' OR '{_s(source_ip)}' = '0.0.0.0')
+                WHERE hostname = {{p_hostname:String}}
+                  AND (toString(src_ip) = {{p_source_ip:String}} OR {{p_source_ip:String}} = '0.0.0.0')
                   AND timestamp >= {_anchor} - INTERVAL 1 HOUR
                   AND timestamp <= {_anchor}
                 UNION ALL
                 SELECT count() AS cnt
                 FROM {CLICKHOUSE_DATABASE}.triage_scores
-                WHERE hostname = '{_s(hostname)}'
-                  AND (source_ip = '{_s(source_ip)}' OR '{_s(source_ip)}' = '0.0.0.0')
+                WHERE hostname = {{p_hostname:String}}
+                  AND (source_ip = {{p_source_ip:String}} OR {{p_source_ip:String}} = '0.0.0.0')
                   AND timestamp >= {_anchor} - INTERVAL 1 HOUR
                   AND timestamp <= {_anchor}
             )
         """
+        params = {"p_hostname": hostname, "p_source_ip": source_ip}
+        if event_ts:
+            params["p_event_ts"] = event_ts
+        ch = None
         try:
-            ch = _make_ch()
-            rows = ch.query(q).result_rows
+            ch = self._ch_pool.borrow() if self._ch_pool else _make_ch()
+            rows = ch.query(q, parameters=params).result_rows
             return float(rows[0][0]) if rows else 0.0
         except Exception as exc:  # noqa: BLE001
             log.debug("SPC current count query failed: %s", exc)
             return 0.0
-
-
-def _s(value: Any) -> str:
-    return re.sub(r"[';\"\\]", "", str(value))
+        finally:
+            if ch and self._ch_pool:
+                self._ch_pool.release(ch)

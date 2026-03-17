@@ -97,6 +97,7 @@ x-triage-env: &triage-env
   # ── v7 Score fusion (2-model weights)
   LGBM_WEIGHT: "0.85"
   AUTOENCODER_WEIGHT: "0.15"
+  AE_SCORE_CAP: "0.50"
   DEFAULT_SUSPICIOUS_THRESHOLD: "0.45"
   DEFAULT_ANOMALOUS_THRESHOLD: "0.92"
   DISAGREEMENT_THRESHOLD: "0.50"
@@ -113,10 +114,14 @@ x-triage-env: &triage-env
   EWMA_MAX_ENTITIES: "500000"
   # ── Kill-chain state machine (per-host, 6 stages)
   KILL_CHAIN_DECAY_SEC: "3600.0"
-  KILL_CHAIN_SCORE_GATE: "0.30"
+  KILL_CHAIN_SCORE_GATE: "0.50"
+  KILL_CHAIN_BOOST_PER_STAGE: "0.05"
+  KILL_CHAIN_BOOST_MAX: "1.25"
   # ── Cross-host correlation
   CROSS_HOST_WINDOW_SEC: "900.0"
-  CROSS_HOST_MIN_SCORE: "0.50"
+  CROSS_HOST_MIN_SCORE: "0.60"
+  CROSS_HOST_MIN_HOSTS: "5"
+  CROSS_HOST_BOOST: "1.10"
   # ── Connection tracker (sharded)
   CONN_TRACKER_SHARDS: "16"
   CONN_TIME_WINDOW_SEC: "2.0"

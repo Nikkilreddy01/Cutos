@@ -56,11 +56,8 @@ func (w *ClickHouseWriter) connect() error {
 				Method: clickhouse.CompressionLZ4,
 			},
 			Settings: clickhouse.Settings{
-				"async_insert":                 1,
-				"wait_for_async_insert":        0,
-				"async_insert_busy_timeout_ms": 200,
-				"async_insert_max_data_size":   104857600,
-				"max_insert_threads":           4,
+				"max_insert_threads":                  4,
+				"max_partitions_per_insert_block": 1000,
 			},
 		})
 		if err != nil {

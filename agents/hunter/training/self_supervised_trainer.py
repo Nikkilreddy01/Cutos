@@ -54,7 +54,7 @@ class SelfSupervisedTrainer:
             await asyncio.sleep(RETRAIN_INTERVAL_SEC)
 
     async def _maybe_retrain(self) -> None:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         data = await loop.run_in_executor(
             None,
             label_builder.fetch_training_set,

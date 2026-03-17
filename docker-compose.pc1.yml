@@ -161,6 +161,7 @@ services:
       - ./clickhouse/node01_config.xml:/etc/clickhouse-server/config.d/clusters.xml:ro
       - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/users.xml:ro
       - ./clickhouse/storage_policy.xml:/etc/clickhouse-server/config.d/storage_policy.xml:ro
+      - ./clickhouse/memory_limits.xml:/etc/clickhouse-server/config.d/memory_limits.xml:ro
       - ./clickhouse/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
       - ./clickhouse/hunter_schema.sql:/docker-entrypoint-initdb.d/002_hunter_schema.sql:ro
     depends_on:
@@ -187,7 +188,7 @@ services:
       resources:
         limits:
           cpus: '2'
-          memory: 2.5G
+          memory: 4G
         reservations:
           cpus: '0.75'
           memory: 1G
@@ -215,6 +216,7 @@ services:
       - ./clickhouse/node02_config.xml:/etc/clickhouse-server/config.d/clusters.xml:ro
       - ./clickhouse/users.xml:/etc/clickhouse-server/users.d/users.xml:ro
       - ./clickhouse/storage_policy.xml:/etc/clickhouse-server/config.d/storage_policy.xml:ro
+      - ./clickhouse/memory_limits.xml:/etc/clickhouse-server/config.d/memory_limits.xml:ro
       - ./clickhouse/schema.sql:/docker-entrypoint-initdb.d/001_schema.sql:ro
       - ./clickhouse/hunter_schema.sql:/docker-entrypoint-initdb.d/002_hunter_schema.sql:ro
     depends_on:
@@ -241,7 +243,7 @@ services:
       resources:
         limits:
           cpus: '0.5'
-          memory: 1.5G
+          memory: 3G
         reservations:
           cpus: '0.25'
           memory: 512M
@@ -745,3 +747,45 @@ services:
         reservations:
           cpus: '0.2'
           memory: 128M
+
+  # =========================================================================
+  # SecureBank — Demo Vulnerable Web App (port 5000)
+  # =========================================================================
+  # Generates structured JSON logs → Vector :9514 → full CLIF pipeline.
+  # Used for live attack demonstrations against the CLIF SIEM.
+  # =========================================================================
+  clif-securebank:
+    build:
+      context: ./demo/securebank
+      dockerfile: Dockerfile
+    container_name: clif-securebank
+    hostname: securebank-web01
+    ports:
+      - "5000:5000"
+    environment:
+      FLASK_SECRET_KEY: "clif-demo-secret-key"
+      VECTOR_HOST: clif-vector
+      VECTOR_PORT: "9514"
+      BANK_HOSTNAME: securebank-web01
+      PORT: "5000"
+    depends_on:
+      clif-vector:
+        condition: service_healthy
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:5000/health')\" || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    logging: *default-logging
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          cpus: '0.3'
+          memory: 256M
+        reservations:
+          cpus: '0.1'
+          memory: 64M

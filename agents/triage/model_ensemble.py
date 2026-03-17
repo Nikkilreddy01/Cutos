@@ -150,7 +150,12 @@ class AutoencoderONNX:
     Per-source-type calibration normalizes across log heterogeneity.
     """
 
-    def __init__(self, model_path: str, calibration_path: str):
+    def __init__(
+        self,
+        model_path: str,
+        calibration_path: str,
+        masked_indices: tuple = (),
+    ):
         import onnxruntime as ort
 
         if not Path(model_path).exists():
@@ -162,13 +167,25 @@ class AutoencoderONNX:
             sess_options=self._session_options(),
         )
         self._input_name = self._session.get_inputs()[0].name
+        self._n_features = self._session.get_inputs()[0].shape[-1] or 32
+
+        # Precompute boolean mask for unmasked features used in MSE.
+        # Masked (stateful) features are zeroed before inference and must
+        # be excluded from the reconstruction error to avoid artificial
+        # score inflation.
+        self._unmasked_mask = np.ones(self._n_features, dtype=bool)
+        if masked_indices:
+            self._unmasked_mask[list(masked_indices)] = False
+        self._n_unmasked = int(self._unmasked_mask.sum())
 
         # Load per-source-type calibration
         self._calibration = self._load_calibration(calibration_path)
 
         logger.info(
-            "Autoencoder ONNX loaded: %s (calibration types: %d)",
+            "Autoencoder ONNX loaded: %s (calibration types: %d, "
+            "unmasked features: %d/%d)",
             model_path, len(self._calibration),
+            self._n_unmasked, self._n_features,
         )
 
     @staticmethod
@@ -225,8 +242,15 @@ class AutoencoderONNX:
         results = self._session.run(None, {self._input_name: X_scaled})
         reconstructed = results[0]  # shape (N, 32)
 
-        # MSE per-sample
-        mse = np.mean((X_scaled - reconstructed) ** 2, axis=1)  # (N,)
+        # MSE per-sample — only on unmasked features.
+        # Masked features are zeroed in the input but the AE reconstructs
+        # them to non-zero values, creating artificial error that saturates
+        # scores to 1.0 for attack events.
+        diff_sq = (X_scaled - reconstructed) ** 2
+        if self._n_unmasked < self._n_features:
+            mse = diff_sq[:, self._unmasked_mask].mean(axis=1)
+        else:
+            mse = diff_sq.mean(axis=1)  # no masking — original behaviour
 
         # Per-source-type calibration
         n = len(mse)
@@ -252,7 +276,10 @@ class AutoencoderONNX:
             X_scaled = X_scaled.astype(np.float32)
         results = self._session.run(None, {self._input_name: X_scaled})
         reconstructed = results[0]
-        return np.mean((X_scaled - reconstructed) ** 2, axis=1)
+        diff_sq = (X_scaled - reconstructed) ** 2
+        if self._n_unmasked < self._n_features:
+            return diff_sq[:, self._unmasked_mask].mean(axis=1)
+        return diff_sq.mean(axis=1)
 
 
 # ── Model Manifest ──────────────────────────────────────────────────────────
@@ -325,10 +352,11 @@ class ModelEnsemble:
         # LightGBM
         self._lgbm = LightGBMONNX(config.MODEL_LGBM_PATH)
 
-        # Autoencoder
+        # Autoencoder (pass masked indices so MSE excludes zeroed features)
         self._autoencoder = AutoencoderONNX(
             config.MODEL_AUTOENCODER_PATH,
             config.MODEL_AE_CALIBRATION_PATH,
+            masked_indices=config.AE_MASKED_INDICES,
         )
 
         self._load_time_ms = (time.monotonic() - t0) * 1000
@@ -365,6 +393,9 @@ class ModelEnsemble:
         X_scaled = self._scaler.transform(X)
         X_scaled[:, config.AE_MASKED_INDICES] = 0.0  # mask stateful features
         ae_scores = self._autoencoder.predict_batch(X_scaled, source_types)
+
+        # Cap AE scores to prevent saturation dominating the combined score
+        ae_scores = np.clip(ae_scores, 0.0, config.AE_SCORE_CAP)
 
         # Weighted combination
         combined = (

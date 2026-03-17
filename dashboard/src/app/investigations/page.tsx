@@ -1,7 +1,8 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { Suspense, useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
+import { useSearchParams, useRouter } from "next/navigation";
 import {
   FileSearch,
   Plus,
@@ -27,6 +28,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { usePolling } from "@/hooks/use-polling";
 import { formatNumber, timeAgo, severityLabel, cn } from "@/lib/utils";
+import { toast } from "sonner";
 import type { Investigation } from "@/lib/types";
 
 const STATUS_VARIANTS: Record<string, "default" | "success" | "warning" | "destructive" | "info" | "cyan" | "purple"> = {
@@ -36,13 +38,71 @@ const STATUS_VARIANTS: Record<string, "default" | "success" | "warning" | "destr
   escalated: "destructive",
 };
 
-export default function InvestigationsPage() {
-  const { data, loading } = usePolling<{ investigations: Investigation[] }>(
+export default function InvestigationsPageWrapper() {
+  return (
+    <Suspense fallback={
+      <div className="space-y-3">
+        {[...Array(5)].map((_, i) => (
+          <Skeleton key={i} className="h-24 rounded-lg" />
+        ))}
+      </div>
+    }>
+      <InvestigationsPage />
+    </Suspense>
+  );
+}
+
+function InvestigationsPage() {
+  const { data, loading, refresh } = usePolling<{ investigations: Investigation[] }>(
     "/api/ai/investigations/list",
     15000
   );
   const [filter, setFilter] = useState("");
   const [statusTab, setStatusTab] = useState("all");
+  const [creating, setCreating] = useState(false);
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const creationTriggered = useRef(false);
+
+  // Handle ?from=alert&id=X or ?from=alerts&ids=X,Y,Z
+  const createInvestigationFromAlert = useCallback(async (alertIds: string[]) => {
+    if (alertIds.length === 0 || creating) return;
+    setCreating(true);
+    try {
+      const res = await fetch("/api/investigations/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alertIds }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ error: "Unknown error" }));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const result = await res.json();
+      toast.success("Investigation created successfully");
+      router.replace(`/investigations/${result.investigation_id}`);
+    } catch (e) {
+      toast.error(`Failed to create investigation: ${e instanceof Error ? e.message : "Unknown error"}`);
+      // Clear the query params so it doesn't keep retrying
+      router.replace("/investigations");
+    } finally {
+      setCreating(false);
+    }
+  }, [creating, router]);
+
+  useEffect(() => {
+    if (creationTriggered.current) return;
+    const from = searchParams.get("from");
+    if (from === "alert" || from === "alerts") {
+      const singleId = searchParams.get("id");
+      const multiIds = searchParams.get("ids");
+      const alertIds = multiIds ? multiIds.split(",").filter(Boolean) : singleId ? [singleId] : [];
+      if (alertIds.length > 0) {
+        creationTriggered.current = true;
+        createInvestigationFromAlert(alertIds);
+      }
+    }
+  }, [searchParams, createInvestigationFromAlert]);
 
   const investigations = data?.investigations || [];
   const filtered = investigations.filter((inv) => {
@@ -70,6 +130,15 @@ export default function InvestigationsPage() {
     if (sev >= 1) return "low" as const;
     return "info" as const;
   };
+
+  if (creating) {
+    return (
+      <div className="flex h-64 flex-col items-center justify-center gap-3">
+        <Loader2 className="h-8 w-8 animate-spin text-primary" />
+        <p className="text-sm font-medium text-muted-foreground">Creating investigation from alert...</p>
+      </div>
+    );
+  }
 
   if (loading && !data) {
     return (

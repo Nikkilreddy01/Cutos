@@ -29,6 +29,9 @@ import config
 
 logger = logging.getLogger("clif.triage.drain3")
 
+# Pre-import math at module level (was lazily imported inside lock)
+import math as _math
+
 
 class Drain3Miner:
     """
@@ -93,6 +96,11 @@ class Drain3Miner:
             c.size for c in self._miner.drain.clusters
         ))
 
+        # O(1) cluster_id → size lookup map (rebuilt in batch_mine)
+        self._cluster_size_map: Dict[int, int] = {
+            c.cluster_id: c.size for c in self._miner.drain.clusters
+        }
+
         # Background state persistence
         self._persist_interval = 600  # 10 minutes
         self._last_persist = time.monotonic()
@@ -125,34 +133,13 @@ class Drain3Miner:
             cluster = result["cluster_id"]
             template = result.get("template_mined", "")
 
-            # Find the cluster to get its size
-            cluster_size = 1
-            for c in self._miner.drain.clusters:
-                if c.cluster_id == cluster:
-                    cluster_size = c.size
-                    break
+            # O(1) cluster size lookup via dict (rebuilt periodically)
+            cluster_size = self._cluster_size_map.get(cluster, 1)
+            # Update the map entry for this cluster
+            self._cluster_size_map[cluster] = cluster_size + 1
 
             self._total_events += 1
-
-            # ── Warmup guard ─────────────────────────────────────────
-            # During warmup the template distribution is too concentrated
-            # (few templates, each matching most events → rarity ≈ 0 for
-            # everything).  Returning 0.5 (mid-point between benign mean
-            # 0.26 and attack mean 0.79 in training) makes the model
-            # rely on the other 19 features instead.
-            if self._total_events < self.MIN_WARMUP_EVENTS:
-                rarity = 0.5
-            else:
-                # Rarity: log-scaled inverse frequency.
-                import math
-                log_total = math.log(1.0 + self._total_events)
-                if log_total > 0:
-                    rarity = 1.0 - math.log(1.0 + cluster_size) / log_total
-                else:
-                    rarity = 0.5
-
-                # Clamp to [0.0, 1.0]
-                rarity = max(0.0, min(1.0, rarity))
+            rarity = self._compute_rarity(cluster_size + 1)
 
             # Periodic state persistence
             now = time.monotonic()
@@ -162,6 +149,72 @@ class Drain3Miner:
 
         template_id = f"T{cluster}"
         return template_id, template, rarity
+
+    def batch_mine(
+        self, messages: list,
+    ) -> list:
+        """
+        Mine a batch of messages under a single lock acquisition.
+
+        Designed to be called *before* parallel feature extraction so
+        that worker threads never contend on the Drain3 lock.
+
+        Args:
+            messages: list of N log message strings.
+
+        Returns:
+            list of N tuples: (template_id, template_str, rarity_score)
+        """
+        n = len(messages)
+        cluster_ids = [0] * n
+        templates = [""] * n
+        empty_flags = [False] * n
+
+        with self._lock:
+            # Phase 1: add all messages to Drain3
+            for i, msg in enumerate(messages):
+                if not msg or not msg.strip():
+                    empty_flags[i] = True
+                    continue
+                result = self._miner.add_log_message(msg.strip())
+                cluster_ids[i] = result["cluster_id"]
+                templates[i] = result.get("template_mined", "")
+                self._total_events += 1
+
+            # Phase 2: rebuild cluster size map once — O(C), C ≤ max_clusters
+            self._cluster_size_map = {
+                c.cluster_id: c.size for c in self._miner.drain.clusters
+            }
+
+            # Phase 3: compute rarity scores
+            results = []
+            for i in range(n):
+                if empty_flags[i]:
+                    results.append(("empty", "<EMPTY>", 0.5))
+                    continue
+                cid = cluster_ids[i]
+                size = self._cluster_size_map.get(cid, 1)
+                rarity = self._compute_rarity(size)
+                results.append((f"T{cid}", templates[i], rarity))
+
+            # Periodic state persistence
+            now = time.monotonic()
+            if now - self._last_persist > self._persist_interval:
+                self._persist_state()
+                self._last_persist = now
+
+        return results
+
+    def _compute_rarity(self, cluster_size: int) -> float:
+        """Compute rarity score from cluster size and total events."""
+        if self._total_events < self.MIN_WARMUP_EVENTS:
+            return 0.5
+        log_total = _math.log(1.0 + self._total_events)
+        if log_total > 0:
+            rarity = 1.0 - _math.log(1.0 + cluster_size) / log_total
+        else:
+            rarity = 0.5
+        return max(0.0, min(1.0, rarity))
 
     def get_rarity(self, template_id: str) -> float:
         """
@@ -179,17 +232,9 @@ class Drain3Miner:
             return 0.5
 
         with self._lock:
-            for c in self._miner.drain.clusters:
-                if c.cluster_id == cluster_num:
-                    if self._total_events < self.MIN_WARMUP_EVENTS:
-                        return 0.5
-                    import math
-                    log_total = math.log(1.0 + max(1, self._total_events))
-                    if log_total > 0:
-                        rarity = 1.0 - math.log(1.0 + c.size) / log_total
-                    else:
-                        rarity = 0.5
-                    return max(0.0, min(1.0, rarity))
+            size = self._cluster_size_map.get(cluster_num)
+            if size is not None:
+                return self._compute_rarity(size)
         return 0.5
 
     def _persist_state(self):

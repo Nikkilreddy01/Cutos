@@ -193,7 +193,7 @@ function FilterSelect({ value, onChange, options, label }: { value: string; onCh
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label={label}
-      className="h-9 rounded-xl border border-border bg-white px-3 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
+      className="h-9 rounded-xl border border-border bg-card px-3 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
     >
       {options.map((o) => (
         <option key={o.value} value={o.value}>{o.label}</option>
@@ -291,9 +291,9 @@ export default function ReportsPage() {
   });
 
   return (
-    <div className="-m-6 -mt-4 bg-white">
+    <div className="-m-6 -mt-4 bg-card">
       {/* ═══ HEADER HERO ═══ */}
-      <div className="bg-white border-b border-border">
+      <div className="bg-card border-b border-border">
         <div className="px-10 py-12 max-w-[1600px] w-full mx-auto">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8">
             <div className="space-y-4">
@@ -375,7 +375,7 @@ export default function ReportsPage() {
                 placeholder="Search investigation ID..."
                 value={rptSearch}
                 onChange={(e) => setRptSearch(e.target.value)}
-                className="pl-9 h-9 w-[200px] rounded-xl border border-border bg-white px-3 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
+                className="pl-9 h-9 w-[200px] rounded-xl border border-border bg-card px-3 text-sm font-semibold text-foreground focus:outline-none focus:ring-2 focus:ring-primary/30"
               />
             </div>
             <FilterSelect
@@ -659,7 +659,7 @@ export default function ReportsPage() {
                   placeholder="Search Investigation ID, Signals, or Campaign..."
                   value={invSearch}
                   onChange={(e) => { setInvSearch(e.target.value); setInvPage(1); }}
-                  className="w-full pl-10 h-9 rounded-xl border border-border bg-white text-sm font-semibold placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  className="w-full pl-10 h-9 rounded-xl border border-border bg-card text-sm font-semibold placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                 />
               </div>
               <span className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Filters</span>
@@ -1461,7 +1461,7 @@ export default function ReportsPage() {
                 <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
                 <input
                   placeholder="Search batches..."
-                  className="h-8 w-48 pl-8 text-xs rounded-xl border border-border bg-white font-semibold placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+                  className="h-8 w-48 pl-8 text-xs rounded-xl border border-border bg-card font-semibold placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-500/20"
                   value={evSearch}
                   onChange={(e) => { setEvSearch(e.target.value); setEvPage(1); }}
                 />

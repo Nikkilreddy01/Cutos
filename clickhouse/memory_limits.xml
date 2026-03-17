@@ -1,0 +1,4 @@
+<clickhouse>
+    <!-- Increase from default 2 GB to 6 GB to handle large multi-partition inserts -->
+    <max_server_memory_usage>6442450944</max_server_memory_usage>
+</clickhouse>

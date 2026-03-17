@@ -31,13 +31,9 @@ function VerifyButton({ batchId }: { batchId: string }) {
   const verify = async () => {
     setLoading(true);
     try {
-      const res = await fetch("/api/evidence/verify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ batchId }),
-      });
+      const res = await fetch(`/api/evidence/verify?batchId=${encodeURIComponent(batchId)}`);
       const d = await res.json();
-      setResult({ valid: d.valid ?? true, checked: true });
+      setResult({ valid: d.verified === true, checked: true });
     } catch {
       setResult({ valid: false, checked: true });
     } finally {
@@ -139,9 +135,9 @@ export default function EvidencePage() {
   };
 
   return (
-    <div className="-m-6 -mt-4 bg-white">
+    <div className="-m-6 -mt-4 bg-card">
       {/* ═══ STATS HERO ═══ */}
-      <div className="bg-white border-b border-border">
+      <div className="bg-card border-b border-border">
         <div className="px-10 py-12 max-w-[1600px] w-full mx-auto">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8 mb-10">
             <div className="space-y-4">
@@ -159,7 +155,7 @@ export default function EvidencePage() {
             <div className="flex gap-3 shrink-0">
               <div className="relative flex-1 max-w-xs">
                 <SearchIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                <Input placeholder="Search evidence IDs, batches..." className="pl-10 h-10 bg-white border-border rounded-2xl" value={search} onChange={e => setSearch(e.target.value)} />
+                <Input placeholder="Search evidence IDs, batches..." className="pl-10 h-10 bg-card border-border rounded-2xl" value={search} onChange={e => setSearch(e.target.value)} />
               </div>
               <button onClick={refresh} className="flex items-center gap-2 px-5 py-2.5 bg-muted/50 border border-border rounded-2xl text-sm font-semibold hover:bg-accent transition-colors">
                 <RefreshCw className="w-4 h-4" />
@@ -171,7 +167,7 @@ export default function EvidencePage() {
           </div>
 
           {/* Verifier Agent Status */}
-          <div className="flex items-center justify-between mb-10 py-4 px-6 rounded-2xl border border-border bg-white">
+          <div className="flex items-center justify-between mb-10 py-4 px-6 rounded-2xl border border-border bg-card">
             <div className="flex items-center gap-3">
               <span className="text-[10px] font-black text-muted-foreground uppercase tracking-widest">Verifier Agent</span>
               <span className={cn("text-xs font-black uppercase", verifierColor)}>{verifierStatus}</span>
@@ -233,7 +229,7 @@ export default function EvidencePage() {
       <div className="grid grid-cols-12">
         {/* LEFT COLUMN — Investigations */}
         <div className="col-span-12 xl:col-span-7 flex flex-col">
-          <section className="px-10 py-12 bg-white border-t border-border">
+          <section className="px-10 py-12 bg-card border-t border-border">
             <div className="flex items-center justify-between mb-8">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-primary/10 text-primary rounded-2xl">
@@ -243,7 +239,7 @@ export default function EvidencePage() {
               </div>
               <Link href="/investigations" className="text-[11px] font-black text-primary uppercase tracking-[0.2em] hover:underline">View All</Link>
             </div>
-            <div className="bg-white rounded-[2.5rem] overflow-hidden border border-border shadow-sm">
+            <div className="bg-card rounded-[2.5rem] overflow-hidden border border-border shadow-sm">
               <table className="w-full text-left">
                 <thead className="bg-muted/30">
                   <tr>
@@ -280,10 +276,10 @@ export default function EvidencePage() {
         </div>
 
         {/* RIGHT COLUMN — Live Batches */}
-        <aside className="col-span-12 xl:col-span-5 bg-white border-l border-border/80 p-8 space-y-6">
+        <aside className="col-span-12 xl:col-span-5 bg-card border-l border-border/80 p-8 space-y-6">
           <div className="flex items-center justify-between mb-2 px-2">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-white shadow-sm text-primary rounded-xl flex items-center justify-center border border-border">
+              <div className="w-10 h-10 bg-card shadow-sm text-primary rounded-xl flex items-center justify-center border border-border">
                 <Lock className="w-5 h-5" />
               </div>
               <h3 className="text-lg font-extrabold text-foreground">Live Evidence Batches</h3>
@@ -296,7 +292,7 @@ export default function EvidencePage() {
               const { date, time } = fmtTs(batch.timestamp);
               const isExpanded = expandedBatch === batch.id;
               return (
-                <div key={batch.id} className="bg-white rounded-2xl border border-border shadow-sm hover:border-primary/30 transition-all overflow-hidden">
+                <div key={batch.id} className="bg-card rounded-2xl border border-border shadow-sm hover:border-primary/30 transition-all overflow-hidden">
                   <div
                     className="flex items-center gap-4 p-5 cursor-pointer"
                     onClick={() => setExpandedBatch(isExpanded ? null : batch.id)}
@@ -342,7 +338,7 @@ export default function EvidencePage() {
       </div>
 
       {/* FOOTER */}
-      <div className="px-10 py-6 border-t border-border bg-white">
+      <div className="px-10 py-6 border-t border-border bg-card">
         <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground uppercase tracking-wider">
           <div className="flex items-center gap-6">
             <span>Last Updated: {clock || "\u2014"} UTC</span>

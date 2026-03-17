@@ -30,10 +30,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Dict, Optional
 
+import orjson  # type: ignore
 import clickhouse_connect  # type: ignore
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer  # type: ignore
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
+
+from ch_pool import CHPool
 
 from config import (
     CLICKHOUSE_DATABASE,
@@ -109,7 +112,7 @@ _dedup_cache: Dict[tuple, float] = {}
 
 
 def _new_ch_client():
-    """Create a fresh ClickHouse client (each coroutine needs its own)."""
+    """Create a fresh ClickHouse client (fallback, prefer ch_pool)."""
     return clickhouse_connect.get_client(
         host=CLICKHOUSE_HOST,
         port=CLICKHOUSE_PORT,
@@ -139,8 +142,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     _state["ch"] = ch
 
-    # SPC Engine (loads baselines on first refresh)
-    spc = spc_module.SPCEngine(ch)
+    # ClickHouse connection pool for per-investigation clients.
+    # Each investigation borrows up to 5 clients concurrently (L1+L2).
+    ch_pool = CHPool(
+        size=HUNTER_CONCURRENCY * 6,
+        host=CLICKHOUSE_HOST,
+        port=CLICKHOUSE_PORT,
+        username=CLICKHOUSE_USER,
+        password=CLICKHOUSE_PASSWORD,
+        database=CLICKHOUSE_DATABASE,
+    )
+    _state["ch_pool"] = ch_pool
+
+    # SPC Engine (loads baselines on first refresh, uses pool for queries)
+    spc = spc_module.SPCEngine(ch, ch_pool=ch_pool)
     _state["spc"] = spc
     asyncio.create_task(spc.start_background_refresh(), name="spc-refresh")
 
@@ -174,8 +189,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await producer.start()
     _state["producer"] = producer
 
-    # Output writer
-    output_writer = OutputWriter(producer, ch)
+    # Output writer (uses pool for training data writes)
+    output_writer = OutputWriter(producer, ch, ch_pool=ch_pool)
     _state["output_writer"] = output_writer
 
     # Kafka consumer
@@ -190,8 +205,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await consumer.start()
     _state["consumer"] = consumer
 
+    # Shutdown event for graceful drain
+    shutdown_event = asyncio.Event()
+    _state["shutdown_event"] = shutdown_event
+
     # Start the main processing loop
-    asyncio.create_task(_consume_loop(), name="hunter-consume")
+    consume_task = asyncio.create_task(_consume_loop(), name="hunter-consume")
 
     log.info("Hunter Agent ready – consuming from %s", TOPIC_HUNTER_TASKS)
 
@@ -199,8 +218,16 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # --------------- Shutdown ---------------
     log.info("Hunter Agent shutting down …")
+    shutdown_event.set()
+    # Wait for consume loop to finish (drains pending tasks)
+    try:
+        await asyncio.wait_for(consume_task, timeout=30.0)
+    except asyncio.TimeoutError:
+        log.warning("Consume loop did not finish within 30s, cancelling")
+        consume_task.cancel()
     await consumer.stop()
     await producer.stop()
+    ch_pool.close_all()
     log.info("Hunter Agent stopped.")
 
 
@@ -279,17 +306,20 @@ async def _guarded_process(payload: Dict[str, Any]) -> None:
 
 async def _consume_loop() -> None:
     consumer: AIOKafkaConsumer = _state["consumer"]
+    shutdown_event: asyncio.Event = _state["shutdown_event"]
     pending: list = []
 
-    while True:
+    while not shutdown_event.is_set():
         try:
             async for msg in consumer:
+                if shutdown_event.is_set():
+                    break
                 _stats["messages_received"] += 1
 
                 # --- Deserialize value ---
                 try:
-                    payload = json.loads(msg.value.decode("utf-8"))
-                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                    payload = orjson.loads(msg.value)
+                except (orjson.JSONDecodeError, UnicodeDecodeError) as exc:
                     _stats["errors"] += 1
                     log.warning("Skipping malformed message offset=%s: %s", msg.offset, exc)
                     continue
@@ -309,6 +339,15 @@ async def _consume_loop() -> None:
             _stats["errors"] += 1
             log.error("Consume loop error (restarting in 2s): %s", exc, exc_info=True)
             await asyncio.sleep(2)
+
+    # Drain pending investigations before exiting
+    if pending:
+        log.info("Draining %d pending investigations …", len(pending))
+        done, not_done = await asyncio.wait(pending, timeout=25.0)
+        if not_done:
+            log.warning("%d investigations did not finish in time", len(not_done))
+            for t in not_done:
+                t.cancel()
 
 
 # ---------------------------------------------------------------------------
@@ -340,61 +379,79 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     scorer: Scorer = _state["scorer"]
     fusion: FusionEngine = _state["fusion"]
     writer: OutputWriter = _state["output_writer"]
+    pool: CHPool = _state["ch_pool"]
 
     # -----------------------------------------------------------------------
-    # L1 threads – run concurrently (each gets its own CH client)
+    # Borrow CH clients from pool (returned in finally block)
+    # L1 needs 3 (sigma, graph, temporal) + L2 needs 2 (mitre, campaign)
     # -----------------------------------------------------------------------
-    (
-        sigma_hits_raw,
-        spc_result,
-        graph_result,
-        temporal_result,
-        similarity_result,
-    ) = await asyncio.gather(
-        asyncio.get_event_loop().run_in_executor(
-            None,
-            lambda: sigma.evaluate(payload, _new_ch_client()),
-        ),
-        spc.evaluate(payload),
-        graph_builder.run(payload, _new_ch_client()),
-        temporal_correlator.run(payload, _new_ch_client()),
-        similarity_searcher.run(payload, LANCEDB_URL),
-    )
+    ch_sigma = pool.borrow()
+    ch_graph = pool.borrow()
+    ch_temporal = pool.borrow()
+    ch_mitre = pool.borrow()
+    ch_campaign = pool.borrow()
 
-    # Unpack sigma return (hits, count, max_sev)
-    if isinstance(sigma_hits_raw, tuple):
-        sigma_hits, sigma_hit_count, sigma_max_severity = sigma_hits_raw
-    else:
-        sigma_hits, sigma_hit_count, sigma_max_severity = [], 0, 0
-
-    # -----------------------------------------------------------------------
-    # Sigma fast-path: high-severity hit → fire immediately in background,
-    # continue with L2 + ML for feature vector completeness
-    # -----------------------------------------------------------------------
-    is_fast_path = sigma.should_fast_path(sigma_hits)
-    fast_path_task: Optional[asyncio.Task] = None
-
-    if is_fast_path:
-        _stats["fast_path_count"] += 1
-        log.info("Fast-path triggered for alert_id=%s", alert_id)
-        # Fire a quick fast-path verdict immediately (no ML score needed)
-        fast_path_task = asyncio.create_task(
-            _publish_fast_path_verdict(
-                payload=payload,
-                alert_id=alert_id,
-                started_at=started_at,
-                sigma_hits=sigma_hits,
-                writer=writer,
-            )
+    try:
+        # -------------------------------------------------------------------
+        # L1 threads – run concurrently (pooled CH clients)
+        # -------------------------------------------------------------------
+        (
+            sigma_hits_raw,
+            spc_result,
+            graph_result,
+            temporal_result,
+            similarity_result,
+        ) = await asyncio.gather(
+            asyncio.get_running_loop().run_in_executor(
+                None,
+                lambda: sigma.evaluate(payload, ch_sigma),
+            ),
+            spc.evaluate(payload),
+            graph_builder.run(payload, ch_graph),
+            temporal_correlator.run(payload, ch_temporal),
+            similarity_searcher.run(payload, LANCEDB_URL),
         )
 
-    # -----------------------------------------------------------------------
-    # L2 threads – run concurrently (always, for feature vector)
-    # -----------------------------------------------------------------------
-    mitre_result, campaign_result = await asyncio.gather(
-        mitre_mapper.run(payload, _new_ch_client()),
-        campaign_detector.run(payload, _new_ch_client()),
-    )
+        # Unpack sigma return (hits, count, max_sev)
+        if isinstance(sigma_hits_raw, tuple):
+            sigma_hits, sigma_hit_count, sigma_max_severity = sigma_hits_raw
+        else:
+            sigma_hits, sigma_hit_count, sigma_max_severity = [], 0, 0
+
+        # -------------------------------------------------------------------
+        # Sigma fast-path: high-severity hit → fire immediately in background,
+        # continue with L2 + ML for feature vector completeness
+        # -------------------------------------------------------------------
+        is_fast_path = sigma.should_fast_path(sigma_hits)
+        fast_path_task: Optional[asyncio.Task] = None
+
+        if is_fast_path:
+            _stats["fast_path_count"] += 1
+            log.info("Fast-path triggered for alert_id=%s", alert_id)
+            fast_path_task = asyncio.create_task(
+                _publish_fast_path_verdict(
+                    payload=payload,
+                    alert_id=alert_id,
+                    started_at=started_at,
+                    sigma_hits=sigma_hits,
+                    writer=writer,
+                )
+            )
+
+        # -------------------------------------------------------------------
+        # L2 threads – run concurrently (always, for feature vector)
+        # -------------------------------------------------------------------
+        mitre_result, campaign_result = await asyncio.gather(
+            mitre_mapper.run(payload, ch_mitre),
+            campaign_detector.run(payload, ch_campaign),
+        )
+    finally:
+        # Return all borrowed clients to pool
+        pool.release(ch_sigma)
+        pool.release(ch_graph)
+        pool.release(ch_temporal)
+        pool.release(ch_mitre)
+        pool.release(ch_campaign)
 
     # -----------------------------------------------------------------------
     # ML Scoring

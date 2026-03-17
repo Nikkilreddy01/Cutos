@@ -512,8 +512,7 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
       lines.push(""); lines.push(sr); lines.push("  TRIAGE AGENT SCORING"); lines.push(sr);
       lines.push(`Combined Score  : ${tri.combined_score}`);
       lines.push(`LightGBM Score  : ${tri.lgbm_score}`);
-      lines.push(`EIF Score       : ${tri.eif_score}`);
-      lines.push(`ARF Score       : ${tri.arf_score}`);
+      lines.push(`Autoencoder     : ${tri.eif_score}`);
       lines.push(`Adjusted Score  : ${tri.adjusted_score}`);
       lines.push(`Action          : ${tri.action}`);
       lines.push(`Agreement       : ${tri.agreement}`);
@@ -739,7 +738,7 @@ export default function InvestigationDetailPage() {
                 <span className="text-xs text-gray-500">adjusted score</span>
               </div>
               <div className="text-xs text-gray-600 dark:text-gray-400">
-                LGB: {fmtS(tri.lgbm_score,3)} &middot; EIF: {fmtS(tri.eif_score,3)} &middot; ARF: {fmtS(tri.arf_score,3)}
+                LightGBM: {fmtS(tri.lgbm_score,3)} &middot; Autoencoder: {fmtS(tri.eif_score,3)}
               </div>
               <div className={`text-xs font-bold uppercase ${tri.action === "escalate" ? "text-red-600 dark:text-red-400" : tri.action === "investigate" ? "text-orange-600 dark:text-orange-400" : "text-green-600 dark:text-green-400"}`}>
                 Action: {tri.action}
@@ -872,16 +871,14 @@ export default function InvestigationDetailPage() {
             <div className="flex flex-wrap gap-6 justify-center py-2">
               <Ring score={tri.combined_score} label="Combined" size={80} />
               <Ring score={tri.lgbm_score} label="LightGBM" size={80} />
-              <Ring score={tri.eif_score} label="EIF" size={80} />
-              <Ring score={tri.arf_score} label="ARF" size={80} />
+              <Ring score={tri.eif_score} label="Autoencoder" size={80} />
               <Ring score={tri.adjusted_score} label="Adjusted" size={80} />
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-3">
                 <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Model Scores</h4>
                 <Bar value={tri.lgbm_score} label="LightGBM" color="bg-blue-500" />
-                <Bar value={tri.eif_score} label="Extended Isolation Forest" color="bg-teal-500" />
-                <Bar value={tri.arf_score} label="Autoregressive Forest" color="bg-indigo-500" />
+                <Bar value={tri.eif_score} label="Autoencoder (AE)" color="bg-teal-500" />
                 <Bar value={tri.combined_score} label="Combined (ensemble)" color="bg-cyan-500" />
                 <Bar value={tri.adjusted_score} label="Adjusted (final)" color="bg-amber-500" />
               </div>

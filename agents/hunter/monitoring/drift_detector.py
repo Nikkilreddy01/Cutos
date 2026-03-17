@@ -46,7 +46,7 @@ class DriftDetector:
         self._ch = ch_client
 
     async def check_drift(self) -> DriftReport:
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, self._run_drift_check)
 
     def _run_drift_check(self) -> DriftReport:

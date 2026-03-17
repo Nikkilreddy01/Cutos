@@ -5,9 +5,10 @@ import { cached } from "@/lib/cache";
 /**
  * GET /api/ai/xai/boundary — Decision boundary scatter plot data.
  *
- * Returns the two most discriminative score dimensions (lgbm_score vs eif_score)
+ * Returns the two most discriminative score dimensions (lgbm_score vs autoencoder score)
  * with combined_score as the color axis for recent events.
  * The threshold line separates discard/monitor/escalate zones.
+ * Note: eif_score column stores the Autoencoder score in Triage Agent v7.
  */
 export async function GET() {
   try {
@@ -43,7 +44,7 @@ export async function GET() {
 
       return {
         points,
-        axes: { x: "LightGBM Score", y: "EIF Anomaly Score" },
+        axes: { x: "LightGBM Score", y: "Autoencoder Score" },
         colorAxis: "Combined Score",
         summary: {
           escalated: escalated.length,

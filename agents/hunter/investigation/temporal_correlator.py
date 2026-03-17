@@ -29,7 +29,7 @@ async def run(
     Async wrapper – runs the blocking ClickHouse queries in a thread pool
     so they don't block the event loop.
     """
-    loop = asyncio.get_event_loop()
+    loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, _query, payload, ch_client)
 
 

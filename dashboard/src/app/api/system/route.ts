@@ -76,31 +76,42 @@ export async function GET(request: Request) {
         metric?: string;
       }> = [];
 
+      // Optional services that may not be deployed — exclude from status board
+      const OPTIONAL_SERVICES = new Set(["lancedb", "vector"]);
+      const OPTIONAL_METRICS = ["clif-lancedb", "clif-vector"];
+
       // Parse up targets from Prometheus
       if (upTargets.status === "fulfilled" && upTargets.value) {
         for (const target of upTargets.value) {
           const instance = target.metric?.instance || "";
+          const jobName = target.metric?.job || instance || "Unknown";
           // Skip clickhouse exporter targets (9363) — we check CH directly below
           if (instance.includes("9363")) continue;
+          // Skip optional services that are not deployed in this environment
+          if (OPTIONAL_SERVICES.has(jobName)) continue;
+          if (OPTIONAL_METRICS.some(m => instance.includes(m))) continue;
           services.push({
-            name: target.metric?.job || instance || "Unknown",
+            name: jobName,
             status: target.value?.[1] === "1" ? "Healthy" : "Down",
             metric: instance,
           });
         }
       }
 
-      // Add ClickHouse nodes with direct health check
+      // Add primary ClickHouse node with direct health check
       services.push({
         name: "ClickHouse",
         status: ch01Health.status === "fulfilled" && ch01Health.value ? "Healthy" : "Down",
         metric: `clickhouse01:${CH_PORT}`,
       });
-      services.push({
-        name: "ClickHouse",
-        status: ch02Health.status === "fulfilled" && ch02Health.value ? "Healthy" : "Down",
-        metric: "clickhouse02:8124",
-      });
+      // Only add clickhouse02 if it responds — it's a replica that may not be deployed
+      if (ch02Health.status === "fulfilled" && ch02Health.value) {
+        services.push({
+          name: "ClickHouse (Replica)",
+          status: "Healthy",
+          metric: "clickhouse02:8124",
+        });
+      }
 
       // Build Redpanda live detail from Admin API
       const brokersData = rpBrokersAdmin.status === "fulfilled" ? rpBrokersAdmin.value : null;

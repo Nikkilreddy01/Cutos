@@ -5,10 +5,11 @@ import { cached } from "@/lib/cache";
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
 
 /**
- * GET /api/ai/leaderboard — Build leaderboard from all 3 ensemble models.
+ * GET /api/ai/leaderboard — Build leaderboard from ensemble models.
  *
- * Shows LightGBM (primary binary), EIF (anomaly), and ARF (online learning)
+ * Shows LightGBM (primary binary) and Autoencoder (anomaly detector)
  * with per-model metrics derived from live triage_scores data.
+ * Note: EIF and ARF were removed in Triage Agent v7.
  */
 export async function GET() {
   try {
@@ -73,9 +74,9 @@ export async function GET() {
             samplesLast24h: total,
           },
           {
-            name: "Extended Isolation Forest",
-            role: "Anomaly detector (unsupervised)",
-            weight: 0.12,
+            name: "Autoencoder",
+            role: "Anomaly detector (reconstruction error)",
+            weight: 0.20,
             accuracy: null,
             precision: null,
             recall: null,
@@ -84,20 +85,6 @@ export async function GET() {
             avgScore: Number(Number(s?.eif_avg ?? 0).toFixed(4)),
             stdScore: Number(Number(s?.eif_std ?? 0).toFixed(4)),
             alertRate: Number((Number(s?.eif_gt50 ?? 0) / total).toFixed(4)),
-            samplesLast24h: total,
-          },
-          {
-            name: "Adaptive Random Forest",
-            role: "Online learning (concept drift)",
-            weight: 0.08,
-            accuracy: null,
-            precision: null,
-            recall: null,
-            f1: null,
-            roc_auc: null,
-            avgScore: Number(Number(s?.arf_avg ?? 0).toFixed(4)),
-            stdScore: Number(Number(s?.arf_std ?? 0).toFixed(4)),
-            alertRate: Number((Number(s?.arf_gt50 ?? 0) / total).toFixed(4)),
             samplesLast24h: total,
           },
         ],

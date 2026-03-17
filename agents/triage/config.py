@@ -63,6 +63,7 @@ MANIFEST_PATH = os.getenv("MANIFEST_PATH", "/models/manifest_v7.json")
 
 LGBM_WEIGHT = float(os.getenv("LGBM_WEIGHT", "0.85"))
 AUTOENCODER_WEIGHT = float(os.getenv("AUTOENCODER_WEIGHT", "0.15"))
+AE_SCORE_CAP = float(os.getenv("AE_SCORE_CAP", "0.50"))
 
 # Feature indices masked to 0 in AE (stateful EWMA / connection-tracker features
 # that diverge between training accumulation and cold-start inference)
@@ -103,12 +104,16 @@ EWMA_MAX_ENTITIES = int(os.getenv("EWMA_MAX_ENTITIES", "500000"))
 # ── Kill-Chain Tracker ──────────────────────────────────────────────────────
 
 KILL_CHAIN_DECAY_SEC = float(os.getenv("KILL_CHAIN_DECAY_SEC", "3600.0"))
-KILL_CHAIN_SCORE_GATE = float(os.getenv("KILL_CHAIN_SCORE_GATE", "0.30"))
+KILL_CHAIN_SCORE_GATE = float(os.getenv("KILL_CHAIN_SCORE_GATE", "0.50"))
+KILL_CHAIN_BOOST_PER_STAGE = float(os.getenv("KILL_CHAIN_BOOST_PER_STAGE", "0.05"))
+KILL_CHAIN_BOOST_MAX = float(os.getenv("KILL_CHAIN_BOOST_MAX", "1.25"))
 
 # ── Cross-Host Correlation ──────────────────────────────────────────────────
 
 CROSS_HOST_WINDOW_SEC = float(os.getenv("CROSS_HOST_WINDOW_SEC", "900.0"))
-CROSS_HOST_MIN_SCORE = float(os.getenv("CROSS_HOST_MIN_SCORE", "0.50"))
+CROSS_HOST_MIN_SCORE = float(os.getenv("CROSS_HOST_MIN_SCORE", "0.60"))
+CROSS_HOST_MIN_HOSTS = float(os.getenv("CROSS_HOST_MIN_HOSTS", "5.0"))
+CROSS_HOST_BOOST = float(os.getenv("CROSS_HOST_BOOST", "1.10"))
 
 # ── Connection Tracker (Sharded) ────────────────────────────────────────────
 

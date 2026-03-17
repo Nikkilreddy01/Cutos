@@ -105,9 +105,9 @@ export default function AIAgentsPage() {
   const verifier = agents.find((a) => a.name.toLowerCase().includes("verifier"));
 
   return (
-    <div className="-m-6 -mt-4 bg-white">
+    <div className="-m-6 -mt-4 bg-card">
       {/* ═══ STATS HERO ═══ */}
-      <div className="bg-white border-b border-border">
+      <div className="bg-card border-b border-border">
         <div className="px-10 py-12 max-w-[1600px] w-full mx-auto">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-8 mb-10">
             <div className="space-y-4">
@@ -172,7 +172,7 @@ export default function AIAgentsPage() {
         <div className="col-span-12 xl:col-span-8 flex flex-col">
 
           {/* Performance Trends — Area Chart */}
-          <section className="px-10 py-12 bg-white border-t border-border">
+          <section className="px-10 py-12 bg-card border-t border-border">
             <div className="flex items-center justify-between mb-8">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-primary/10 text-primary rounded-2xl">
@@ -189,7 +189,7 @@ export default function AIAgentsPage() {
                 <div className="flex items-center gap-2"><div className="w-2.5 h-2.5 rounded-full bg-emerald-500" /><span className="text-[10px] font-black text-muted-foreground uppercase">Verifier</span></div>
               </div>
             </div>
-            <div className="h-[440px] bg-white rounded-[2.5rem] border border-border p-8 shadow-sm">
+            <div className="h-[440px] bg-card rounded-[2.5rem] border border-border p-8 shadow-sm">
               <ResponsiveContainer>
                 <AreaChart data={PERF_DATA}>
                   <defs>
@@ -210,7 +210,7 @@ export default function AIAgentsPage() {
           </section>
 
           {/* Score Fusion Engine */}
-          <section className="px-10 py-12 bg-white border-t border-border">
+          <section className="px-10 py-12 bg-card border-t border-border">
             <div className="flex items-center gap-4 mb-8">
               <div className="p-3 bg-amber-50 text-amber-500 rounded-2xl">
                 <Zap className="w-5 h-5" />
@@ -258,7 +258,7 @@ export default function AIAgentsPage() {
           </section>
 
           {/* Model Leaderboard */}
-          <section className="px-10 py-16 bg-white border-t border-border flex-1">
+          <section className="px-10 py-16 bg-card border-t border-border flex-1">
             <div className="flex items-center justify-between mb-8">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-primary/10 text-primary rounded-2xl">
@@ -268,7 +268,7 @@ export default function AIAgentsPage() {
               </div>
               <span className="text-[11px] font-black text-primary uppercase tracking-[0.2em]">View All</span>
             </div>
-            <div className="bg-white rounded-[2.5rem] overflow-hidden border border-border shadow-sm">
+            <div className="bg-card rounded-[2.5rem] overflow-hidden border border-border shadow-sm">
               <table className="w-full text-left">
                 <thead className="bg-muted/30">
                   <tr>
@@ -299,17 +299,17 @@ export default function AIAgentsPage() {
         </div>
 
         {/* RIGHT SIDEBAR */}
-        <aside className="col-span-12 xl:col-span-4 bg-white border-l border-border/80 p-8 space-y-10">
+        <aside className="col-span-12 xl:col-span-4 bg-card border-l border-border/80 p-8 space-y-10">
 
           {/* Agent Confidence Donuts */}
           <section>
             <div className="flex items-center gap-3 mb-6 px-2">
-              <div className="w-10 h-10 bg-white shadow-sm text-emerald-500 rounded-xl flex items-center justify-center border border-border">
+              <div className="w-10 h-10 bg-card shadow-sm text-emerald-500 rounded-xl flex items-center justify-center border border-border">
                 <TrendingUp className="w-5 h-5" />
               </div>
               <h3 className="text-lg font-extrabold text-foreground">Agent Confidence</h3>
             </div>
-            <div className="bg-white rounded-2xl p-6 border border-border shadow-sm">
+            <div className="bg-card rounded-2xl p-6 border border-border shadow-sm">
               <div className="flex items-center justify-around py-2">
                 {[
                   { label: "Triage", pct: triage?.accuracy || 94.2, stroke: "#3b82f6" },
@@ -364,7 +364,7 @@ export default function AIAgentsPage() {
           <section>
             <div className="flex items-center justify-between mb-6 px-2">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 bg-white shadow-sm text-primary rounded-xl flex items-center justify-center border border-border">
+                <div className="w-10 h-10 bg-card shadow-sm text-primary rounded-xl flex items-center justify-center border border-border">
                   <Activity className="w-5 h-5" />
                 </div>
                 <h3 className="text-lg font-extrabold text-foreground">Pipeline Activity</h3>
@@ -376,7 +376,7 @@ export default function AIAgentsPage() {
             {showLogs && (
               <div className="space-y-3">
                 {ACTIVITY_LOG.map((log, i) => (
-                    <div key={i} className="bg-white rounded-2xl p-5 border border-border shadow-sm hover:border-primary/30 transition-all">
+                    <div key={i} className="bg-card rounded-2xl p-5 border border-border shadow-sm hover:border-primary/30 transition-all">
                     <div className="flex items-start gap-3">
                       <div className={cn("w-2 h-2 rounded-full mt-1.5 shrink-0", log.dot)} />
                       <div className="flex-1 min-w-0">

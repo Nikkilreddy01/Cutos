@@ -20,9 +20,10 @@ log = logging.getLogger(__name__)
 
 
 class OutputWriter:
-    def __init__(self, producer: AIOKafkaProducer, ch_client: Any) -> None:
+    def __init__(self, producer: AIOKafkaProducer, ch_client: Any, ch_pool: Any = None) -> None:
         self._producer = producer
         self._ch = ch_client
+        self._ch_pool = ch_pool
 
     async def publish_verdict(
         self,
@@ -66,18 +67,25 @@ class OutputWriter:
             return
 
         label = label_builder.get_label(verdict.finding_type)
-        # Create a fresh CH client to avoid concurrent-session errors
-        import clickhouse_connect  # type: ignore
-        from config import (
-            CLICKHOUSE_HOST, CLICKHOUSE_PORT, CLICKHOUSE_USER,
-            CLICKHOUSE_PASSWORD, CLICKHOUSE_DATABASE,
-        )
-        ch = clickhouse_connect.get_client(
-            host=CLICKHOUSE_HOST, port=CLICKHOUSE_PORT,
-            username=CLICKHOUSE_USER, password=CLICKHOUSE_PASSWORD,
-            database=CLICKHOUSE_DATABASE,
-        )
-        feature_store.write_training_row(verdict, label, ch)
+        # Use pooled client if available, else create a fresh one
+        if self._ch_pool is not None:
+            ch = self._ch_pool.borrow()
+            try:
+                feature_store.write_training_row(verdict, label, ch)
+            finally:
+                self._ch_pool.release(ch)
+        else:
+            import clickhouse_connect  # type: ignore
+            from config import (
+                CLICKHOUSE_HOST, CLICKHOUSE_PORT, CLICKHOUSE_USER,
+                CLICKHOUSE_PASSWORD, CLICKHOUSE_DATABASE,
+            )
+            ch = clickhouse_connect.get_client(
+                host=CLICKHOUSE_HOST, port=CLICKHOUSE_PORT,
+                username=CLICKHOUSE_USER, password=CLICKHOUSE_PASSWORD,
+                database=CLICKHOUSE_DATABASE,
+            )
+            feature_store.write_training_row(verdict, label, ch)
 
 
 def _verdict_to_dict(verdict: HunterVerdict) -> Dict[str, Any]:

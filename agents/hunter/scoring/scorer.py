@@ -64,7 +64,7 @@ class Scorer:
         if mtime == self._model_mtime:
             return  # unchanged
 
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, self._load_model_sync, path)
 
     def _load_model_sync(self, path: Path) -> None:
@@ -105,7 +105,7 @@ class Scorer:
           - model_used : "heuristic" or "catboost"
         """
         if self._use_ml and self._catboost_model is not None:
-            loop = asyncio.get_event_loop()
+            loop = asyncio.get_running_loop()
             return await loop.run_in_executor(
                 None, self._catboost_score, feature_vector
             )
@@ -114,7 +114,7 @@ class Scorer:
         if not self._use_ml and CATBOOST_MODEL_PATH.exists():
             await self._try_load_model()
             if self._use_ml and self._catboost_model is not None:
-                loop = asyncio.get_event_loop()
+                loop = asyncio.get_running_loop()
                 return await loop.run_in_executor(
                     None, self._catboost_score, feature_vector
                 )

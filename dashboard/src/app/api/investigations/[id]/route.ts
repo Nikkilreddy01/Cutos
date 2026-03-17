@@ -2,14 +2,59 @@ import { NextRequest, NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { log } from "@/lib/logger";
 import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import investigationsMock from "@/lib/mock/investigations.json";
 
 export const dynamic = "force-dynamic";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Build a full mock investigation detail from the summary mock data */
+function buildMockDetail(mock: Record<string, unknown>) {
+  const sev = Number(mock.severity) || 0;
+  const sevLabel = ["info", "low", "medium", "high", "critical"][Math.min(sev, 4)];
+  const tags = (mock.tags as string[]) || [];
+  const tactics = tags.filter((t) => !t.startsWith("T") && !t.match(/^\d/));
+  const techniques = tags.filter((t) => t.startsWith("T"));
+  return {
+    investigation: {
+      investigation_id: mock.id,
+      alert_id: "00000000-0000-0000-0000-000000000000",
+      started_at: mock.created,
+      completed_at: mock.updated || null,
+      status: mock.status === "Closed" ? "completed" : mock.status === "In Progress" ? "running" : "pending",
+      hostname: ((mock.hosts as string[]) || [])[0] || "unknown",
+      source_ip: "0.0.0.0",
+      user_id: ((mock.users as string[]) || [])[0] || "",
+      trigger_score: 0.85,
+      severity: sevLabel,
+      finding_type: tactics[0] || "investigation",
+      summary: String(mock.description || mock.title || ""),
+      mitre_tactics: tactics,
+      mitre_techniques: techniques,
+      recommended_action: "Review correlated events and determine appropriate response.",
+      confidence: 0.85,
+      correlated_events: [],
+    },
+    verification: null,
+    merkle_batch_ids: [],
+    triage: null,
+    raw_log: null,
+    security_event: null,
+    timeline: [
+      { source: "hunter", timestamp: String(mock.created), label: `Investigation opened: ${mock.title}` },
+      ...(mock.status === "Closed" ? [{ source: "verifier", timestamp: String(mock.updated), label: "Investigation closed" }] : []),
+    ],
+    attack_graph: { hunter: null, verifier: null, mermaid: null },
+    evidence: { hunter: null, verifier: null, ioc_correlations: null },
+  };
+}
 
 /**
  * GET /api/investigations/[id] — Full investigation detail from ClickHouse
  *
  * Returns hunter investigation + verifier result + attack graph + timeline.
  * All data is real — sourced from ClickHouse.
+ * Falls back to mock detail for non-UUID (demo) investigation IDs.
  */
 export async function GET(
   req: NextRequest,
@@ -20,9 +65,15 @@ export async function GET(
 
   const id = params.id;
 
-  // Validate UUID format
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
-    return NextResponse.json({ error: "Invalid investigation ID" }, { status: 400 });
+  // Non-UUID IDs → serve mock investigation detail
+  if (!UUID_RE.test(id)) {
+    const mockCases = (investigationsMock as Record<string, unknown>).cases || investigationsMock;
+    const mockList = Array.isArray(mockCases) ? mockCases : [];
+    const mock = mockList.find((c: Record<string, unknown>) => c.id === id);
+    if (mock) {
+      return NextResponse.json(buildMockDetail(mock as Record<string, unknown>));
+    }
+    return NextResponse.json({ error: "Investigation not found" }, { status: 404 });
   }
 
   try {

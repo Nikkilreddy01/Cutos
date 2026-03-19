@@ -106,12 +106,13 @@ class ShardedConnectionTracker:
     ):
         self._num_shards = num_shards
         self._time_window = time_window_sec
+        self._slow_window = 600.0
         self._host_window = host_window_size
 
         self._shards = [
             {
                 "lock": threading.Lock(),
-                "src": defaultdict(lambda: deque(maxlen=10000)),
+                "src": defaultdict(lambda: deque(maxlen=1000)),
                 "dst": defaultdict(lambda: deque(maxlen=host_window_size)),
                 "port_history": defaultdict(lambda: deque(maxlen=200)),
             }
@@ -130,7 +131,11 @@ class ShardedConnectionTracker:
         protocol: str,
         error_type: str = "normal",
     ) -> Dict[str, float]:
-        """Record a connection and compute all network features at once."""
+        """Record a connection and compute all network features at once.
+
+        Uses reverse-scan counts instead of list comprehension scans
+        to avoid O(deque_size) per call + throwaway list allocation.
+        """
         now = time.monotonic()
         shard = self._shards[self._shard_for(src_ip)]
 
@@ -143,35 +148,40 @@ class ShardedConnectionTracker:
         )
 
         with shard["lock"]:
-            shard["src"][src_ip].append(rec)
+            src_deque = shard["src"][src_ip]
+            src_deque.append(rec)
             shard["dst"][dst_ip].append(rec)
             shard["port_history"][src_ip].append(dst_port)
 
-            # Time-window features
-            cutoff = now - self._time_window
-            recent = [r for r in shard["src"][src_ip] if r.timestamp >= cutoff]
-            count = max(len(recent), 1)
+            # Fast rate: count entries in time_window by reverse scan
+            # Deque is time-ordered (monotonic), so scan from newest → oldest
+            cutoff_fast = now - self._time_window
+            conn_rate_fast = 0
+            for r in reversed(src_deque):
+                if r.timestamp < cutoff_fast:
+                    break
+                conn_rate_fast += 1
+            conn_rate_fast = max(conn_rate_fast, 1)
 
-            # Connection rates
-            conn_rate_fast = float(count)
+            # Slow rate: count entries in 600s window by reverse scan
+            cutoff_slow = now - self._slow_window
+            conn_rate_slow = 0
+            for r in reversed(src_deque):
+                if r.timestamp < cutoff_slow:
+                    break
+                conn_rate_slow += 1
 
-            # Slow rate: count in larger window
-            slow_cutoff = now - 600.0
-            slow_recent = [
-                r for r in shard["src"][src_ip]
-                if r.timestamp >= slow_cutoff
-            ]
-            conn_rate_slow = float(len(slow_recent))
-
-            rate_acceleration = conn_rate_fast / max(conn_rate_slow / 300.0, 0.01)
+            rate_acceleration = float(conn_rate_fast) / max(
+                float(conn_rate_slow) / 300.0, 0.01
+            )
 
             # Port entropy (Shannon entropy of dst ports)
-            ports = list(shard["port_history"][src_ip])
-            port_entropy = self._shannon_entropy(ports) if ports else 0.0
+            ports = shard["port_history"][src_ip]
+            port_entropy = self._shannon_entropy_deque(ports)
 
         return {
-            "conn_rate_fast": conn_rate_fast,
-            "conn_rate_slow": conn_rate_slow,
+            "conn_rate_fast": float(conn_rate_fast),
+            "conn_rate_slow": float(conn_rate_slow),
             "rate_acceleration": min(rate_acceleration, 100.0),
             "port_entropy": port_entropy,
         }
@@ -186,6 +196,22 @@ class ShardedConnectionTracker:
         for v in values:
             counts[v] = counts.get(v, 0) + 1
 
+        entropy = 0.0
+        for c in counts.values():
+            p = c / n
+            if p > 0:
+                entropy -= p * math.log2(p)
+        return entropy
+
+    @staticmethod
+    def _shannon_entropy_deque(dq: Deque[int]) -> float:
+        """Compute Shannon entropy directly on a deque (no list copy)."""
+        n = len(dq)
+        if n == 0:
+            return 0.0
+        counts: Dict[int, int] = {}
+        for v in dq:
+            counts[v] = counts.get(v, 0) + 1
         entropy = 0.0
         for c in counts.values():
             p = c / n

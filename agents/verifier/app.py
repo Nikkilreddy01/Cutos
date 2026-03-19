@@ -59,6 +59,7 @@ from config import (
     TIMELINE_WINDOW_HOURS,
     TOPIC_INPUT,
     TOPIC_OUTPUT,
+    VERIFIER_CONCURRENCY,
     VERIFIER_PORT,
 )
 import message_signer
@@ -188,7 +189,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     yield
 
     # Shutdown
-    log.info("Verifier Agent shutting down …")
+    log.info("Verifier Agent shutting down \u2026")
+    try:
+        await consumer.commit()
+        log.info("Final offset commit succeeded")
+    except Exception as e:
+        log.warning("Final offset commit failed: %s", e)
     await consumer.stop()
     await producer.stop()
     log.info("Verifier Agent stopped.")
@@ -233,27 +239,32 @@ async def ready() -> JSONResponse:
 
 async def _consume_loop() -> None:
     consumer: AIOKafkaConsumer = _state["consumer"]
+    sem = asyncio.Semaphore(VERIFIER_CONCURRENCY)
+
+    async def _handle(msg) -> None:
+        async with sem:
+            _stats["messages_received"] += 1
+            if REQUIRE_HMAC and not message_signer.extract_and_verify(msg.value, msg.headers):
+                _stats["errors"] += 1
+                log.warning("HMAC verification failed for message offset=%s", msg.offset)
+                return
+            try:
+                payload = json.loads(msg.value.decode("utf-8"))
+            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                _stats["errors"] += 1
+                log.warning("Skipping malformed message offset=%s: %s", msg.offset, exc)
+                return
+            try:
+                await _process_message(payload)
+                _stats["messages_processed"] += 1
+            except Exception as exc:  # noqa: BLE001
+                _stats["errors"] += 1
+                log.error("Error processing message: %s", exc, exc_info=True)
 
     while True:
         try:
             async for msg in consumer:
-                _stats["messages_received"] += 1
-                if REQUIRE_HMAC and not message_signer.extract_and_verify(msg.value, msg.headers):
-                    _stats["errors"] += 1
-                    log.warning("HMAC verification failed for message offset=%s", msg.offset)
-                    continue
-                try:
-                    payload = json.loads(msg.value.decode("utf-8"))
-                except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-                    _stats["errors"] += 1
-                    log.warning("Skipping malformed message offset=%s: %s", msg.offset, exc)
-                    continue
-                try:
-                    await _process_message(payload)
-                    _stats["messages_processed"] += 1
-                except Exception as exc:  # noqa: BLE001
-                    _stats["errors"] += 1
-                    log.error("Error processing message: %s", exc, exc_info=True)
+                asyncio.create_task(_handle(msg))
         except Exception as exc:  # noqa: BLE001
             _stats["errors"] += 1
             log.error("Consume loop error (restarting in 2s): %s", exc, exc_info=True)

@@ -1,0 +1,4 @@
+<clickhouse>
+    <!-- GCP: 6 GB max for single-node ClickHouse -->
+    <max_server_memory_usage>6442450944</max_server_memory_usage>
+</clickhouse>

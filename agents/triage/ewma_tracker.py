@@ -255,6 +255,44 @@ class CrossHostCorrelator:
             unique_hosts = set(h for _, h in self._recent_anomalies)
             return len(unique_hosts)
 
+    def record_batch(
+        self,
+        events: List[Tuple[float, str, float]],
+    ) -> List[int]:
+        """
+        Batch version of record(). Prunes once, bulk-appends, tracks
+        unique hosts incrementally.  O(n + m) vs O(n * m) for per-event.
+
+        Args:
+            events: list of (timestamp, hostname, score) tuples.
+
+        Returns:
+            list of distinct-host counts, one per input event.
+        """
+        results: List[int] = []
+        with self._lock:
+            # Prune once using latest timestamp in batch
+            if events:
+                latest_ts = max(ts for ts, _, _ in events)
+                cutoff = latest_ts - self._window_sec
+                self._recent_anomalies = [
+                    (ts, h) for ts, h in self._recent_anomalies
+                    if ts >= cutoff
+                ]
+
+            # Build initial unique-host set from surviving anomalies
+            unique_hosts = set(h for _, h in self._recent_anomalies)
+
+            for ts, hostname, score in events:
+                if score < self._min_score:
+                    results.append(0)
+                    continue
+                self._recent_anomalies.append((ts, hostname))
+                unique_hosts.add(hostname)
+                results.append(len(unique_hosts))
+
+        return results
+
     def get_stats(self) -> Dict[str, int]:
         with self._lock:
             unique_hosts = set(h for _, h in self._recent_anomalies)

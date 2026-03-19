@@ -113,3 +113,63 @@ export async function GET(req: NextRequest) {
     );
   }
 }
+
+export async function POST(req: NextRequest) {
+  const limited = checkRateLimit(getClientId(req), RATE_LIMIT, "/api/events/search");
+  if (limited) return limited;
+
+  try {
+    const body = await req.json();
+    const query = typeof body.query === "string" ? body.query : "";
+    const table = typeof body.table === "string" && ALLOWED_TABLES.has(body.table) ? body.table : "security_events";
+    const limit = Math.min(Math.max(1, Number(body.limit) || 50), MAX_LIMIT);
+
+    const columns = TABLE_COLUMNS[table];
+    const conditions: string[] = [];
+    const params: Record<string, string | number> = {};
+
+    if (query) {
+      const searchCols: Record<string, string> = {
+        raw_logs: "concat(source, ' ', message, ' ', user_id)",
+        security_events: "concat(source, ' ', description, ' ', hostname, ' ', user_id, ' ', category, ' ', mitre_tactic, ' ', mitre_technique)",
+        process_events: "concat(hostname, ' ', binary_path, ' ', arguments, ' ', container_id)",
+        network_events: "concat(hostname, ' ', protocol, ' ', dns_query, ' ', direction)",
+      };
+      const haystack = searchCols[table] ?? "source";
+      conditions.push(`${haystack} ilike {q:String}`);
+      params.q = `%${query}%`;
+    }
+
+    if (body.severity && SEVERITY_TABLES.has(table)) {
+      const sev = Math.max(0, Math.min(4, Math.floor(Number(body.severity)) || 0));
+      conditions.push(`severity >= {sev:UInt8}`);
+      params.sev = sev;
+    }
+
+    const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+    const [data, total] = await Promise.all([
+      queryClickHouse(
+        `SELECT ${columns}
+         FROM clif_logs.${table}
+         ${where}
+         ORDER BY timestamp DESC
+         LIMIT {lim:UInt32}`,
+        { ...params, lim: limit }
+      ),
+      queryClickHouse<{ cnt: string }>(
+        `SELECT count() AS cnt FROM clif_logs.${table} ${where}`,
+        params
+      ),
+    ]);
+
+    return NextResponse.json({
+      events: data.data,
+      results: data.data,
+      total: Number(total.data[0]?.cnt ?? 0),
+    });
+  } catch (err) {
+    log.error("Event search POST failed", { error: err instanceof Error ? err.message : "unknown", component: "api/events/search" });
+    return NextResponse.json({ error: "Search failed" }, { status: 500 });
+  }
+}

@@ -89,7 +89,11 @@ class FusionEngine:
         # Triage confidence: the triage agent already validated this event
         # with an ensemble model.  adjusted_score >= 0.89 is the
         # anomalous/escalation threshold → treat as strong evidence.
-        triage_score_raw = float(payload.get("adjusted_score", 0.0))
+        triage_score_raw = float(
+            payload.get("adjusted_score")
+            or payload.get("trigger_score")
+            or 0.0
+        )
         triage_escalation = triage_score_raw >= 0.89
 
         # Known MITRE tactic (not empty, not "unknown") — check BOTH triage
@@ -185,7 +189,7 @@ class FusionEngine:
         off_hours = 1.0 if not (8 <= _hour < 18) else 0.0
 
         triage = [
-            float(payload.get("adjusted_score", 0.0)),    # adjusted_score
+            float(payload.get("adjusted_score") or payload.get("trigger_score") or 0.0),  # adjusted_score
             float(payload.get("combined_score", 0.0)),    # base_score
             float(payload.get("asset_multiplier", 1.0)),  # entity_risk
             ioc_boost,                                     # ioc_boost

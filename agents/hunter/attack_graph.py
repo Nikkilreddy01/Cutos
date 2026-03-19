@@ -92,7 +92,11 @@ def build_attack_graph(
         hostname = str(payload.get("hostname", "unknown"))
         source_ip = str(payload.get("source_ip", "")) or "n/a"
         user_id = str(payload.get("user_id", "")) or "n/a"
-        trigger_score = float(payload.get("adjusted_score", 0.0))
+        trigger_score = float(
+            payload.get("adjusted_score")
+            or payload.get("trigger_score")
+            or 0.0
+        )
 
         # Track how many signals actually fired (for metadata)
         signals_fired = 0

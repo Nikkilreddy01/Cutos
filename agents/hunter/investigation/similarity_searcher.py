@@ -52,10 +52,11 @@ def _build_query_text(payload: Dict[str, Any]) -> str:
 async def run(
     payload: Dict[str, Any],
     lancedb_url: str = LANCEDB_URL,
+    http_client: httpx.AsyncClient | None = None,
 ) -> SimilarityResult:
     """Entry point called from L1 gather."""
     try:
-        return await _search(payload, lancedb_url)
+        return await _search(payload, lancedb_url, http_client=http_client)
     except Exception as exc:  # noqa: BLE001
         log.warning("SimilaritySearcher failed, using fallback: %s", exc)
         return _FALLBACK
@@ -64,47 +65,60 @@ async def run(
 async def _search(
     payload: Dict[str, Any],
     lancedb_url: str,
+    http_client: httpx.AsyncClient | None = None,
 ) -> SimilarityResult:
     query_text = _build_query_text(payload)
     hostname = str(payload.get("hostname", ""))
     source_ip = str(payload.get("source_ip", ""))
 
+    # H4: Use shared client if provided, else create a per-call one
+    if http_client is not None:
+        return await _do_searches(http_client, lancedb_url, query_text, hostname)
     async with httpx.AsyncClient(timeout=LANCEDB_TIMEOUT_SEC) as client:
-        # Run all three searches concurrently
-        attack_task = asyncio.create_task(
-            _vector_search(
-                client,
-                lancedb_url,
-                "attack_embeddings",
-                query_text,
-                limit=10,
-                filter_expr=None,
-            )
-        )
-        history_task = asyncio.create_task(
-            _vector_search(
-                client,
-                lancedb_url,
-                "historical_incidents",
-                query_text,
-                limit=10,
-                filter_expr=None,
-            )
-        )
-        log_task = asyncio.create_task(
-            _vector_search(
-                client,
-                lancedb_url,
-                "log_embeddings",
-                query_text,
-                limit=20,
-                filter_expr=f"hostname = '{hostname}'",
-            )
-        )
+        return await _do_searches(client, lancedb_url, query_text, hostname)
 
-        attack_rows, history_rows, log_rows = await asyncio.gather(
-            attack_task, history_task, log_task, return_exceptions=True
+
+async def _do_searches(
+    client: httpx.AsyncClient,
+    lancedb_url: str,
+    query_text: str,
+    hostname: str,
+) -> SimilarityResult:
+    # Run all three searches concurrently
+    attack_task = asyncio.create_task(
+        _vector_search(
+            client,
+            lancedb_url,
+            "attack_embeddings",
+            query_text,
+            limit=10,
+            filter_expr=None,
         )
+    )
+    history_task = asyncio.create_task(
+        _vector_search(
+            client,
+            lancedb_url,
+            "historical_incidents",
+            query_text,
+            limit=10,
+            filter_expr=None,
+        )
+    )
+    log_task = asyncio.create_task(
+        _vector_search(
+            client,
+            lancedb_url,
+            "log_embeddings",
+            query_text,
+            limit=20,
+            filter_expr=f"hostname = '{hostname}'",
+        )
+    )
+
+    attack_rows, history_rows, log_rows = await asyncio.gather(
+        attack_task, history_task, log_task, return_exceptions=True
+    )
 
     result = SimilarityResult()
 

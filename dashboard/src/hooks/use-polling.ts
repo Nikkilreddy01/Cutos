@@ -19,7 +19,7 @@ const FETCH_TIMEOUT_MS = 25_000;
  */
 export function usePolling<T>(
   url: string,
-  intervalMs: number = 5000,
+  intervalMs: number = 15000,
   enabled: boolean = true,
 ): { data: T | null; loading: boolean; error: string | null; refresh: () => void } {
   const [data, setData] = useState<T | null>(null);

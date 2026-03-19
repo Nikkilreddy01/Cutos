@@ -75,6 +75,35 @@ from shap_explainer import AsyncSHAPWorker
 
 _CLIF_EVENT_NS = uuid.UUID("c71f0000-e1d0-4a6b-b5c3-deadbeef0042")
 
+# Regex to extract source IP from syslog message text when structured
+# fields are missing.  Matches patterns like:
+#   "from 10.0.0.1 port 22"    (SSH auth logs)
+#   "Connection from 10.0.0.1"
+#   "SRC=192.168.1.5"          (iptables)
+#   "rhost=10.0.0.1"           (PAM auth logs)
+#   "closed by 10.0.0.1"       (SSH connection closed)
+#   "[10.0.0.1]"               (reverse mapping checks)
+#   "addr=10.0.0.1"            (systemd/PAM)
+import re as _re
+_RE_SYSLOG_SRC_IP = _re.compile(
+    r"(?:from|SRC=|src[= ]|rhost=|(?:closed|connection)\s+by\s|addr=)"
+    r"(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})"
+)
+_RE_BRACKET_IP = _re.compile(
+    r"\[(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\]"
+)
+
+
+def _extract_ip_from_message(message: str) -> str:
+    """Best-effort source IP extraction from syslog message body."""
+    if not message:
+        return ""
+    m = _RE_SYSLOG_SRC_IP.search(message)
+    if m:
+        return m.group(1)
+    m = _RE_BRACKET_IP.search(message)
+    return m.group(1) if m else ""
+
 
 def deterministic_event_id(topic: str, partition: int, offset: int) -> str:
     """Derive a stable UUID-v5 from Kafka message coordinates."""
@@ -130,14 +159,26 @@ def check_kafka_health() -> bool:
 
 
 def create_consumer() -> Consumer:
-    """Create a Kafka consumer subscribed to the input topics."""
+    """Create a Kafka consumer subscribed to the input topics.
+
+    Key design decisions:
+      - cooperative-sticky assignment prevents full-group stop-the-world
+        rebalances and keeps partitions evenly distributed.
+      - Manual offset commit (enable.auto.commit=False) ensures at-least-once
+        delivery: offsets are committed only after a batch is fully scored
+        and produced to output topics.
+      - Deterministic client.id from hostname keeps partition→consumer mapping
+        stable across restarts.
+    """
     offset_reset = os.environ.get("KAFKA_OFFSET_RESET", "latest")
+    client_id = f"triage-{os.environ.get('HOSTNAME', 'standalone')}"
     conf = {
         "bootstrap.servers": config.KAFKA_BROKERS,
         "group.id": config.CONSUMER_GROUP_ID,
+        "client.id": client_id,
         "auto.offset.reset": offset_reset,
-        "enable.auto.commit": True,
-        "auto.commit.interval.ms": 5000,
+        "enable.auto.commit": False,
+        "partition.assignment.strategy": "cooperative-sticky",
         "max.poll.interval.ms": 300000,
         "session.timeout.ms": 30000,
         "fetch.min.bytes": 1,
@@ -147,8 +188,8 @@ def create_consumer() -> Consumer:
     consumer = Consumer(conf)
     consumer.subscribe(config.INPUT_TOPICS)
     logger.info(
-        "Kafka consumer: group=%s, topics=%s",
-        config.CONSUMER_GROUP_ID, config.INPUT_TOPICS,
+        "Kafka consumer: group=%s, client=%s, topics=%s, strategy=cooperative-sticky",
+        config.CONSUMER_GROUP_ID, client_id, config.INPUT_TOPICS,
     )
     return consumer
 
@@ -157,14 +198,14 @@ def create_producer() -> Producer:
     """Create a Kafka producer for outputting triage results."""
     conf = {
         "bootstrap.servers": config.KAFKA_BROKERS,
-        "linger.ms": 50,
-        "batch.num.messages": 10000,
+        "linger.ms": 20,
+        "batch.num.messages": 50000,
         "compression.type": "lz4",
-        "acks": "all",
+        "acks": 1,
         "retries": 3,
         "retry.backoff.ms": 100,
-        "queue.buffering.max.messages": 100000,
-        "queue.buffering.max.kbytes": 131072,
+        "queue.buffering.max.messages": 200000,
+        "queue.buffering.max.kbytes": 262144,
     }
     return Producer(conf)
 
@@ -324,32 +365,28 @@ class TriageProcessor:
 
     def process_batch(
         self, events: List[Dict[str, Any]], topics: List[str]
-    ) -> List[Dict[str, Any]]:
+    ) -> tuple:
         """
         Process a batch through the full pipeline.
 
-        1. Parallel feature extraction (4 workers)
-        2. Batched model inference
-        3. Kill-chain update + score fusion
-        4. Async SHAP for escalated events
-
-        Returns list of result dicts ready for Kafka produce.
+        Returns (results, failed_events):
+          - results: list of scored result dicts ready for Kafka produce
+          - failed_events: list of events that failed feature extraction
+                           or inference, for dead-letter routing
         """
         if not events:
-            return []
+            return [], []
 
         batch_start = time.monotonic()
         n = len(events)
 
         # ── Step 0: Pre-compute Drain3 templates (sequential) ─────────
-        # Drain3 requires a global lock. Mining the entire batch here
-        # under one lock acquisition eliminates per-event contention
-        # with the parallel feature-extraction workers.
         messages = [
             str(e.get("message_body", e.get("message", e.get("description", ""))))
             for e in events
         ]
         precomputed_templates = self._drain3.batch_mine(messages)
+        t_drain = time.monotonic()
 
         # ── Step 1: Parallel feature extraction ────────────────────────
         features_list = [None] * n
@@ -379,13 +416,18 @@ class TriageProcessor:
                 self._errors += 1
                 logger.error("Feature extraction chunk failed: %s", e)
 
+        # Collect events that failed feature extraction for dead-lettering
+        failed_events = [e for e, ok in zip(events, valid_mask) if not ok]
+
         # Filter valid
         valid_features = [f for f, ok in zip(features_list, valid_mask) if ok and f]
         valid_events = [e for e, ok in zip(events, valid_mask) if ok]
         valid_topics = [t for t, ok in zip(topics, valid_mask) if ok]
 
         if not valid_features:
-            return []
+            return [], failed_events
+
+        t_feat = time.monotonic()
 
         # ── Step 2: Batched model inference ────────────────────────────
         X = self._extractor.batch_to_numpy(valid_features)
@@ -396,11 +438,14 @@ class TriageProcessor:
         except Exception as e:
             logger.error("Batch inference failed: %s", e)
             self._errors += len(valid_features)
-            return []
+            return [], failed_events + valid_events
 
-        # ── Step 3: Kill-chain update ──────────────────────────────────
+        t_infer = time.monotonic()
+
+        # ── Step 3: Kill-chain update + cross-host correlation ──────────
         combined = model_scores["combined"]
 
+        xhost_events = []
         for i, feat in enumerate(valid_features):
             score = float(combined[i])
             hostname = feat.get("_hostname", "unknown")
@@ -414,12 +459,19 @@ class TriageProcessor:
             valid_features[i]["kill_chain_stage"] = float(kc_stage)
             valid_features[i]["kill_chain_velocity"] = kc_velocity
 
-            # Update cross-host correlation
-            count = self._cross_host.record(ts, hostname, score)
-            valid_features[i]["cross_host_correlation"] = float(count)
+            xhost_events.append((ts, hostname, score))
+
+        # Batch cross-host correlation: O(n+m) instead of O(n*m)
+        xhost_counts = self._cross_host.record_batch(xhost_events)
+        for i in range(len(valid_features)):
+            valid_features[i]["cross_host_correlation"] = float(xhost_counts[i])
+
+        t_kc = time.monotonic()
 
         # ── Step 4: Score fusion with adjustments ──────────────────────
         results = self._fusion.fuse_batch(valid_features, model_scores)
+
+        t_fuse = time.monotonic()
 
         # ── Step 5: Enrich results with event metadata ─────────────────
         for i, result in enumerate(results):
@@ -429,11 +481,20 @@ class TriageProcessor:
             result["timestamp"] = event.get("timestamp", "")
             result["model_version"] = self._ensemble.manifest.get("version", "v7")
             # Fields consumed by Hunter agent and stored in triage_scores
-            result["source_ip"] = str(
+            source_ip = str(
                 event.get("src_ip",
                 event.get("source_ip",
                 event.get("SrcIP", "")))
             )
+            # Fallback: parse IP from syslog message body if structured fields empty
+            if not source_ip:
+                msg_text = str(
+                    event.get("message_body",
+                    event.get("message",
+                    event.get("description", "")))
+                )
+                source_ip = _extract_ip_from_message(msg_text)
+            result["source_ip"] = source_ip
             result["user_id"] = str(
                 event.get("user",
                 event.get("user_id",
@@ -458,6 +519,22 @@ class TriageProcessor:
             ):
                 x_single = X[i:i+1].copy()
                 self._shap_worker.enqueue(result["event_id"], x_single)
+
+        t_enrich = time.monotonic()
+
+        # Sub-phase timing (every batch for first 20 batches)
+        if self._batches_processed < 20:
+            logger.info(
+                "Phases: %d events | drain=%.0fms feat=%.0fms infer=%.0fms "
+                "kc_xh=%.0fms fuse=%.0fms enrich=%.0fms",
+                n,
+                (t_drain - batch_start) * 1000,
+                (t_feat - t_drain) * 1000,
+                (t_infer - t_feat) * 1000,
+                (t_kc - t_infer) * 1000,
+                (t_fuse - t_kc) * 1000,
+                (t_enrich - t_fuse) * 1000,
+            )
 
         # ── Stats ──────────────────────────────────────────────────────
         elapsed_ms = (time.monotonic() - batch_start) * 1000
@@ -485,7 +562,7 @@ class TriageProcessor:
                 eps,
             )
 
-        return results
+        return results, failed_events
 
     def _extract_chunk(
         self,
@@ -556,6 +633,28 @@ class TriageAgent:
         self._producer: Optional[Producer] = None
         self._processor: Optional[TriageProcessor] = None
 
+    def _dead_letter(self, value: bytes, reason: str, topic: str = "",
+                     partition: int = -1, offset: int = -1):
+        """Send a failed event to the dead-letter topic for forensic review."""
+        if not self._producer:
+            return
+        envelope = orjson.dumps({
+            "reason": reason,
+            "source_topic": topic,
+            "source_partition": partition,
+            "source_offset": offset,
+            "timestamp": time.time(),
+            "payload_b64": __import__("base64").b64encode(value[:8192]).decode(),
+        })
+        try:
+            self._producer.produce(
+                topic=config.TOPIC_DEAD_LETTER,
+                value=envelope,
+                callback=_delivery_callback,
+            )
+        except Exception as e:
+            logger.warning("Dead-letter produce failed: %s", e)
+
     def _handle_signal(self, signum, frame):
         logger.info("Signal %d received — shutting down", signum)
         self._running = False
@@ -600,7 +699,15 @@ class TriageAgent:
                     try:
                         event = orjson.loads(msg.value())
                     except Exception as e:
-                        logger.warning("Failed to parse message: %s", e)
+                        logger.warning("Failed to parse message offset=%d: %s", msg.offset(), e)
+                        # Dead-letter unparseable messages instead of silently dropping
+                        self._dead_letter(
+                            msg.value(),
+                            reason=f"json_parse_error: {e}",
+                            topic=msg.topic(),
+                            partition=msg.partition(),
+                            offset=msg.offset(),
+                        )
                         continue
 
                     event["event_id"] = deterministic_event_id(
@@ -648,12 +755,31 @@ class TriageAgent:
     def _flush_batch(
         self, events: List[Dict[str, Any]], topics: List[str]
     ):
-        """Process a batch and publish results."""
-        results = self._processor.process_batch(events, topics)
+        """Process a batch and publish results. Dead-letter any failed events."""
+        t0 = time.monotonic()
+        results, failed_events = self._processor.process_batch(events, topics)
+        t_process = time.monotonic()
+
+        # Dead-letter events that failed feature extraction or inference
+        for evt in failed_events:
+            self._dead_letter(
+                orjson.dumps(evt),
+                reason="feature_extraction_or_inference_failure",
+            )
+
+        if failed_events:
+            logger.warning(
+                "Dead-lettered %d events from batch of %d",
+                len(failed_events), len(events),
+            )
+
         if not results:
+            # Flush dead-letter produces even if no results
+            if failed_events:
+                self._producer.flush(timeout=5)
             return
 
-        for result in results:
+        for i, result in enumerate(results):
             payload = orjson.dumps(result)
 
             # Always publish to triage-scores
@@ -679,9 +805,31 @@ class TriageAgent:
                     callback=_delivery_callback,
                 )
 
-        self._producer.poll(0)
-        if len(results) > 100:
-            self._producer.flush(timeout=5)
+            # Periodically poll to process delivery callbacks and avoid buffer pressure
+            if (i + 1) % 1000 == 0:
+                self._producer.poll(0)
+
+        t_produce = time.monotonic()
+        # Flush all pending produce calls to ensure delivery before commit
+        remaining = self._producer.flush(timeout=30)
+        if remaining > 0:
+            logger.warning("Producer flush: %d messages still pending after 30s", remaining)
+        t_flush = time.monotonic()
+        # Async offset commit — reduces blocking; at-least-once still holds
+        # because flush() above ensures delivery before commit fires
+        try:
+            self._consumer.commit(asynchronous=True)
+        except KafkaException as e:
+            logger.warning("Offset commit failed (will retry next batch): %s", e)
+        t_commit = time.monotonic()
+
+        escalated = sum(1 for r in results if r.get("label") == "escalate")
+        logger.info(
+            "Batch: %d events (esc=%d) | process=%.1fs produce=%.1fs flush=%.1fs commit=%.1fs total=%.1fs | cumul=%d",
+            len(events), escalated,
+            t_process - t0, t_produce - t_process, t_flush - t_produce, t_commit - t_flush,
+            t_commit - t0, self._processor._events_processed,
+        )
 
     def _build_hunter_task(self, result: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -709,8 +857,9 @@ class TriageAgent:
             "user_id": user_id,
             "source_type": result.get("source_type", ""),
             "timestamp": result.get("timestamp", ""),
-            # ── Scores (Hunter reads 'adjusted_score' as primary) ─────
+            # ── Scores (Hunter reads 'adjusted_score' or 'trigger_score') ──
             "adjusted_score": final_score,
+            "trigger_score": final_score,
             "combined_score": final_score,
             "lgbm_score": result.get("lgbm_score", 0.0),
             "ae_score": result.get("ae_score", 0.0),
@@ -747,7 +896,7 @@ class TriageAgent:
         return task
 
     def _shutdown(self):
-        """Graceful shutdown."""
+        """Graceful shutdown with final sync commit to preserve at-least-once."""
         logger.info("Shutting down triage agent...")
 
         if self._processor:
@@ -755,6 +904,11 @@ class TriageAgent:
         if self._producer:
             self._producer.flush(timeout=10)
         if self._consumer:
+            try:
+                self._consumer.commit(asynchronous=False)
+                logger.info("Final synchronous offset commit succeeded")
+            except Exception as e:
+                logger.warning("Final offset commit failed: %s", e)
             self._consumer.close()
 
         logger.info("Triage agent shutdown complete")

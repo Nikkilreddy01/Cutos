@@ -14,17 +14,16 @@
 #   6. Consumer batch-inserts to ClickHouse (native TCP, columnar)
 #   7. event_id generated in VRL (UUID v4) for CH ↔ AI linkage
 #
-# Delivery guarantees (tuned for throughput, v2.1):
-#   • acks=1 (leader-only confirmation — lower latency)
-#   • enable.idempotence=false (at-least-once; CH dedup via ReplacingMergeTree)
-#   • acknowledgements=false (skip per-event ack tracking in Vector)
-#   • linger.ms=5 (micro-batch for throughput without latency hit)
+# Delivery guarantees (tuned for reliability, v2.2):
+#   • acks=-1 (all replicas confirm — zero data loss)
+#   • enable.idempotence=true (exactly-once Kafka produce)
+#   • acknowledgements=true (end-to-end ack tracking in Vector)
+#   • linger.ms=100 (batch for throughput)
 #   • when_full=block (backpressure, never silently drop events)
 #   • 10 retries with exponential backoff (200ms → 10s cap)
 #   • Consumer: manual offset commit only after successful CH flush
 #   • Consumer: 5 retries on CH insert with reconnect + DLQ fallback
-#   NOTE: To restore exactly-once, set acks=-1, enable.idempotence=true,
-#         acknowledgements.enabled=true in sinks + global settings.
+#   NOTE: Currently set to exactly-once (acks=-1, idempotence=true).
 #
 # Transform chain (2 hops):
 #   Sources → mega_transform → route_by_type → Kafka sinks
@@ -40,10 +39,9 @@ log_schema:
   source_type_key: "source_type"
   timestamp_key: "timestamp"
 
-# OPT #4: Disabled end-to-end ack tracking — saves atomic refcount + hashmap
-# per event. Buffer backpressure (when_full: block) still prevents data loss.
+# End-to-end ack tracking enabled — ensures every event is confirmed by sinks.
 acknowledgements:
-  enabled: false
+  enabled: true
 
 # ── API / Health ─────────────────────────────────────────────────────────────
 
@@ -675,9 +673,9 @@ transforms:
         }
 
       } else {
-        # ── Raw log: drop DEBUG events ─────────────────────────────────
-        _lvl = if exists(.level) { to_string(.level) } else { "INFO" }
-        if _lvl == "DEBUG" { abort }
+        # ── Raw log: tag DEBUG events (never drop — zero data loss) ────
+        _lvl = if exists(.level) { to_string!(.level) } else { "INFO" }
+        _is_debug = (_lvl == "DEBUG")
         _src = if exists(.source) { to_string!(.source) } else { "vector" }
 
         # Preserve parsed IP before obj rebuild (extracted in Section B)
@@ -693,6 +691,7 @@ transforms:
           "clif_event_type": "raw",
           "timestamp": _ts,
           "level": _lvl,
+          "is_debug": _is_debug,
           "source": _src,
           "ip_address": _raw_ip,
           "message": _msg,
@@ -735,7 +734,7 @@ sinks:
     batch:
       max_bytes: 10485760
       max_events: 50000
-      timeout_secs: 0.1
+      timeout_secs: 1
     buffer:
       type: memory
       max_events: 100000
@@ -746,9 +745,9 @@ sinks:
       "message.send.max.retries": "10"
       "retry.backoff.ms": "200"
       "retry.backoff.max.ms": "10000"
-      "request.required.acks": "1"
-      "enable.idempotence": "false"
-      "linger.ms": "5"
+      "request.required.acks": "-1"
+      "enable.idempotence": "true"
+      "linger.ms": "100"
       "compression.type": "lz4"
 
   # ── Security Events → Redpanda (production path) ───────────────────────
@@ -764,7 +763,7 @@ sinks:
     batch:
       max_bytes: 10485760
       max_events: 50000
-      timeout_secs: 0.1
+      timeout_secs: 1
     buffer:
       type: memory
       max_events: 100000
@@ -775,9 +774,9 @@ sinks:
       "message.send.max.retries": "10"
       "retry.backoff.ms": "200"
       "retry.backoff.max.ms": "10000"
-      "request.required.acks": "1"
-      "enable.idempotence": "false"
-      "linger.ms": "5"
+      "request.required.acks": "-1"
+      "enable.idempotence": "true"
+      "linger.ms": "100"
       "compression.type": "lz4"
 
   # ── Process Events → Redpanda (production path) ────────────────────────
@@ -793,7 +792,7 @@ sinks:
     batch:
       max_bytes: 10485760
       max_events: 50000
-      timeout_secs: 0.1
+      timeout_secs: 1
     buffer:
       type: memory
       max_events: 100000
@@ -804,9 +803,9 @@ sinks:
       "message.send.max.retries": "10"
       "retry.backoff.ms": "200"
       "retry.backoff.max.ms": "10000"
-      "request.required.acks": "1"
-      "enable.idempotence": "false"
-      "linger.ms": "5"
+      "request.required.acks": "-1"
+      "enable.idempotence": "true"
+      "linger.ms": "100"
       "compression.type": "lz4"
 
   # ── Network Events → Redpanda (production path) ────────────────────────
@@ -822,7 +821,7 @@ sinks:
     batch:
       max_bytes: 10485760
       max_events: 50000
-      timeout_secs: 0.1
+      timeout_secs: 1
     buffer:
       type: memory
       max_events: 100000
@@ -833,9 +832,9 @@ sinks:
       "message.send.max.retries": "10"
       "retry.backoff.ms": "200"
       "retry.backoff.max.ms": "10000"
-      "request.required.acks": "1"
-      "enable.idempotence": "false"
-      "linger.ms": "5"
+      "request.required.acks": "-1"
+      "enable.idempotence": "true"
+      "linger.ms": "100"
       "compression.type": "lz4"
 
   # ── Vector Internal Metrics → Prometheus ─────────────────────────────────

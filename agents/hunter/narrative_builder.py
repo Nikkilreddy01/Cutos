@@ -113,7 +113,11 @@ def build_narrative(
     hostname = payload.get("hostname", "unknown")
     source_ip = payload.get("source_ip") or "n/a"
     user_id = payload.get("user_id") or "n/a"
-    trigger_score = float(payload.get("adjusted_score", 0.0))
+    trigger_score = float(
+        payload.get("adjusted_score")
+        or payload.get("trigger_score")
+        or 0.0
+    )
     message = payload.get("message", "")
     source_type = payload.get("source_type", "unknown")
 

@@ -22,6 +22,7 @@ Investigation flow per message:
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import logging
 import time
@@ -29,6 +30,8 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Dict, Optional
+
+import httpx
 
 import orjson  # type: ignore
 import clickhouse_connect  # type: ignore
@@ -132,6 +135,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     log.info("Hunter Agent starting up …")
     _stats["started_at"] = datetime.now(tz=timezone.utc).isoformat()
 
+    # H2: Explicit large thread-pool so run_in_executor calls don't starve
+    _executor = concurrent.futures.ThreadPoolExecutor(
+        max_workers=64, thread_name_prefix="hunter-io"
+    )
+    asyncio.get_running_loop().set_default_executor(_executor)
+    _state["executor"] = _executor
+    log.info("ThreadPoolExecutor(64) set as default executor")
+
+    # H4: Shared httpx.AsyncClient for LanceDB (connection pooling)
+    http_client = httpx.AsyncClient(
+        timeout=5.0,
+        limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+    )
+    _state["http_client"] = http_client
+
     # ClickHouse client (synchronous, blocking calls run in executor)
     ch = clickhouse_connect.get_client(
         host=CLICKHOUSE_HOST,
@@ -225,8 +243,21 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except asyncio.TimeoutError:
         log.warning("Consume loop did not finish within 30s, cancelling")
         consume_task.cancel()
+    try:
+        await consumer.commit()
+        log.info("Final offset commit succeeded")
+    except Exception as e:
+        log.warning("Final offset commit failed: %s", e)
     await consumer.stop()
     await producer.stop()
+    # Shutdown shared httpx client
+    http_client = _state.get("http_client")
+    if http_client:
+        await http_client.aclose()
+    # Shutdown thread pool
+    executor = _state.get("executor")
+    if executor:
+        executor.shutdown(wait=False)
     ch_pool.close_all()
     log.info("Hunter Agent stopped.")
 
@@ -267,15 +298,31 @@ async def stats() -> JSONResponse:
 # ---------------------------------------------------------------------------
 
 def _dedup_key(payload: Dict[str, Any]) -> tuple:
-    """Build dedup key from hostname + source_type."""
+    """Build dedup key from hostname + source_type + source_ip + user_id + mitre_tactic.
+
+    The key must be granular enough that distinct attack patterns on the
+    same host are investigated separately, while still coalescing true
+    duplicates (same host, same source, same attacker, same tactic).
+
+    v7.1: Added user_id to prevent collapsing events from different users
+    on the same host into one investigation.  Also hash the first 200
+    chars of the message into 64 buckets so events with different content
+    but identical metadata still get separate investigations.
+    """
+    msg = str(payload.get("message", ""))[:200]
+    msg_bucket = hash(msg) % 64 if msg else 0
     return (
         str(payload.get("hostname", "")),
         str(payload.get("source_type", "")),
+        str(payload.get("source_ip", "")),
+        str(payload.get("user_id", "")),
+        str(payload.get("mitre_tactic", "")),
+        msg_bucket,
     )
 
 
 def _is_duplicate(payload: Dict[str, Any]) -> bool:
-    """Check if this (hostname, source_type) was investigated recently."""
+    """Check if this (hostname, source_type, source_ip, mitre_tactic) was investigated recently."""
     if DEDUP_WINDOW_SEC <= 0:
         return False
     key = _dedup_key(payload)
@@ -285,7 +332,7 @@ def _is_duplicate(payload: Dict[str, Any]) -> bool:
         return True
     _dedup_cache[key] = now
     # Evict stale entries periodically (keep cache bounded)
-    if len(_dedup_cache) > 10_000:
+    if len(_dedup_cache) > 50_000:
         cutoff = now - DEDUP_WINDOW_SEC
         stale = [k for k, v in _dedup_cache.items() if v < cutoff]
         for k in stale:
@@ -298,7 +345,6 @@ async def _guarded_process(payload: Dict[str, Any]) -> None:
     async with _sem:
         try:
             await _process_message(payload)
-            _stats["messages_processed"] += 1
         except Exception as exc:  # noqa: BLE001
             _stats["errors"] += 1
             log.error("Error processing message: %s", exc, exc_info=True)
@@ -361,7 +407,13 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     # Triage publishes asdict(TriageResult) — the primary key is event_id.
     # We surface it as alert_id to match the consumer's hunter_investigations schema.
     alert_id = str(payload.get("event_id") or str(uuid.uuid4()))
-    adjusted_score = float(payload.get("adjusted_score", 0.0))
+    # Support both field names: v7 _build_hunter_task uses "adjusted_score",
+    # legacy/alternate code uses "trigger_score".
+    adjusted_score = float(
+        payload.get("adjusted_score")
+        or payload.get("trigger_score")
+        or 0.0
+    )
     started_at = datetime.now(tz=timezone.utc).isoformat()
 
     # -----------------------------------------------------------------------
@@ -372,6 +424,7 @@ async def _process_message(payload: Dict[str, Any]) -> None:
         log.debug("Skipped alert_id=%s score=%.3f < gate=%.3f", alert_id, adjusted_score, HUNTER_SCORE_GATE)
         return
 
+    _stats["messages_processed"] += 1
     log.info("Investigating alert_id=%s score=%.3f", alert_id, adjusted_score)
 
     sigma: SigmaEngine = _state["sigma"]
@@ -380,6 +433,7 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     fusion: FusionEngine = _state["fusion"]
     writer: OutputWriter = _state["output_writer"]
     pool: CHPool = _state["ch_pool"]
+    http_client: httpx.AsyncClient = _state["http_client"]
 
     # -----------------------------------------------------------------------
     # Borrow CH clients from pool (returned in finally block)
@@ -409,7 +463,7 @@ async def _process_message(payload: Dict[str, Any]) -> None:
             spc.evaluate(payload),
             graph_builder.run(payload, ch_graph),
             temporal_correlator.run(payload, ch_temporal),
-            similarity_searcher.run(payload, LANCEDB_URL),
+            similarity_searcher.run(payload, LANCEDB_URL, http_client=http_client),
         )
 
         # Unpack sigma return (hits, count, max_sev)
@@ -573,7 +627,9 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     # Publish + training write
     # -----------------------------------------------------------------------
     await writer.publish_verdict(TOPIC_HUNTER_RESULTS, verdict)
-    writer.write_training_data(verdict)
+    # H1: Run blocking CH INSERT in executor instead of blocking the event loop
+    loop = asyncio.get_running_loop()
+    await loop.run_in_executor(None, writer.write_training_data, verdict)
 
     # Ensure fast-path task completed cleanly
     if fast_path_task is not None:
@@ -604,7 +660,11 @@ async def _publish_fast_path_verdict(
         hostname=str(payload.get("hostname", "")),
         source_ip=str(payload.get("source_ip", "")),
         user_id=str(payload.get("user_id", "")),
-        trigger_score=float(payload.get("adjusted_score", 0.0)),
+        trigger_score=float(
+            payload.get("adjusted_score")
+            or payload.get("trigger_score")
+            or 0.0
+        ),
         severity="critical",
         finding_type="CONFIRMED_ATTACK",
         summary=(

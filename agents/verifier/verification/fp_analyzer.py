@@ -101,7 +101,7 @@ async def analyze(
         log.error("Feedback query failed: %s", exc)
 
     # --- LanceDB similarity search (optional) ----------------------------
-    result.similar_attack_count = _lancedb_search(
+    result.similar_attack_count = await _lancedb_search(
         payload, lancedb_url, lancedb_timeout, similarity_threshold
     )
 
@@ -122,7 +122,7 @@ async def analyze(
     return result
 
 
-def _lancedb_search(
+async def _lancedb_search(
     payload: dict,
     lancedb_url: str,
     timeout: float,
@@ -142,8 +142,8 @@ def _lancedb_search(
         if not query_text:
             return 0
 
-        with httpx.Client(timeout=timeout) as client:
-            resp = client.post(
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(
                 f"{lancedb_url}/search",
                 json={"query": query_text, "limit": 10, "table": "attack_embeddings"},
             )

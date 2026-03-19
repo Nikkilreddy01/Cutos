@@ -44,8 +44,8 @@ KAFKA_MAX_POLL_RECORDS: int = _int("KAFKA_MAX_POLL_RECORDS", 100)
 # ---------------------------------------------------------------------------
 # Max concurrent investigations (semaphore-bounded)
 HUNTER_CONCURRENCY: int = _int("HUNTER_CONCURRENCY", 8)
-# Dedup window: skip same (hostname, source_type) within this many seconds
-DEDUP_WINDOW_SEC: int = _int("DEDUP_WINDOW_SEC", 300)
+# Dedup window: skip same (hostname, source_type, source_ip, mitre_tactic) within this many seconds
+DEDUP_WINDOW_SEC: int = _int("DEDUP_WINDOW_SEC", 60)
 
 # ---------------------------------------------------------------------------
 # ClickHouse

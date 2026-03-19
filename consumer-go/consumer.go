@@ -120,7 +120,7 @@ func bufferDLQEvent(
 		sourceTopic,      // source_topic
 		errMsg,           // error_message
 		payload,          // raw_payload
-		int64(0),         // retry_count
+		uint8(0),         // retry_count
 	}
 	buf.Append(row)
 }
@@ -338,6 +338,7 @@ func RunConsumer(ctx context.Context, cfg *Config, pool *WriterPool) error {
 			if totalBuffered.Load() >= int64(cfg.BatchSize) {
 				doFlushAndCommit("size")
 			}
+			time.Sleep(100 * time.Millisecond) // idle backoff — prevent busy-wait spin
 			continue
 		}
 

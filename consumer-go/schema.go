@@ -29,6 +29,7 @@ var topicTableMap = map[string]string{
 	"hunter-results":   "hunter_investigations",
 	"verifier-results": "verifier_results",
 	"feedback-labels":  "feedback_labels",
+	"dead-letter":      "dead_letter_events",
 }
 
 // inputTables get a deterministic event_id injected from Kafka coordinates
@@ -55,7 +56,7 @@ var tableMeta = map[string]*TableMeta{
 	"hunter_investigations": {Columns: hunterInvestigationsCols, Builder: buildHunterInvestigationRow},
 	"verifier_results":      {Columns: verifierResultsCols, Builder: buildVerifierResultRow},
 	"feedback_labels":       {Columns: feedbackLabelsCols, Builder: buildFeedbackLabelRow},
-	"dead_letter_events":    {Columns: deadLetterCols, Builder: nil},
+	"dead_letter_events":    {Columns: deadLetterCols, Builder: buildDeadLetterRow},
 }
 
 // ── Column lists ───────────────────────────────────────────────────────────
@@ -319,6 +320,17 @@ func buildFeedbackLabelRow(v *fastjson.Value) []any {
 		safeFloat(v, "original_lgbm", 0.0),       // original_lgbm
 		safeFloat(v, "original_eif", 0.0),        // original_eif
 		safeFloat(v, "original_arf", 0.0),        // original_arf
+	}
+}
+
+func buildDeadLetterRow(v *fastjson.Value) []any {
+	return []any{
+		parseTimestamp(v, "timestamp"),          // timestamp
+		safeStr(v, "reason", "unknown"),         // failed_stage
+		safeStr(v, "source_topic", ""),          // source_topic
+		safeStr(v, "reason", "unknown"),         // error_message
+		safeStr(v, "payload_b64", ""),           // raw_payload
+		uint8(0),                                // retry_count
 	}
 }
 

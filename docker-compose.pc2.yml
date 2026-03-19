@@ -103,7 +103,7 @@ x-triage-env: &triage-env
   DISAGREEMENT_THRESHOLD: "0.50"
   DISAGREEMENT_ESCALATION_FLOOR: "0.75"
   # ── v7 Operational
-  BATCH_SIZE: "2000"
+  BATCH_SIZE: "5000"
   BATCH_TIMEOUT_MS: "500"
   INFERENCE_WORKERS: "4"
   # ── EWMA rate tracking (replaces fixed connection windows)
@@ -176,7 +176,7 @@ x-hunter-env: &hunter-env
   TOPIC_HUNTER_RESULTS: "hunter-results"
   TOPIC_DEAD_LETTER: "dead-letter"
   KAFKA_AUTO_OFFSET_RESET: "earliest"
-  KAFKA_MAX_POLL_RECORDS: "100"
+  KAFKA_MAX_POLL_RECORDS: "500"
   # ── ClickHouse (HTTP protocol, port 8123 — used by clickhouse-connect)
   CLICKHOUSE_HOST: ${DATA_IP}
   CLICKHOUSE_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
@@ -192,8 +192,8 @@ x-hunter-env: &hunter-env
   HUNTER_PORT: "8400"
   HUNTER_SCORE_GATE: "0.65"
   INVESTIGATION_WINDOW_MIN: "15"
-  HUNTER_CONCURRENCY: "12"
-  DEDUP_WINDOW_SEC: "300"
+  HUNTER_CONCURRENCY: "20"
+  DEDUP_WINDOW_SEC: "10"
   BATCH_SIZE: "100"
   # ── Sigma rules
   SIGMA_RULES_DIR: "/app/sigma/rules"
@@ -248,6 +248,7 @@ services:
     build:
       context: ./agents/triage
       dockerfile: Dockerfile
+    image: clif-triage-agent:latest
     <<: *pc1-hosts
     environment:
       <<: *triage-env
@@ -267,9 +268,7 @@ services:
   clif-triage-agent-2:
     container_name: clif-triage-agent-2
     hostname: clif-triage-agent-2
-    build:
-      context: ./agents/triage
-      dockerfile: Dockerfile
+    image: clif-triage-agent:latest
     <<: *pc1-hosts
     environment:
       <<: *triage-env
@@ -289,9 +288,7 @@ services:
   clif-triage-agent-3:
     container_name: clif-triage-agent-3
     hostname: clif-triage-agent-3
-    build:
-      context: ./agents/triage
-      dockerfile: Dockerfile
+    image: clif-triage-agent:latest
     <<: *pc1-hosts
     environment:
       <<: *triage-env
@@ -311,9 +308,7 @@ services:
   clif-triage-agent-4:
     container_name: clif-triage-agent-4
     hostname: clif-triage-agent-4
-    build:
-      context: ./agents/triage
-      dockerfile: Dockerfile
+    image: clif-triage-agent:latest
     <<: *pc1-hosts
     environment:
       <<: *triage-env
@@ -344,6 +339,7 @@ services:
     build:
       context: ./agents/hunter
       dockerfile: Dockerfile
+    image: clif-hunter-agent:latest
     <<: *pc1-hosts
     depends_on:
       lancedb:
@@ -373,9 +369,7 @@ services:
   clif-hunter-agent-2:
     container_name: clif-hunter-agent-2
     hostname: clif-hunter-agent-2
-    build:
-      context: ./agents/hunter
-      dockerfile: Dockerfile
+    image: clif-hunter-agent:latest
     <<: *pc1-hosts
     depends_on:
       lancedb:
@@ -427,7 +421,8 @@ services:
       TOPIC_OUTPUT: "verifier-results"
       TOPIC_DEAD_LETTER: "dead-letter"
       KAFKA_AUTO_OFFSET_RESET: "earliest"
-      KAFKA_MAX_POLL_RECORDS: "5"
+      KAFKA_MAX_POLL_RECORDS: "50"
+      VERIFIER_CONCURRENCY: "8"
       # ── HMAC inter-agent message integrity
       CLIF_HMAC_KEY: ${CLIF_HMAC_KEY:-clif-default-hmac-key-change-me}
       REQUIRE_HMAC: "false"
@@ -464,11 +459,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '1.0'
-          memory: 512M
+          cpus: '2.0'
+          memory: 1024M
         reservations:
-          cpus: '0.25'
-          memory: 128M
+          cpus: '0.5'
+          memory: 256M
 
   # =========================================================================
   # XAI Backend Service — Perturbation-SHAP Explainability API (v7)

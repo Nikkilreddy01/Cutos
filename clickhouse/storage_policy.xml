@@ -10,16 +10,11 @@
                 <path>/var/lib/clickhouse/warm/</path>
                 <keep_free_space_bytes>536870912</keep_free_space_bytes>
             </warm_disk>
-            <!-- S3-compatible cold storage (MinIO) -->
-            <s3_cold>
-                <type>s3</type>
-                <endpoint>http://minio1:9000/clif-cold-logs/clickhouse/</endpoint>
-                <access_key_id from_env="MINIO_ROOT_USER"/>
-                <secret_access_key from_env="MINIO_ROOT_PASSWORD"/>
-                <use_environment_credentials>false</use_environment_credentials>
-                <metadata_path>/var/lib/clickhouse/disks/s3_cold/</metadata_path>
-                <skip_access_check>1</skip_access_check>
-            </s3_cold>
+            <!-- Local cold disk (replaces MinIO S3 for demo) -->
+            <cold_disk>
+                <path>/var/lib/clickhouse/cold/</path>
+                <keep_free_space_bytes>536870912</keep_free_space_bytes>
+            </cold_disk>
         </disks>
 
         <policies>
@@ -33,7 +28,7 @@
                         <disk>warm_disk</disk>
                     </warm>
                     <cold>
-                        <disk>s3_cold</disk>
+                        <disk>cold_disk</disk>
                     </cold>
                 </volumes>
                 <move_factor>0.1</move_factor>

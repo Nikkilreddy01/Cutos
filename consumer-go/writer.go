@@ -56,8 +56,9 @@ func (w *ClickHouseWriter) connect() error {
 				Method: clickhouse.CompressionLZ4,
 			},
 			Settings: clickhouse.Settings{
-				"max_insert_threads":                  4,
+				"max_insert_threads":              4,
 				"max_partitions_per_insert_block": 1000,
+				"insert_deduplicate":              0,
 			},
 		})
 		if err != nil {
@@ -240,6 +241,13 @@ func (tb *TableBuffer) Len() int {
 	return n
 }
 
+// Restore prepends rows back into the buffer (used on flush failure).
+func (tb *TableBuffer) Restore(rows [][]any) {
+	tb.mu.Lock()
+	tb.rows = append(rows, tb.rows...)
+	tb.mu.Unlock()
+}
+
 // ── FlushResult — outcome of a single table flush ──────────────────────────
 
 type FlushResult struct {
@@ -304,9 +312,17 @@ func FlushAllParallel(
 		close(results)
 	}()
 
+	// Collect results; re-buffer any failed jobs so data is not lost.
+	jobByTable := make(map[string]flushJob, len(jobs))
+	for _, j := range jobs {
+		jobByTable[j.table] = j
+	}
 	for r := range results {
 		if r.Err != nil {
-			slog.Error("Flush failed", "table", r.Table, "rows", r.Rows, "err", r.Err)
+			slog.Error("Flush failed — re-buffering rows", "table", r.Table, "rows", len(jobByTable[r.Table].rows), "err", r.Err)
+			if buf, ok := buffers[r.Table]; ok {
+				buf.Restore(jobByTable[r.Table].rows)
+			}
 			allOK = false
 		} else {
 			totalRows += r.Rows

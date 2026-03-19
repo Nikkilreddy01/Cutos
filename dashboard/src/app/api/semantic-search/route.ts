@@ -63,19 +63,36 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const res = await fetch(`${LANCEDB_URL}/search`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(10_000),
-    });
+    // Normalize: the search page sends { query, limit } but LanceDB expects GET ?q=...
+    const q = typeof body.query === "string" ? body.query : (typeof body.q === "string" ? body.q : "");
+    const table = typeof body.table === "string" ? body.table : "log_embeddings";
+    const limit = body.limit || 20;
 
-    if (!res.ok) {
-      const text = await res.text();
-      return NextResponse.json({ error: text }, { status: res.status });
+    if (!q) {
+      return NextResponse.json({ error: "Missing search query" }, { status: 400 });
     }
 
-    return NextResponse.json(await res.json());
+    const params = new URLSearchParams({ q, table, limit: String(limit) });
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch(`${LANCEDB_URL}/search?${params}`, {
+          signal: AbortSignal.timeout(15_000),
+        });
+
+        if (!res.ok) {
+          const text = await res.text();
+          return NextResponse.json({ error: text }, { status: res.status });
+        }
+
+        return NextResponse.json(await res.json());
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) await new Promise((r) => setTimeout(r, 800));
+      }
+    }
+    const errMsg = lastErr instanceof Error ? lastErr.message : "unknown";
+    return NextResponse.json({ error: `Semantic search service unavailable: ${errMsg}` }, { status: 503 });
   } catch (err) {
     log.error("Semantic search POST error", { error: err instanceof Error ? err.message : "unknown", component: "api/semantic-search" });
     return NextResponse.json({ error: "Semantic search service unavailable" }, { status: 503 });

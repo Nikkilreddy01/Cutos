@@ -1,15 +1,15 @@
 """
-CLIF Triage Agent v7 — Async SHAP Feature Attribution
+CLIF Triage Agent v8 — Async SHAP Feature Attribution
 ========================================================
 Perturbation-based feature attribution for escalated events.
 
-v7 changes:
+v8 changes:
   - Async queue: SHAP runs in a background thread, does NOT block
     the main scoring pipeline. Results are delivered asynchronously
     to the output topic.
-  - 32-feature vector support
+  - 60-feature vector support (7 layers)
   - Batch perturbation: perturbs all features at once using a
-    single (F+1, 32) matrix instead of F sequential calls.
+    single (F+1, 60) matrix instead of F sequential calls.
   - Configurable queue depth and batch size
 """
 
@@ -34,7 +34,7 @@ class FeatureAttributor:
     """
     Perturbation-based feature attribution for the LightGBM ONNX model.
 
-    For each escalated event, creates a (F+1, 32) perturbation matrix:
+    For each escalated event, creates a (F+1, 60) perturbation matrix:
       Row 0: original event
       Row i: event with feature i zeroed out
 
@@ -49,15 +49,15 @@ class FeatureAttributor:
         Compute feature attributions for a single event.
 
         Args:
-            X_single: shape (1, 32) float32
+            X_single: shape (1, 60) float32
 
         Returns:
             (shap_top_features_json, shap_summary_text)
         """
         try:
-            # Build perturbation matrix: (33, 32)
+            # Build perturbation matrix: (61, 60)
             n_feat = X_single.shape[1]
-            perturb = np.tile(X_single, (n_feat + 1, 1))  # (33, 32)
+            perturb = np.tile(X_single, (n_feat + 1, 1))  # (61, 60)
             for i in range(n_feat):
                 perturb[i + 1, i] = 0.0
 

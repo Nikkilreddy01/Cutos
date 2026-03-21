@@ -1,8 +1,9 @@
 # =============================================================================
-# CLIF Triage Agent v7 — Production Dockerfile
+# CLIF Triage Agent v8 — Production Dockerfile
 # =============================================================================
-# 2-model ML ensemble (LightGBM ONNX + Autoencoder ONNX) with EWMA rate
-# tracking, kill-chain state machine, and parallel feature extraction.
+# 2-model ML ensemble (LightGBM ONNX + Autoencoder ONNX) with 60-feature
+# stateless extraction, EWMA rate tracking, kill-chain state machine,
+# and parallel feature extraction.
 #
 # Input:  raw-logs, security-events, process-events, network-events (Kafka)
 # Output: triage-scores, anomaly-alerts, hunter-tasks (Kafka)
@@ -30,7 +31,6 @@ RUN pip install --no-cache-dir -r requirements.txt && \
 
 # Copy application code
 COPY config.py .
-COPY drain3_miner.py .
 COPY ewma_tracker.py .
 COPY kill_chain.py .
 COPY feature_extractor.py .
@@ -38,19 +38,15 @@ COPY model_ensemble.py .
 COPY score_fusion.py .
 COPY shap_explainer.py .
 COPY app.py .
-COPY drain3.ini .
-
-# Pre-seeded Drain3 templates (optional, for cold-start)
-COPY drain3_state.bi[n] ./
 
 # Models are mounted as a read-only volume at /models
 # (see docker-compose.pc2.yml: ./agents/triage/models:/models:ro)
 # Expected files:
-#   /models/lgbm_v7.onnx
-#   /models/autoencoder_v7.onnx
-#   /models/ae_calibration_v7.json
-#   /models/feature_scaler_v7.json
-#   /models/manifest_v7.json
+#   /models/lgbm_v8.onnx
+#   /models/autoencoder_v8.onnx
+#   /models/ae_calibration_v8.json
+#   /models/feature_scaler_v8.json
+#   /models/manifest_v8.json
 
 EXPOSE 8300
 

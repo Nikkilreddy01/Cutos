@@ -1,5 +1,5 @@
 """
-CLIF Triage Agent v7 — EWMA Rate Tracker
+CLIF Triage Agent v8 — EWMA Rate Tracker
 ============================================
 Per-entity exponentially weighted moving average rate tracking.
 

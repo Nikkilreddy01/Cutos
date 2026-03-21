@@ -1,5 +1,5 @@
 """
-CLIF XAI Backend Service (port 8200) — v7
+CLIF XAI Backend Service (port 8200) — v8
 ==========================================
 FastAPI service providing perturbation-based explanations for the dashboard.
 
@@ -32,92 +32,127 @@ logger = logging.getLogger("clif.xai")
 # ── Configuration ────────────────────────────────────────────────────────────
 
 MODEL_DIR = os.getenv("MODEL_DIR", "/models")
-MODEL_LGBM_PATH = os.getenv("MODEL_LGBM_PATH", f"{MODEL_DIR}/lgbm_v7.onnx")
-FEATURE_SCALER_PATH = os.getenv("FEATURE_SCALER_PATH", f"{MODEL_DIR}/feature_scaler_v7.json")
-MANIFEST_PATH = os.getenv("MANIFEST_PATH", f"{MODEL_DIR}/manifest_v7.json")
-LGBM_TXT_PATH = os.getenv("LGBM_TXT_PATH", f"{MODEL_DIR}/lgbm_v7.txt")
+MODEL_LGBM_PATH = os.getenv("MODEL_LGBM_PATH", f"{MODEL_DIR}/lgbm_v8.onnx")
+FEATURE_SCALER_PATH = os.getenv("FEATURE_SCALER_PATH", f"{MODEL_DIR}/feature_scaler_v8.json")
+MANIFEST_PATH = os.getenv("MANIFEST_PATH", f"{MODEL_DIR}/manifest_v8.json")
+LGBM_TXT_PATH = os.getenv("LGBM_TXT_PATH", f"{MODEL_DIR}/lgbm_v8.txt")
 TOP_K = int(os.getenv("SHAP_TOP_K", "10"))
 HOST = os.getenv("XAI_HOST", "0.0.0.0")
 PORT = int(os.getenv("XAI_PORT", "8200"))
 
-# ── v7 32-feature display names ─────────────────────────────────────────────
+# ── v8 60-feature display names (7 layers) ──────────────────────────────────
 
 DISPLAY_NAMES = {
-    # Track A — Universal (12)
-    "hour_of_day": "Hour of Day",
-    "day_of_week": "Day of Week",
+    # Shared Core (9)
+    "hour_sin": "Hour (sin)",
+    "hour_cos": "Hour (cos)",
+    "dow_sin": "Day of Week (sin)",
+    "dow_cos": "Day of Week (cos)",
     "is_off_hours": "Off-Hours Flag",
+    "log_type": "Log Type",
     "severity_numeric": "Severity Level",
-    "event_id_risk_score": "Event ID Risk Score",
-    "action_type": "Action Type",
-    "is_admin_action": "Admin Action",
-    "has_known_ioc": "Known IOC Match",
-    "entity_event_rate": "Entity Event Rate",
-    "entity_error_rate": "Entity Error Rate",
-    "entity_unique_actions": "Unique Actions",
-    "source_novelty": "Source Novelty",
-    # Track B — Network (8)
-    "dst_port": "Destination Port",
-    "protocol_numeric": "Protocol",
-    "byte_ratio": "Byte Ratio",
-    "total_bytes_log": "Total Bytes (log)",
-    "conn_rate_fast": "Conn Rate (fast)",
-    "conn_rate_slow": "Conn Rate (slow)",
-    "rate_acceleration": "Rate Acceleration",
-    "port_entropy": "Port Entropy",
-    # Track C — Text (6)
-    "message_entropy": "Message Entropy",
     "message_length_log": "Message Length (log)",
-    "numeric_ratio": "Numeric Ratio",
-    "special_char_ratio": "Special Char Ratio",
-    "keyword_threat_score": "Threat Keyword Score",
-    "template_novelty": "Template Novelty",
-    # Track D — Behavioral (6)
-    "host_score_baseline_z": "Host Baseline Z-Score",
-    "user_score_baseline_z": "User Baseline Z-Score",
-    "kill_chain_stage": "Kill Chain Stage",
-    "kill_chain_velocity": "Kill Chain Velocity",
-    "cross_host_correlation": "Cross-Host Correlation",
-    "dns_query_entropy": "DNS Query Entropy",
+    "message_entropy": "Message Entropy",
+    # Network (15)
+    "dst_port_bin": "Destination Port Bin",
+    "protocol_numeric": "Protocol",
+    "total_bytes_log": "Total Bytes (log)",
+    "byte_ratio": "Byte Ratio",
+    "total_packets_log": "Total Packets (log)",
+    "packet_ratio": "Packet Ratio",
+    "flow_duration_log": "Flow Duration (log)",
+    "avg_pkt_size": "Avg Packet Size",
+    "pkt_size_variance": "Packet Size Variance",
+    "iat_mean": "Inter-Arrival Time Mean",
+    "iat_stddev": "Inter-Arrival Time Stddev",
+    "tcp_syn_flag": "TCP SYN Flag",
+    "tcp_rst_flag": "TCP RST Flag",
+    "tcp_fin_flag": "TCP FIN Flag",
+    "retransmit_ratio": "Retransmit Ratio",
+    # Auth (8)
+    "auth_type_encoded": "Auth Type",
+    "status_is_fail": "Auth Failure",
+    "is_admin": "Admin Account",
+    "src_dst_match": "Source-Dest Match",
+    "is_remote": "Remote Login",
+    "fail_rate": "Failure Rate",
+    "unique_targets": "Unique Targets",
+    "event_frequency": "Event Frequency",
+    # DNS (8)
+    "domain_length": "Domain Length",
+    "domain_entropy": "Domain Entropy",
+    "subdomain_depth": "Subdomain Depth",
+    "digit_ratio": "Digit Ratio",
+    "max_consonant_run": "Max Consonant Run",
+    "bigram_frequency": "Bigram Frequency",
+    "has_hex_pattern": "Has Hex Pattern",
+    "tld_risk": "TLD Risk Score",
+    # Web (7)
+    "url_length": "URL Length",
+    "url_entropy": "URL Entropy",
+    "query_param_count": "Query Param Count",
+    "has_sql_pattern": "SQL Injection Pattern",
+    "has_xss_pattern": "XSS Pattern",
+    "has_traversal": "Path Traversal",
+    "http_method": "HTTP Method",
+    # Email (7)
+    "subject_length": "Subject Length",
+    "body_length_log": "Body Length (log)",
+    "subject_entropy": "Subject Entropy",
+    "url_count": "URL Count",
+    "caps_ratio": "Caps Ratio",
+    "has_urgency": "Urgency Keywords",
+    "has_financial": "Financial Keywords",
+    # Cloud (6)
+    "event_name_encoded": "Cloud Event Name",
+    "is_sensitive_service": "Sensitive Service",
+    "is_read_only": "Read-Only Action",
+    "has_error": "Has Error",
+    "identity_type_encoded": "Identity Type",
+    "is_root": "Root Account",
 }
 
 FEATURE_CATEGORIES = {
-    # Track A
-    "hour_of_day": "temporal",
-    "day_of_week": "temporal",
+    # Shared Core
+    "hour_sin": "temporal", "hour_cos": "temporal",
+    "dow_sin": "temporal", "dow_cos": "temporal",
     "is_off_hours": "temporal",
+    "log_type": "metadata",
     "severity_numeric": "metadata",
-    "event_id_risk_score": "risk",
-    "action_type": "metadata",
-    "is_admin_action": "identity",
-    "has_known_ioc": "threat_intel",
-    "entity_event_rate": "frequency",
-    "entity_error_rate": "frequency",
-    "entity_unique_actions": "behavior",
-    "source_novelty": "behavior",
-    # Track B
-    "dst_port": "network",
-    "protocol_numeric": "network",
-    "byte_ratio": "traffic",
-    "total_bytes_log": "traffic",
-    "conn_rate_fast": "frequency",
-    "conn_rate_slow": "frequency",
-    "rate_acceleration": "frequency",
-    "port_entropy": "network",
-    # Track C
-    "message_entropy": "text",
-    "message_length_log": "text",
-    "numeric_ratio": "text",
-    "special_char_ratio": "text",
-    "keyword_threat_score": "threat_intel",
-    "template_novelty": "text",
-    # Track D
-    "host_score_baseline_z": "baseline",
-    "user_score_baseline_z": "baseline",
-    "kill_chain_stage": "kill_chain",
-    "kill_chain_velocity": "kill_chain",
-    "cross_host_correlation": "correlation",
-    "dns_query_entropy": "network",
+    "message_length_log": "text", "message_entropy": "text",
+    # Network
+    "dst_port_bin": "network", "protocol_numeric": "network",
+    "total_bytes_log": "traffic", "byte_ratio": "traffic",
+    "total_packets_log": "traffic", "packet_ratio": "traffic",
+    "flow_duration_log": "traffic",
+    "avg_pkt_size": "traffic", "pkt_size_variance": "traffic",
+    "iat_mean": "traffic", "iat_stddev": "traffic",
+    "tcp_syn_flag": "network", "tcp_rst_flag": "network",
+    "tcp_fin_flag": "network", "retransmit_ratio": "network",
+    # Auth
+    "auth_type_encoded": "identity", "status_is_fail": "identity",
+    "is_admin": "identity", "src_dst_match": "identity",
+    "is_remote": "identity", "fail_rate": "frequency",
+    "unique_targets": "behavior", "event_frequency": "frequency",
+    # DNS
+    "domain_length": "dns", "domain_entropy": "dns",
+    "subdomain_depth": "dns", "digit_ratio": "dns",
+    "max_consonant_run": "dns", "bigram_frequency": "dns",
+    "has_hex_pattern": "dns", "tld_risk": "dns",
+    # Web
+    "url_length": "web", "url_entropy": "web",
+    "query_param_count": "web",
+    "has_sql_pattern": "threat_intel", "has_xss_pattern": "threat_intel",
+    "has_traversal": "threat_intel", "http_method": "web",
+    # Email
+    "subject_length": "email", "body_length_log": "email",
+    "subject_entropy": "email", "url_count": "email",
+    "caps_ratio": "email",
+    "has_urgency": "threat_intel", "has_financial": "threat_intel",
+    # Cloud
+    "event_name_encoded": "cloud", "is_sensitive_service": "cloud",
+    "is_read_only": "cloud", "has_error": "cloud",
+    "identity_type_encoded": "cloud", "is_root": "cloud",
 }
 
 # ── Global state ─────────────────────────────────────────────────────────────
@@ -139,7 +174,7 @@ def _load_models() -> None:
 
     import onnxruntime as ort
 
-    # Feature columns — load from v7 scaler JSON or fallback to defaults
+    # Feature columns — load from v8 scaler JSON or fallback to defaults
     fs_path = Path(FEATURE_SCALER_PATH)
     if fs_path.exists():
         with open(fs_path) as f:
@@ -147,7 +182,7 @@ def _load_models() -> None:
         _feature_cols = scaler_data.get("feature_names", list(DISPLAY_NAMES.keys()))
         logger.info("Feature columns loaded from scaler: %d", len(_feature_cols))
     else:
-        logger.warning("feature_scaler not found — using hardcoded v7 defaults")
+        logger.warning("feature_scaler not found — using hardcoded v8 defaults")
         _feature_cols = list(DISPLAY_NAMES.keys())
 
     # Manifest

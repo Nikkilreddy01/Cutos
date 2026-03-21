@@ -8,7 +8,7 @@ import { cached } from "@/lib/cache";
  * Returns the two most discriminative score dimensions (lgbm_score vs autoencoder score)
  * with combined_score as the color axis for recent events.
  * The threshold line separates discard/monitor/escalate zones.
- * Note: eif_score column stores the Autoencoder score in Triage Agent v7.
+ * Note: eif_score column stores the Autoencoder score in Triage Agent v8.
  */
 export async function GET() {
   try {

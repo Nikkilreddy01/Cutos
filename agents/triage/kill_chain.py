@@ -1,5 +1,5 @@
 """
-CLIF Triage Agent v7 — Kill-Chain State Machine
+CLIF Triage Agent v8 — Kill-Chain State Machine
 ===================================================
 Per-host attack stage progression tracking with decay.
 

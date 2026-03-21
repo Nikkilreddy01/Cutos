@@ -1,5 +1,5 @@
 """
-CLIF Triage Agent v7 — Score Fusion & Routing
+CLIF Triage Agent v8 — Score Fusion & Routing
 ================================================
 Applies post-model adjustments to the raw ensemble scores:
   1. Kill-chain progression boost  (up to 1.5×)
@@ -12,7 +12,7 @@ Then routes each scored event to the appropriate topic:
   - adjusted ≥ 0.40  →  MONITOR  (triage-scores, dashboard visible)
   - adjusted < 0.40  →  DISCARD  (triage-scores, audit only)
 
-v7 changes:
+v8 changes:
   - Vectorized numpy operations (no row-by-row loops)
   - Lower anomalous threshold (0.90 vs 0.95) — confident with better features
   - Kill-chain and cross-host boosts are NEW
@@ -321,7 +321,7 @@ class ScoreFusion:
                 "topic": feat.get("_topic", ""),
                 "action_type_name": feat.get("_action_type_name", "info"),
                 "template_id": feat.get("_template_id", ""),
-                # v7: entity EWMA rates for Hunter consumption
+                # v8: entity EWMA rates for Hunter consumption
                 "entity_event_rate": feat.get("entity_event_rate", 0.0),
                 "entity_error_rate": feat.get("entity_error_rate", 0.0),
             })

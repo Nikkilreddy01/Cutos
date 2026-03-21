@@ -1,26 +1,27 @@
 # CLIF v8 Dataset Download & Preparation Guide
 
 > **Goal**: Genuine, labeled datasets for all 10 log types before designing features.
-> **Last audit**: March 20, 2026 — all files verified for authenticity. Corrupted/preprocessed files deleted.
+> **Last updated**: Session 5 — All downloads complete. DoH, CIC-IDS-2017, Email, CREMEv2 datasets organized.
 
 ---
 
-## SUMMARY TABLE (POST-AUDIT)
+## SUMMARY TABLE (FINAL STATUS)
 
-| # | Log Type | Have (Genuine) | Deleted (Bad) | Action Needed | Priority |
-|---|----------|---------------|---------------|---------------|----------|
-| 1 | Syslog | SSH.log (655K), Loghub Linux/OpenSSH | `lanl_auth_training.csv` (preprocessed) | **Download LANL auth.txt.gz** | HIGH |
-| 2 | Windows Event | OTRF (577MB) + 2 EVTX (40MB) + attack CSV | — | Extract zips + parse EVTX | MEDIUM |
-| 3 | Firewall | UNSW-NB15_1.csv (700K rows) ✅ | — | Add header row + strip BOM | LOW |
-| 4 | Active Directory | redteam.txt (749 lines) only | `lanl_auth_ad_training.csv` (preprocessed) | **Download LANL auth.txt.gz** (shared w/ syslog) | HIGH |
-| 5 | DNS | DGA (160K) + CIC-Bell exfil (1M+) | 4 corrupted WHOIS CSVs (273MB) | **Download WHOIS dataset properly** | MEDIUM |
-| 6 | Cloud AWS | nineteenFeaturesDf.csv (1.9M, unlabeled) + Stratus patterns | `dec12_18features.csv` (truncated) | **Download labeled cloud dataset** | **CRITICAL** |
-| 7 | Kubernetes | EMPTY (0 files) | All synthetic (prev deleted) | **Download real K8s audit logs** | **CRITICAL** |
-| 8 | Web Server | goodqueries.txt (1.29M) + badqueries.txt (48K) + Apache logs | `csic_database.csv` (re-saved w/ wrong labels) | **Re-download CSIC 2010 original** | HIGH |
-| 9 | NetFlow | NF-UNSW-NB15-v3.csv (2.37M rows) ✅ | — | Already sufficient | NONE |
-| 10 | IDS/IPS | CIC-IDS-2018 (6.5GB) + NSL-KDD (148K) ✅ | — | Integrate into pipeline | NONE |
+| # | Log Type | Status | Key Data | Rows |
+|---|----------|--------|----------|------|
+| 1 | Syslog | ✅ DONE | LANL auth (200K normal) + SSH.log (458K attacks) + **CREMEv2** (224K MITRE-labeled) | ~880K |
+| 2 | Windows Event | ✅ DONE | EVTX-ATTACK-SAMPLES (278 EVTX) + OTRF (577MB) + baselines | ~5K+ EVTX |
+| 3 | Firewall | ✅ READY | UNSW-NB15_1.csv (just add headers) | 700K |
+| 4 | Active Directory | ✅ DONE | LANL auth stream-processed → `lanl_auth_ad.csv` | ~500K |
+| 5 | DNS | ✅ DONE | DGA detection (HuggingFace) + CIC-Bell exfil + **DoH tunneling (CIRA-CIC)** | 2.9M + 1M + 1.17M |
+| 6 | Cloud AWS | ✅ DONE | CloudTrail self-labeled w/ Stratus patterns → `cloudtrail_labeled.csv` | 1.94M |
+| 7 | Kubernetes | ⏭️ SKIP | User decision: "lets not train the kubernetes" | — |
+| 8 | Web Server | ✅ DONE | CSIC 2010 original Burp Suite XML (bad_request + good_request) | 121K lines |
+| 9 | NetFlow | ✅ READY | NF-UNSW-NB15-v3.csv | 2.37M |
+| 10 | IDS/IPS | ✅ READY | CIC-IDS-2018 (6.5GB) + **CIC-IDS-2017 (258MB)** + NSL-KDD | ~10M + 2.3M |
+| 11 | Email | ✅ DONE | **7 phishing/spam CSVs** (CEAS_08, Enron, Ling, Nazario, Nigerian_Fraud, phishing_email, SpamAssasin) | 165K |
 
-**Bottom line**: 3 categories ready (3, 9, 10). 1 needs processing only (2). **6 need downloads** (1, 4, 5, 6, 7, 8).
+**Bottom line**: 10/11 categories ready. K8s skipped by user decision. Feature extraction + model retraining next.
 
 ---
 
@@ -28,63 +29,51 @@
 
 ---
 
-### 1. SYSLOG — DOWNLOAD NEEDED
+### 1. SYSLOG — ✅ DONE (LANL stream-processed)
 
-**What you have now (post-audit):**
-- `SSH.log` (70MB, 655K lines) — **GENUINE**: Kaggle SSH-Loghub dataset from university lab "LabSZ". All lines from single host. 443K failed logins, 182 accepted. Real brute-force data.
-- `Linux.log` (2.2MB) — Linux kernel/system log
-- `OpenSSH_2k.log` (220KB) — Small structured sample from LogHub
-- `loghub-linux/` — Small Linux syslog sample (211KB)
-- `redteam.txt` (22KB, 749 lines) — Genuine LANL red team ground truth
+**Source**: LANL Unified Host & Network Dataset (`D:\auth.txt.gz`, 7.3GB compressed, ~70GB raw)
+**Processing**: `preprocess_lanl.py` — gzip streaming through ~1B rows, matched 749 redteam attacks
+**Output**: `01_Syslog/lanl_auth_syslog.csv`
+- Format: 10 columns (time, src_user, dst_user, src_computer, dst_computer, auth_type, logon_type, auth_orientation, status, label)
+- Labels: attack (redteam-matched), suspicious (same time+user as attacks), normal (reservoir-sampled ~200K)
+- Filter: Interactive/RemoteInteractive/CachedInteractive/Unlock logon types only
 
-**What was DELETED:**
-- `lanl_auth_training.csv` — Was a tiny 0.07% curated subset of LANL (709K of 1.05 billion) with pipeline-generated `label` and `category` columns (`temporal_normal`, `entity_diverse`, `attack_context` — these are NOT original LANL categories). 1,134 attack labels didn't match 749 redteam entries.
+**Also present (genuine):**
+- `SSH.log` (70MB, 655K lines) — Kaggle SSH-Loghub, real brute-force data (428K failed passwords + 29K invalid users)
+- `Linux.log` (2.2MB), `OpenSSH_2k.log` (220KB), `loghub-linux/` (211KB)
+- `redteam.txt` (22KB, 749 lines) — LANL ground truth
 
-**What to download:**
-
-#### OPTION A — LANL Unified Host and Network Dataset (RECOMMENDED)
-- **What**: `auth.txt.gz` — the ORIGINAL 1+ billion authentication events from Los Alamos National Lab
-- **Where to search**: Google `"LANL unified host and network dataset"` or search `"csr.lanl.gov/data/cyber1"`
-- **Direct search**: Kaggle → search `"LANL cyber security"`
-- **Size**: ~12GB compressed, ~130GB uncompressed (will need to sample)
-- **Format**: CSV with 9 columns: `time,source_user@domain,destination_user@domain,source_computer,destination_computer,auth_type,logon_type,auth_orientation,success/fail`
-- **Labels**: Use `redteam.txt` (you already have this) — 749 confirmed compromise events with timestamps, src_user, src_computer, dst_computer
-- **Processing**: Match redteam timestamps to auth events → attack. Everything else → normal.
-- **Note**: Users/computers are anonymized (User12345, Computer54321) — that's the ORIGINAL format, not corruption
-
-#### OPTION B — Supplement with more syslog datasets
-- **LogHub Collection**: Search Kaggle `"loghub"` — contains Linux, OpenSSH, Apache, HDFS, Spark, Zookeeper syslog datasets with structured parsing
-- **Size**: ~500MB total for all log types
-- **What you get**: Real production syslog from multiple systems with anomaly labels
+**CREMEv2 multi-source dataset (IEEE Access, DOI: 10.1109/ACCESS.2024.3348386):**
+- `CREMEv2/original_label_syslog.csv` (68MB, 223,990 rows, 14 cols) — **KEY FILE: syslog with MITRE ATT&CK labels**
+  - Columns: Time, HostName, Component, PID_or_IP, Content, EventId, EventTemplate, ParameterList, Timestamp, Label, Tactic, Technique, SubTechnique, Label_lifecycle
+  - Normal: 82,078 | Attack: 141,912 (10 MITRE tactics, 14 techniques)
+  - Tactics: Reconnaissance (40K), Impact (23K), Initial Access (18K), Priv Esc (17K), Execution (17K), Persistence (11K), C2 (9K), Defense Evasion (4K), Discovery (2K)
+  - Techniques: Active Scanning, Exploit Public-Facing App, Exploitation for Client Exec, Resource Hijacking, Data Destruction, Ingress Tool Transfer, etc.
+  - Components: apache-access (118K), proftpd (65K), sshd (1.2K), telnetd (7K), login (196)
+  - 5 lifecycle stages (1-5) for attack progression modeling
+- `CREMEv2/label_syslog.csv` (4.5MB, 22,617 rows, 98 cols) — Drain-parsed, one-hot encoded event templates (ML-ready)
+- `CREMEv2/label_traffic.csv` (1.1GB, 3,121,115 rows, 61 cols) — Argus network flow records with labels
+  - Normal: 2.14M | Attack: 981K | 5 lifecycle stages
+- `CREMEv2/label_accounting.csv` (1.7GB, 7,754,982 rows, 48 cols) — Host accounting (CPU, memory, I/O) with labels
+  - Normal: 7.52M | Attack: 231K | 5 lifecycle stages
 
 ---
 
-### 2. WINDOWS EVENT — NEEDS PROCESSING (data already present)
+### 2. WINDOWS EVENT — ✅ DONE (EVTX-ATTACK-SAMPLES downloaded + existing OTRF)
 
-**What you have now (all GENUINE):**
-- `evtx_attack_data.csv` (4.1MB, 4,633 rows) — Real parsed EVTX attack events with 326 columns, MITRE tactics, multiple computer names
-- `baseline_security.evtx` + `baseline_system.evtx` (40MB total) — Valid EVTX binary files with "ElfFile" magic bytes. These are NORMAL Windows events.
-- `Security-Datasets/` (577MB, 493 files) — Genuine OTRF/Mordor attack simulations organized by MITRE ATT&CK:
-  - `credential_access/` — 31 files (mimikatz, dcsync, LSASS dumps, SAM access)
-  - `defense_evasion/` — 43 files
-  - `lateral_movement/` — 56 files (PsExec, WMI, DCOM, WinRM)
-  - `discovery/` — 15 files
-  - `persistence/` — 9 files
-  - `privilege_escalation/` — 3 files
-  - Format: Zipped JSON with real Windows Event fields (EventID, Channel, Message, Hostname, @timestamp)
+**New download (verified genuine):**
+- `EVTX-ATTACK-SAMPLES/` (66MB, 278 EVTX files) — sbousseaden/EVTX-ATTACK-SAMPLES from GitHub
+  - 10 MITRE ATT&CK tactic directories: credential_access, defense_evasion, discovery, execution, exfiltration, lateral_movement, persistence, privilege_escalation, collection, other
+  - `evtx_data.csv` (4,633 rows, 326 columns) — pre-parsed attack events
+  - All EVTX files verified: valid "ElfFile" magic bytes
+  - Copied to `02_Windows_Event/EVTX-ATTACK-SAMPLES/`
 
-**What to do (processing only, no download needed):**
-1. Install `pip install python-evtx`
-2. Parse the 2 baseline EVTX files → gives **normal** Windows events
-3. Extract all OTRF zip files → gives **labeled attack** Windows events (labeled by directory = MITRE tactic)
-4. Combine for training
+**Previously existing (all genuine):**
+- `baseline_security.evtx` + `baseline_system.evtx` (40MB total) — Normal Windows events
+- `evtx_attack_data.csv` (4.1MB, 4,633 rows) — Parsed attack events
+- `Security-Datasets/` (577MB, 493 files) — OTRF/Mordor attack simulations (credential_access, defense_evasion, lateral_movement, etc.)
 
-**Optional supplemental download:**
-- **EVTX-ATTACK-SAMPLES** by sbousseaden
-- **Where**: GitHub → search `sbousseaden/EVTX-ATTACK-SAMPLES`
-- **What**: 400+ real EVTX files of Windows attack activity organized by MITRE ATT&CK
-- **Size**: ~500MB
-- **Why**: More attack diversity beyond what OTRF provides
+**Processing needed**: Parse EVTX with `pip install python-evtx`, combine baselines (normal) + EVTX-ATTACK-SAMPLES + OTRF (attack)
 
 ---
 
@@ -113,184 +102,81 @@ ct_src_dport_ltm, ct_dst_sport_ltm, ct_dst_src_ltm, attack_cat, label
 
 ---
 
-### 4. ACTIVE DIRECTORY — DOWNLOAD NEEDED
+### 4. ACTIVE DIRECTORY — ✅ DONE (LANL stream-processed)
 
-**What you have now (post-audit):**
-- `redteam.txt` (22KB, 749 lines) — **GENUINE**: Exact LANL red team format. This is GROUND TRUTH for labeling.
-
-**What was DELETED:**
-- `lanl_auth_ad_training.csv` — Same issue as syslog: pipeline-added `label`/`category` columns, 420K curated rows. Not original LANL format.
-
-**What to download:**
-
-#### OPTION A — LANL auth.txt.gz (RECOMMENDED — same download as Syslog #1)
-- **One download serves BOTH Syslog (#1) AND Active Directory (#4)**
-- Search Google: `"LANL unified host and network dataset"`
-- The `auth.txt.gz` contains ALL auth events — filter by `auth_type` and `logon_type` to separate:
-  - AD events: `Kerberos`, `NTLM`, logon types `Network`, `Batch`, `Service`
-  - Syslog events: `SSH`, logon types `Interactive`, `RemoteInteractive`
-- Use `redteam.txt` to label attack events in both categories
-
-#### OPTION B — Use OTRF data you already have
-- `Security-Datasets/atomic/windows/credential_access/` contains real AD Kerberos attacks:
-  - Kerberoasting, DCSync, Golden Ticket, Pass-the-Hash, mimikatz LSASS dumps
-- `Security-Datasets/atomic/windows/lateral_movement/` contains AD lateral movement:
-  - PsExec, WMI remote execution, DCOM, WinRM
-- These ARE effectively AD attack data with real EventIDs
-
-#### OPTION C — Additional AD-specific datasets
-- **Azure AD Sign-in Logs (Microsoft)**: Search Kaggle `"azure ad sign-in logs"`
-  - Real Azure AD authentication logs with risk labels
-  - Size: varies (typically 100-500MB)
-- **CERT Insider Threat Dataset**: Search `"CERT insider threat dataset CMU"`
-  - Carnegie Mellon University — auth, email, web, device logs with insider threat labels
-  - Size: ~10GB
-  - Contains: logon.csv (authentication), device.csv (USB), http.csv, email.csv
+**Source**: Same LANL auth.txt.gz as Syslog (#1)
+**Processing**: `preprocess_lanl.py` — filtered to non-interactive logon types
+**Output**: `04_Active_Directory/lanl_auth_ad.csv`
+- Format: Same 10 columns as syslog output
+- Labels: attack, suspicious, normal (reservoir-sampled ~500K)
+- Filter: Network/Service/Batch/NewCredentials logon types + Kerberos/NTLM auth
+- Also has `redteam.txt` (749 lines) as ground truth reference
 
 ---
 
-### 5. DNS — DOWNLOAD NEEDED (WHOIS files corrupted)
+### 5. DNS — ✅ DONE (HuggingFace DGA downloaded + existing CIC-Bell exfil)
 
-**What you have now (GENUINE):**
-- `dga_data.csv` (7MB, 160K rows) — Known DGA families dataset. Balanced 80K DGA / 80K legit. Domains are real text. Subclasses: cryptolocker (37K), alexa (43K), newgoz (9K), gameoverdga (8K), nivdort (8K), necurs (8K), goz (6K), bamital (2K), legit (37K).
-- `CIC-Bell-DNS-EXFil-2021/` (366MB, 60 CSV files + PCAPs) — **GENUINE**: DNS exfiltration detection dataset from Canadian Institute for Cybersecurity. Attack (heavy/light by file type) + Benign.
-- `ooni_dns_normal.json` (588KB) — OONI DNS measurement data (small, supplementary)
+**New download:**
+- `dga_detection.csv` (127MB, 2,918,496 rows) — HuggingFace `harpomaxx/dga-detection`
+  - Columns: domain, label, date, id
+  - 53 DGA families: banjori (439K), post (220K), tinba (194K), cryptolocker (113K), ramdo (102K), conficker (100K), etc.
+  - 1M legitimate Alexa domains
+  - Source: `argencon.csv.gz` (34.1MB compressed)
 
-**What was DELETED (all 4 corrupted):**
-- `CSV_benign.csv` (266MB) — Domain column contained numbers (`1.8348756474779464`) instead of domain names. Column mapping completely broken.
-- `CSV_malware.csv` (2.7MB) — Same corruption: Domain = `"-1.0"`, Domain_Name = `"['d'"`. Broken parsing.
-- `CSV_phishing.csv` (2.8MB) — Same: Domain = `NaN` values everywhere
-- `CSV_spam.csv` (2.4MB) — Same: Domain = `"defaultdict(<class 'int'>"` — Python object serialized into CSV!
+**Previously existing (genuine):**
+- `dga_data.csv` (7MB, 160K rows) — Known DGA families (cryptolocker, gameoverdga, nivdort, etc.)
+- `CIC-Bell-DNS-EXFil-2021/` (366MB, 60 CSVs + PCAPs) — DNS exfiltration detection
+- `ooni_dns_normal.json` (588KB) — Supplementary normal DNS data
 
-**What to download:**
+**New download (DoH tunneling detection):**
+- `CIRA-CIC-DoHBrw-2020/` (606MB, 5 CSVs, 1,167,269 rows) — DNS-over-HTTPS traffic classification
+  - `benign-chrome.csv` (254MB, 454K rows) + `benign-firefox.csv` (206MB, 464K rows) — Normal DoH browsing
+  - `mal-dns2tcp.csv` (98MB, 168K rows) + `mal-dnscat2.csv` (21MB, 37K rows) + `mal-iodine.csv` (28MB, 44K rows) — Malicious DoH tunneling
+  - 35 flow features: SourceIP, DestinationIP, SourcePort, DestinationPort, TimeStamp, Duration, FlowBytesSent/Received, PacketLengthVariance, etc.
+  - Label column: `DoH` (1=DoH, 0=Non-DoH) — binary classification
+  - Copied to `05_DNS/CIRA-CIC-DoHBrw-2020/`
 
-#### OPTION A — CIC-BCCC-TabAdv-2024 DNS Dataset (RECOMMENDED)
-- **What**: Updated DNS malware/DGA dataset from Canadian Institute for Cybersecurity
-- **Where**: Search Kaggle `"CIC DNS"`
-- **Alternative**: Search Google `"CIC-BCCC-TabAdv-2024 dataset"`
-- **Size**: ~200MB
-- **Labels**: Benign, Malware, DGA, Phishing — exactly what we need
-
-#### OPTION B — Re-download the CIC WHOIS dataset properly
-- **What**: The corrupted `CSV_benign/malware/phishing/spam.csv` files came from CIC's domain reputation dataset
-- **Where**: Search Kaggle `"CIC-Bell-DNS-2021"` or `"canadian institute cybersecurity DNS"`
-- **Note**: The corruption was likely caused by improper download/extraction — the original dataset has proper domain names
-- **Size**: ~300MB total
-
-#### OPTION C — BAMBENEK DGA Feed + Majestic Million
-- **DGA domains**: Search `"bambenek consulting DGA domains"` — real-time DGA domain feed (free)
-- **Benign domains**: Search `"Majestic Million"` (majestic.com/reports/majestic-million) — top 1M legitimate domains
-- **Combine**: Creates a large, fresh DGA vs legitimate domain dataset
-- **Format**: Text files, one domain per line
+**Deleted previously**: 4 corrupted WHOIS CSVs (273MB) with serialized Python objects in domain fields
 
 ---
 
-### 6. CLOUD AWS — **CRITICAL GAP** (NEEDS LABELED DATA)
+### 6. CLOUD AWS — ✅ DONE (Self-labeled with Stratus patterns)
 
-**What you have now:**
-- `nineteenFeaturesDf.csv` (994MB, ~1.9M rows) — Real AWS CloudTrail events with 19 columns. Deep audit found IPs are mostly real (only 3% start with 255.x), full ISO timestamps. Fields: eventName, sourceIPAddress, userAgent, eventSource, awsRegion, userIdentitytype, errorCode, errorMessage, requestID. **BUT: ZERO LABELS — no attack/normal classification.**
-- `stratus-detonation-logs/` (35 JSON files) — **GENUINE**: Datadog Stratus Red Team attack pattern definitions mapping API calls to MITRE ATT&CK tactics.
+**Processing**: `label_cloudtrail.py` — matched eventNames against 35 Stratus Red Team attack definitions
+**Output**: `06_Cloud_AWS/cloudtrail_labeled.csv` (1,033MB, 1,939,207 rows)
+- Columns: original 19 + label + attack_tactic
+- Labels:
+  - `attack` (281 events, 0.01%) — ALWAYS-SUSPICIOUS eventNames: DeleteTrail, StopLogging, CreateAccessKey, GetPasswordData, BatchGetSecretValue, etc.
+  - `suspicious` (1,439,430, 74%) — AMBIGUOUS eventNames that appear in attack chains but are also common: AssumeRole, DescribeInstances, CreateUser, etc.
+  - `normal` (499,496, 26%) — eventNames never seen in attack patterns
+- Attack tactic breakdown: persistence (83), initial-access (81), exfiltration (70), credential-access (41), privilege-escalation (3), defense-evasion (3)
 
-**What was DELETED:**
-- `dec12_18features.csv` (792MB) — IPs truncated to 2 octets (`255.253`), timestamps truncated to month only (`2017-02`). Just a degraded version of nineteenFeaturesDf.csv with 1 fewer column.
-
-**What to download:**
-
-#### OPTION A — Self-label existing CloudTrail with Stratus patterns (QUICKEST)
-- No download needed — use the 1.9M CloudTrail rows + 35 Stratus attack definitions you already have
-- Match `eventName` in CloudTrail against known attack APIs from Stratus patterns
-- Examples of attack APIs: `GetPasswordData`, `CreateKeyPair`, `ModifyInstanceAttribute`, `DeleteTrail`, `StopLogging`, `PutBucketPolicy`, `LeaveOrganization`
-- Rule-based labeling: `errorCode = "AccessDenied" | "UnauthorizedOperation"` + high-risk eventName → attack
-- **Pros**: 1.9M labeled events immediately. **Cons**: Rule-based labels may miss novel attacks.
-
-#### OPTION B — CloudTrail Attack Dataset (RECOMMENDED for quality)
-- **What**: Labeled AWS CloudTrail logs with known attacks
-- **Where**: Search Kaggle `"AWS CloudTrail attack"` or `"cloud security dataset"`
-- **Alternative**: Search `"Spacesiren AWS honeypot dataset"` — AWS honeypot capturing real attacker behavior
-- **Size**: Varies (50-500MB typical)
-
-#### OPTION C — Generate labeled data using Stratus Red Team tool
-- **What**: Run Stratus Red Team against a test AWS account → generates labeled CloudTrail attack events
-- **Where**: GitHub → search `DataDog/stratus-red-team`
-- **How**: Install Go binary, configure AWS credentials, run attack techniques, capture CloudTrail output
-- **What you get**: Ground truth attack events with exact technique labels
-- **Pros**: Perfect labels, real API calls. **Cons**: Needs an AWS account.
-
-#### OPTION D — CIRA-CIC-DoHBrw-2020 (DNS-over-HTTPS in cloud context)
-- **Where**: Search Kaggle `"CIRA-CIC-DoHBrw-2020"`
-- **What**: DNS-over-HTTPS traffic dataset — captures cloud/encrypted DNS tunneling attacks
-- **Size**: ~2GB
-- **Labels**: Benign DoH, Malicious DoH
+**Source data**: `nineteenFeaturesDf.csv` (1.9M real CloudTrail rows) + `stratus-detonation-logs/` (35 JSON attack pattern files from Datadog Stratus Red Team)
 
 ---
 
-### 7. KUBERNETES — **CRITICAL GAP** (EMPTY DIRECTORY)
+### 7. KUBERNETES — ⏭️ SKIPPED (user decision)
 
-**What you have now:** NOTHING — directory is completely empty after all synthetic data was deleted.
-
-**What to download:**
-
-#### OPTION A — Falco + Kubernetes Goat (RECOMMENDED)
-- **Falco Event Generator**: GitHub → search `falcosecurity/event-generator`
-  - Generates realistic K8s security events: container escape, privilege escalation, crypto mining
-  - Run against any K8s cluster → captures audit log events with known labels
-- **Kubernetes Goat**: GitHub → search `madhuakula/kubernetes-goat`
-  - Deliberately vulnerable K8s environment
-  - Deploy, run attacks, capture audit logs → ground truth labeled data
-  - Scenarios: SSRF, container escape, RBAC misconfiguration, secret access
-- **Size**: Tool downloads are small (~50MB), output depends on how long you run
-
-#### OPTION B — Real K8s audit log datasets
-- **Where**: Search Kaggle `"kubernetes audit log"` or `"container security dataset"`
-- **Microsoft Azure K8s**: Search `"Azure Kubernetes audit logs dataset"`
-- **Google GKE audit**: Search `"GKE audit log dataset"`
-- **Note**: Public labeled K8s audit datasets are RARE — this is a known gap in the security research community
-
-#### OPTION C — Generate from your own cluster
-- Your CLIF pipeline already has a K8s deployment
-- Enable K8s audit logging: `--audit-policy-file` in kube-apiserver
-- Run normal operations for 1 hour → normal audit events
-- Run kube-hunter (`pip install kube-hunter`) or kube-bench → attack audit events
-- Label by time window
-
-#### OPTION D — Syscall-level container datasets
-- **Where**: Search Kaggle `"container intrusion detection"` or `"LID-DS"`
-- **LID-DS (Leipzig Intrusion Detection Dataset)**: Search `"LID-DS dataset"`
-  - System call sequences from containerized applications under attack
-  - 13 attack scenarios: bruteforce, privilege escalation, data exfiltration, etc.
-  - Size: ~5GB
-- **ADFA-LD**: Search `"ADFA-LD syscall dataset"` — older but well-cited Linux syscall dataset
+**Decision**: "lets not train the kubernetes" — K8s audit log detection will not be included in v8 model training.
+**Directory**: Empty (all synthetic data was deleted in Round 1).
 
 ---
 
-### 8. WEB SERVER — DOWNLOAD NEEDED (CSIC was preprocessed)
+### 8. WEB SERVER — ✅ DONE (CSIC 2010 original downloaded)
 
-**What you have now (GENUINE):**
-- `goodqueries.txt` (22.9MB, 1.29M lines) — Real benign HTTP request paths
-- `badqueries.txt` (3.2MB, 48K lines) — Real attack HTTP queries (SQL injection, XSS, path traversal, etc.)
-- `Loghub_Apache/` — Small Apache access log sample (167KB, 2K lines)
+**New download (verified genuine):**
+- `csic_bad_request.log` (88.8MB, 113,914 lines) — Original CSIC 2010 HTTP attack requests in Burp Suite XML format
+  - Attack types found: SQL injection (682+), CRLF injection (104+), path traversal, XSS, buffer overflow
+- `csic_good_request.log` (5.8MB, 7,738 lines) — Normal HTTP requests in Burp Suite XML format
+- Downloaded from `D:\08_WEB_SERVER\Log_Files\`, copied to `08_Web_Server/`
+- Format: Burp Suite XML — will need parsing to extract method, URL, headers, body
 
-**What was DELETED:**
-- `csic_database.csv` (28.2MB, 61K rows) — Re-saved version with `pd.to_csv(index=True)` artifact (`Unnamed: 0` column). Classification column was converted from original text labels ('Normal'/'Anomalous') to numeric 0/1. Not the original CSIC format.
+**Previously existing (genuine):**
+- `goodqueries.txt` (22.9MB, 1.29M lines) — Benign HTTP request paths
+- `badqueries.txt` (3.2MB, 48K lines) — Attack HTTP queries
+- `Loghub_Apache/` (167KB) — Small Apache access log sample
 
-**What to download:**
-
-#### OPTION A — Re-download CSIC 2010 HTTP Dataset (RECOMMENDED)
-- **What**: The ORIGINAL CSIC 2010 HTTP dataset with text-format requests and 'Normal'/'Anomalous' labels
-- **Where**: Search Kaggle `"CSIC 2010 HTTP"`
-- **Alternative**: Search Google `"CSIC 2010 HTTP dataset download"` or `"csic_database"` on Kaggle
-- **What you get**: ~61K labeled HTTP requests — Normal (36K) + Anomalous (25K)
-  - Attack types: SQL injection, XSS, path traversal, buffer overflow, CRLF injection, command injection
-  - Format: Full HTTP request text with method, URL, headers, body
-- **Size**: ~30MB
-- **IMPORTANT**: Make sure the downloaded version has text labels ('Normal'/'Anomalous'), NOT numeric 0/1
-
-#### OPTION B — Additional web attack datasets
-- **PKDD 2007 Web Intrusion**: Search Kaggle `"web intrusion detection"`
-- **HTTPParams Dataset**: Search `"HTTP parameter pollution dataset"`
-- **FWAF Dataset**: Search Kaggle `"web application firewall dataset"`
-  - Larger web attack dataset with more attack categories
-  - Size: ~100-300MB
+**Processing needed**: Parse Burp XML format → extract HTTP fields → combine with existing query files
 
 ---
 
@@ -322,29 +208,51 @@ ct_src_dport_ltm, ct_dst_sport_ltm, ct_dst_src_ltm, attack_cat, label
 
 ---
 
-## DOWNLOAD CHECKLIST (POST-AUDIT)
+### 11. EMAIL — ✅ DONE (Phishing/Spam collection downloaded)
 
-### Must Download (6 categories need data)
+**New download (verified genuine):**
+- `11_Email/` (249MB, 7 CSV files, 164,972 total rows) — Multi-source phishing/spam collection
+  - `phishing_email.csv` (102MB, ~82K rows) — Largest file, mixed phishing emails
+  - `CEAS_08.csv` (65MB, ~39K rows) — CEAS 2008 spam/ham dataset
+  - `Enron.csv` (43MB, ~30K rows) — Enron corpus (normal emails)
+  - `SpamAssasin.csv` (14MB, ~6K rows) — SpamAssassin public corpus
+  - `Ling.csv` (9MB, ~3K rows) — Ling spam dataset
+  - `Nigerian_Fraud.csv` (9MB, ~3.3K rows) — Nigerian 419 fraud emails
+  - `Nazario.csv` (7MB, ~1.6K rows) — Nazario phishing corpus
+- Columns: sender, receiver, date, subject, body, label (1=phishing/spam, 0=legitimate)
+- Distribution: ~88K phishing/spam + ~80K legitimate
+- Copied from `D:\email\` to `11_Email/`
 
-| Priority | # | What | Where to Search | Expected Size |
-|----------|---|------|-----------------|---------------|
-| **CRITICAL** | 6 | Labeled Cloud security data | Kaggle: `"AWS CloudTrail attack"` | ~200MB |
-| **CRITICAL** | 7 | Real K8s audit logs | GitHub: `falcosecurity/event-generator` | ~50MB |
-| **HIGH** | 1+4 | LANL auth.txt.gz (covers BOTH Syslog & AD) | Google: `"LANL unified host and network dataset"` | ~12GB compressed |
-| **HIGH** | 8 | CSIC 2010 HTTP original | Kaggle: `"CSIC 2010 HTTP"` | ~30MB |
-| **MEDIUM** | 5 | DNS WHOIS data (re-download) or alternative | Kaggle: `"CIC DNS"` or `"CIC-BCCC-TabAdv-2024"` | ~200MB |
-| LOW | 2 | (Optional) Extra Windows EVTX samples | GitHub: `sbousseaden/EVTX-ATTACK-SAMPLES` | ~500MB |
+**Processing needed**: Text feature extraction (subject length, link count, sender reputation, body TF-IDF, urgency keywords)
 
-### Must Process (no download, just parse/transform)
+**New addition (CIC-IDS-2017):**
+- `CIC-IDS-2017/` (258MB, 8 Parquet files, 2,313,810 rows) — CIC Intrusion Detection evaluation dataset
+  - `Benign-Monday-no-metadata.parquet` (54MB, ~440K rows) — Normal traffic baseline
+  - `DDoS-Friday-no-metadata.parquet` (24MB) — DDoS attacks (128K rows)
+  - `DoS-Wednesday-no-metadata.parquet` (65MB) — DoS GoldenEye/Slowloris/Hulk (193K rows)
+  - `Bruteforce-Tuesday-no-metadata.parquet` (44MB) — FTP/SSH brute force (9K rows)
+  - `Botnet-Friday-no-metadata.parquet` (19MB) — Botnet traffic (1.4K rows)
+  - `Portscan-Friday-no-metadata.parquet` (13MB) — Port scanning (2K rows)
+  - `WebAttacks-Thursday-no-metadata.parquet` (17MB) — XSS/SQL injection/brute force (2.1K rows)
+  - `Infiltration-Thursday-no-metadata.parquet` (22MB) — Infiltration (36 rows) + Heartbleed (11 rows)
+  - 78 flow features + Label column
+  - Copied to `10_IDS_IPS/CIC-IDS-2017/`
+
+---
+
+## PROCESSING CHECKLIST (remaining tasks)
 
 | Dataset | Action | Output |
 |---------|--------|--------|
-| `SSH.log` (655K lines) | Parse syslog format, label by message content | Labeled syslog CSV |
-| `baseline_security.evtx` + `baseline_system.evtx` (40MB) | Parse with `pip install python-evtx` | Normal Windows events CSV |
-| `Security-Datasets/*.zip` (577MB, 165 files) | Extract zips, tag by MITRE tactic directory | Attack Windows events CSV |
 | `UNSW-NB15_1.csv` (700K rows) | Add 49-column header row, strip UTF-8 BOM | Complete firewall CSV |
+| `baseline_security.evtx` + `baseline_system.evtx` (40MB) | Parse with `pip install python-evtx` | Normal Windows events CSV |
+| `Security-Datasets/*.zip` (577MB) | Extract zips, tag by MITRE tactic | Attack Windows events CSV |
+| `EVTX-ATTACK-SAMPLES/` (278 EVTX) | Parse EVTX files + use evtx_data.csv | More attack samples |
+| `csic_bad/good_request.log` | Parse Burp Suite XML format | HTTP request CSV |
 | `CIC-IDS2018/` (6.5GB, 10 files) | Add to training pipeline | IDS training data |
-| `nineteenFeaturesDf.csv` (1.9M rows) | Self-label using Stratus patterns (if not downloading) | Labeled cloud CSV |
+| `CIC-IDS-2017/` (258MB, 8 Parquet) | Read with pandas, merge with CIC-2018 | Supplemental IDS data |
+| `CIRA-CIC-DoHBrw-2020/` (606MB, 5 CSVs) | Feature normalize, merge with DNS training | DoH tunneling detection data |
+| `11_Email/` (249MB, 7 CSVs) | Text feature extraction (subject, body, links) | Email phishing detection data |
 
 ---
 
@@ -369,35 +277,49 @@ ct_src_dport_ltm, ct_dst_sport_ltm, ct_dst_src_ltm, attack_cat, label
 
 ---
 
-## CURRENT GENUINE INVENTORY (what remains)
+## CURRENT INVENTORY
 
 | # | Directory | Size | Key Files | Status |
 |---|-----------|------|-----------|--------|
-| 01 | Syslog | 73MB | SSH.log (655K lines), Linux.log, OpenSSH_2k, redteam.txt | Need LANL auth download |
-| 02 | Windows | 55MB | 2 EVTX (40MB), evtx_attack_data.csv, OTRF Security-Datasets/ (493 files) | Ready — process only |
-| 03 | Firewall | 161MB | UNSW-NB15_1.csv (700K rows, 49 cols) | Ready — add headers |
-| 04 | AD | 22KB | redteam.txt (749 lines) only | Need LANL auth download |
-| 05 | DNS | 366MB | dga_data.csv (160K), CIC-Bell-DNS-EXFil-2021/ (60 CSVs + PCAPs), ooni_dns_normal.json | Need WHOIS re-download |
-| 06 | Cloud | 995MB | nineteenFeaturesDf.csv (1.9M, unlabeled), stratus-detonation-logs/ (35 attack defs) | Need labels or labeled dataset |
-| 07 | K8s | 0MB | EMPTY | Need full download |
-| 08 | Web | 27MB | goodqueries.txt (1.29M), badqueries.txt (48K), Loghub_Apache/ | Need CSIC re-download |
-| 09 | NetFlow | 551MB | NF-UNSW-NB15-v3.csv (2.37M rows, 55 cols, 10 attack types) | **READY** |
-| 10 | IDS | 6.6GB | CIC-IDS-2018/ (10 CSVs, 6.5GB), KDDTrain+.txt, KDDTest+.txt | **READY** |
-| | **TOTAL** | **~8.8GB** | | |
+| 01 | Syslog | ~2.9GB | `lanl_auth_syslog.csv` (15MB, 200K), SSH.log (70MB, 655K), **CREMEv2/** (2.8GB, 4 files, 11.1M rows) | ✅ Ready |
+| 02 | Windows | ~700MB | EVTX-ATTACK-SAMPLES/ (278 EVTX), baselines, OTRF Security-Datasets/ | ✅ Ready |
+| 03 | Firewall | 161MB | `UNSW-NB15_1.csv` (700K rows, needs header) | ✅ Ready |
+| 04 | Active Dir | 37MB | `lanl_auth_ad.csv` (504K rows, 702 attacks), redteam.txt | ✅ Ready |
+| 05 | DNS | ~1.1GB | `dga_detection.csv` (2.9M rows), CIC-Bell-DNS-EXFil/ (366MB), **CIRA-CIC-DoHBrw-2020/** (606MB, 1.17M rows) | ✅ Ready |
+| 06 | Cloud AWS | ~2GB | `cloudtrail_labeled.csv` (1.9M rows), stratus-detonation-logs/ | ✅ Ready |
+| 07 | Kubernetes | — | Skipped | ⏭️ Skip |
+| 08 | Web Server | 121MB | csic_bad/good_request.log, goodqueries.txt, badqueries.txt | ✅ Ready |
+| 09 | NetFlow | 551MB | `NF-UNSW-NB15-v3.csv` (2.37M rows) | ✅ Ready |
+| 10 | IDS/IPS | ~6.8GB | CIC-IDS-2018/ (6.5GB, 10 CSVs), **CIC-IDS-2017/** (258MB, 8 Parquet, 2.3M rows), NSL-KDD | ✅ Ready |
+| 11 | Email | 249MB | **7 phishing/spam CSVs** (165K rows: CEAS_08, Enron, Ling, Nazario, Nigerian_Fraud, phishing_email, SpamAssasin) | ✅ Ready |
+
+**Total organized data**: ~11.8 GB across 11 categories (10 active + K8s skipped)
+| 03 | Firewall | 161MB | UNSW-NB15_1.csv (700K rows) | ✅ Ready (add headers) |
+| 04 | AD | ~50MB+ | `lanl_auth_ad.csv` (NEW), redteam.txt | ✅ Ready |
+| 05 | DNS | ~500MB | `dga_detection.csv` (2.9M rows, NEW), dga_data.csv, CIC-Bell-DNS/ | ✅ Ready |
+| 06 | Cloud | ~2GB | `cloudtrail_labeled.csv` (1.9M rows, NEW), Stratus patterns | ✅ Ready |
+| 07 | K8s | 0MB | EMPTY | ⏭️ Skipped |
+| 08 | Web | ~120MB | `csic_bad/good_request.log` (NEW), goodqueries.txt, badqueries.txt | ✅ Ready |
+| 09 | NetFlow | 551MB | NF-UNSW-NB15-v3.csv (2.37M rows) | ✅ Ready |
+| 10 | IDS | 6.6GB | CIC-IDS-2018/ (10 CSVs), KDDTrain+.txt, KDDTest+.txt | ✅ Ready |
+| | **TOTAL** | **~10.7GB** | | **9/10 ready** |
 
 ---
 
-## EXPECTED FINAL DATASET SIZE (after downloads + processing)
+## EXPECTED TRAINING SIZES (after processing)
 
-| Log Type | Rows | Normal | Attack | Source |
-|----------|------|--------|--------|--------|
-| Syslog | ~1M+ | ~800K | ~200K+ | SSH.log + LANL auth (sampled) |
-| Windows | ~100K+ | ~50K+ | ~50K+ | EVTX baseline (normal) + OTRF (attack) |
-| Firewall | 700K | ~600K | ~100K | UNSW-NB15 (with headers) |
-| AD | ~500K+ | ~480K | ~20K+ | LANL auth (AD-filtered) + OTRF AD attacks |
-| DNS | ~1.18M | ~800K | ~380K | DGA + CIC-Bell exfil + WHOIS (re-downloaded) |
-| Cloud | ~1.94M | ~1.5M+ | ~400K+ | CloudTrail (labeled) |
-| K8s | ~50K+ | ~35K | ~15K | Falco/Kubernetes Goat + generated |
+| Log Type | Rows | Normal | Attack/Suspicious | Primary Source |
+|----------|------|--------|-------------------|----------------|
+| Syslog | ~200K+ | ~200K | redteam-matched | LANL auth.txt.gz (streamed) |
+| Windows | ~5K+ EVTX | baselines | 278 attack EVTX + OTRF | EVTX-ATTACK-SAMPLES + OTRF |
+| Firewall | 700K | ~600K | ~100K | UNSW-NB15 |
+| AD | ~500K+ | ~500K | redteam-matched | LANL auth.txt.gz (streamed) |
+| DNS | 2.9M + 1M | 1M Alexa | 1.9M DGA (53 families) | harpomaxx/dga-detection + CIC-Bell |
+| Cloud | 1.94M | 500K | 281 attack + 1.4M suspicious | CloudTrail + Stratus patterns |
+| K8s | — | — | — | SKIPPED |
+| Web | 121K lines | 7.7K good | 113K bad | CSIC 2010 Burp XML |
+| NetFlow | 2.37M | 2.24M | 128K | NF-UNSW-NB15-v3 |
+| IDS | ~10M+ | majority | 7 attack types | CIC-IDS-2018 + NSL-KDD |
 | Web | ~61K+ | ~36K | ~25K | CSIC 2010 (original) + good/bad queries |
 | NetFlow | 2.37M | 2.24M | 128K | NF-UNSW-NB15 (ready) |
 | IDS | ~10M+ | ~8M+ | ~2M+ | CIC-IDS-2018 (ready) |

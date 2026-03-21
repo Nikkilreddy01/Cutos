@@ -1,7 +1,7 @@
 """
-CLIF Triage Agent v7 — Main Service
+CLIF Triage Agent v8 — Main Service
 ========================================
-High-throughput Kafka consumer that batches events, extracts 32 features
+High-throughput Kafka consumer that batches events, extracts 60 features
 in parallel, runs the 2-model ONNX ensemble, fuses scores with kill-chain
 and cross-host context, and publishes routing decisions.
 
@@ -13,16 +13,18 @@ Architecture:
       → Kafka Producer (triage-scores, anomaly-alerts, hunter-tasks)
       → Async SHAP (background thread, escalated only)
 
-v7 changes:
-  - 32-feature vector (Universal 12 + Network 8 + Text 6 + Behavioral 6)
+v8 changes:
+  - 60-feature vector (Shared Core 9, Network 15, Auth 8, DNS 8, Web 7, Email 7, Cloud 6)
+  - Stateless per-event features (no Drain3, no EWMA in feature vector)
   - 2-model ensemble (LightGBM 0.85 + Autoencoder 0.15)
+  - LightGBM: 742 trees, F1=0.9447, AUC=0.9957, ONNX=4.32MB
+  - Autoencoder: 60→192→128→16→128→192→60, 77,004 params
+  - No AE feature masking (all features stateless)
   - Parallel feature extraction (4 threads)
   - Async SHAP (background thread)
   - Kill-chain state machine per host
   - Cross-host correlation for campaign detection
-  - EWMA entity rate tracking
-  - Batch size 2000 (up from 500)
-  - Removed: ARF, EIF, replay buffer, warm restart
+  - EWMA entity rate tracking (score fusion only)
 
 Event linkage:
     Deterministic UUID-v5 from topic:partition:offset ensures
@@ -56,16 +58,8 @@ from confluent_kafka import Consumer, KafkaError, KafkaException, Producer
 from flask import Flask, jsonify
 
 import config
-from drain3_miner import Drain3Miner
 from ewma_tracker import CrossHostCorrelator, EWMATracker
-from feature_extractor import (
-    FeatureExtractor,
-    FEATURE_NAMES,
-    NUM_FEATURES,
-    ShardedConnectionTracker,
-    SourceNoveltyTracker,
-    classify_action,
-)
+from feature_extractor import FeatureExtractor, FEATURE_NAMES, NUM_FEATURES
 from kill_chain import KillChainTracker
 from model_ensemble import ModelEnsemble
 from score_fusion import ScoreFusion
@@ -238,7 +232,6 @@ class TriageProcessor:
 
     def __init__(self):
         # ── Shared stateful components ─────────────────────────────────
-        self._drain3 = Drain3Miner()
         self._ewma = EWMATracker(
             half_lives=[
                 config.EWMA_HALF_LIFE_FAST,
@@ -254,21 +247,9 @@ class TriageProcessor:
         self._cross_host = CrossHostCorrelator(
             window_sec=config.CROSS_HOST_WINDOW_SEC,
         )
-        self._conn_tracker = ShardedConnectionTracker(
-            num_shards=config.CONN_TRACKER_SHARDS,
-            time_window_sec=config.CONN_TIME_WINDOW_SEC,
-            host_window_size=config.CONN_HOST_WINDOW_SIZE,
-        )
-        self._novelty = SourceNoveltyTracker()
 
-        # ── Feature extractor ──────────────────────────────────────────
-        self._extractor = FeatureExtractor(
-            drain3_miner=self._drain3,
-            ewma_tracker=self._ewma,
-            conn_tracker=self._conn_tracker,
-            novelty_tracker=self._novelty,
-            ioc_lookup_fn=None,  # IOC loaded separately if available
-        )
+        # ── Feature extractor (v8: stateless, no external deps) ───────
+        self._extractor = FeatureExtractor()
 
         # ── Model ensemble ─────────────────────────────────────────────
         self._ensemble = ModelEnsemble()
@@ -380,14 +361,6 @@ class TriageProcessor:
         batch_start = time.monotonic()
         n = len(events)
 
-        # ── Step 0: Pre-compute Drain3 templates (sequential) ─────────
-        messages = [
-            str(e.get("message_body", e.get("message", e.get("description", ""))))
-            for e in events
-        ]
-        precomputed_templates = self._drain3.batch_mine(messages)
-        t_drain = time.monotonic()
-
         # ── Step 1: Parallel feature extraction ────────────────────────
         features_list = [None] * n
         chunk_size = max(1, n // config.INFERENCE_WORKERS)
@@ -397,10 +370,8 @@ class TriageProcessor:
             end = min(start + chunk_size, n)
             chunk_events = events[start:end]
             chunk_topics = topics[start:end]
-            chunk_templates = precomputed_templates[start:end]
             future = self._executor.submit(
                 self._extract_chunk, chunk_events, chunk_topics, start,
-                chunk_templates,
             )
             futures[future] = (start, end)
 
@@ -479,7 +450,7 @@ class TriageProcessor:
             feat = valid_features[i]
             result["event_id"] = event.get("event_id", "")
             result["timestamp"] = event.get("timestamp", "")
-            result["model_version"] = self._ensemble.manifest.get("version", "v7")
+            result["model_version"] = self._ensemble.manifest.get("version", "v8")
             # Fields consumed by Hunter agent and stored in triage_scores
             source_ip = str(
                 event.get("src_ip",
@@ -503,7 +474,7 @@ class TriageProcessor:
                 event.get("cloud_user", "")))))
             )
             result["has_known_ioc"] = float(feat.get("has_known_ioc", 0.0))
-            result["template_rarity"] = float(feat.get("template_novelty", 0.0))
+            result["template_rarity"] = 0.0
             result["mitre_tactic"] = str(event.get("mitre_tactic", "unknown"))
             result["mitre_technique"] = str(event.get("mitre_technique", ""))
             result["message"] = str(
@@ -525,11 +496,10 @@ class TriageProcessor:
         # Sub-phase timing (every batch for first 20 batches)
         if self._batches_processed < 20:
             logger.info(
-                "Phases: %d events | drain=%.0fms feat=%.0fms infer=%.0fms "
+                "Phases: %d events | feat=%.0fms infer=%.0fms "
                 "kc_xh=%.0fms fuse=%.0fms enrich=%.0fms",
                 n,
-                (t_drain - batch_start) * 1000,
-                (t_feat - t_drain) * 1000,
+                (t_feat - batch_start) * 1000,
                 (t_infer - t_feat) * 1000,
                 (t_kc - t_infer) * 1000,
                 (t_fuse - t_kc) * 1000,
@@ -569,16 +539,12 @@ class TriageProcessor:
         events: List[Dict[str, Any]],
         topics: List[str],
         start_idx: int,
-        templates: Optional[List[tuple]] = None,
     ) -> List[tuple]:
         """Extract features for a chunk of events. Returns (global_idx, features)."""
         results = []
         for i, (event, topic) in enumerate(zip(events, topics)):
             try:
-                tmpl = templates[i] if templates else None
-                feat = self._extractor.extract(
-                    event, topic, precomputed_template=tmpl,
-                )
+                feat = self._extractor.extract(event, topic)
                 results.append((start_idx + i, feat))
             except Exception as e:
                 logger.warning(
@@ -592,7 +558,6 @@ class TriageProcessor:
         if self._shap_worker:
             self._shap_worker.stop()
         self._executor.shutdown(wait=False)
-        self._drain3.shutdown()
         logger.info(
             "Processor shutdown: %d events, %d batches, %d errors",
             self._events_processed, self._batches_processed, self._errors,
@@ -606,7 +571,6 @@ class TriageProcessor:
             "last_batch_time_ms": round(self._last_batch_time_ms, 2),
             "avg_batch_time_ms": round(self._avg_batch_time_ms, 2),
             "selftest_passed": self._selftest_passed,
-            "drain3": self._drain3.get_stats(),
             "extractor": self._extractor.get_stats(),
             "ensemble": self._ensemble.get_stats(),
             "fusion": self._fusion.get_stats(),
@@ -882,8 +846,8 @@ class TriageAgent:
             "action": result.get("label", ""),
             "action_type": action_name,
             "adjustments": result.get("adjustments", ""),
-            "model_version": result.get("model_version", "v7"),
-            # ── v7: entity EWMA rates for Hunter feature vector ───────
+            "model_version": result.get("model_version", "v8"),
+            # ── v8: entity EWMA rates for Hunter feature vector ───────
             "entity_event_rate": result.get("entity_event_rate", 0.0),
             "entity_error_rate": result.get("entity_error_rate", 0.0),
         }
@@ -930,7 +894,7 @@ def health():
             pass
     return jsonify({
         "status": "healthy",
-        "service": "clif-triage-agent-v7",
+        "service": "clif-triage-agent-v8",
         "events_processed": stats.get("events_processed", 0),
         "batches_processed": stats.get("batches_processed", 0),
         "avg_batch_time_ms": stats.get("avg_batch_time_ms", 0),
@@ -956,7 +920,7 @@ def ready():
 def main():
     global _processor_ref
 
-    logger.info("CLIF Triage Agent v7.0.0")
+    logger.info("CLIF Triage Agent v8.0.0")
     logger.info(
         "Config: batch=%d, workers=%d, port=%d",
         config.BATCH_SIZE, config.INFERENCE_WORKERS, config.HEALTH_PORT,
@@ -1000,7 +964,7 @@ def main():
     signal.signal(signal.SIGINT, agent._handle_signal)
 
     logger.info("=" * 60)
-    logger.info("CLIF Triage Agent v7 ready — entering consumer loop")
+    logger.info("CLIF Triage Agent v8 ready — entering consumer loop")
     logger.info("=" * 60)
     agent._consumer_loop()
 

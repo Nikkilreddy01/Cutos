@@ -15,10 +15,13 @@
 # │             This tier is PURE ML INFERENCE — compute-bound.            │
 # └─────────────────────────────────────────────────────────────────────────┘
 #
-# v7 Changes:
+# v8 Changes:
+#   - 60-feature stateless extraction (no Drain3, no EWMA in features)
 #   - 2-model ensemble: LightGBM ONNX (0.85) + Autoencoder ONNX (0.15)
-#   - AE stateful-feature masking (8 indices zeroed at inference)
-#   - EWMA rate tracking, kill-chain state machine, cross-host correlation
+#   - LightGBM: 742 trees, F1=0.9447, AUC=0.9957, ONNX=4.32MB
+#   - Autoencoder: 60→192→128→16→128→192→60, 77,004 params
+#   - No AE feature masking (all features stateless)
+#   - EWMA rate tracking (score fusion only), kill-chain, cross-host correlation
 #   - Drift monitoring (PSI-based) for triage and hunter
 #   - Hunter: CatBoost self-supervised learning, SPC baselines, Sigma rules
 #   - Verifier: HMAC message signing, forensic evidence chain
@@ -80,29 +83,22 @@ x-triage-env: &triage-env
   CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
   CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
   CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
-  # ── Drain3 log template mining
-  DRAIN3_DEPTH: 4
-  DRAIN3_SIM_TH: 0.4
-  DRAIN3_MAX_CHILDREN: 100
-  DRAIN3_MAX_CLUSTERS: 1024
-  DRAIN3_CONFIG_PATH: /app/drain3.ini
-  DRAIN3_STATE_PATH: /app/drain3_state.bin
-  # ── v7 Models (2-model ensemble: LightGBM + Autoencoder)
+  # ── v8 Models (2-model ensemble: LightGBM + Autoencoder)
   MODEL_DIR: /models
-  MODEL_LGBM_PATH: /models/lgbm_v7.onnx
-  MODEL_AUTOENCODER_PATH: /models/autoencoder_v7.onnx
-  MODEL_AE_CALIBRATION_PATH: /models/ae_calibration_v7.json
-  FEATURE_SCALER_PATH: /models/feature_scaler_v7.json
-  MANIFEST_PATH: /models/manifest_v7.json
-  # ── v7 Score fusion (2-model weights)
+  MODEL_LGBM_PATH: /models/lgbm_v8.onnx
+  MODEL_AUTOENCODER_PATH: /models/autoencoder_v8.onnx
+  MODEL_AE_CALIBRATION_PATH: /models/ae_calibration_v8.json
+  FEATURE_SCALER_PATH: /models/feature_scaler_v8.json
+  MANIFEST_PATH: /models/manifest_v8.json
+  # ── v8 Score fusion (2-model weights)
   LGBM_WEIGHT: "0.85"
   AUTOENCODER_WEIGHT: "0.15"
   AE_SCORE_CAP: "0.50"
-  DEFAULT_SUSPICIOUS_THRESHOLD: "0.45"
-  DEFAULT_ANOMALOUS_THRESHOLD: "0.92"
+  DEFAULT_SUSPICIOUS_THRESHOLD: "0.40"
+  DEFAULT_ANOMALOUS_THRESHOLD: "0.90"
   DISAGREEMENT_THRESHOLD: "0.50"
   DISAGREEMENT_ESCALATION_FLOOR: "0.75"
-  # ── v7 Operational
+  # ── v8 Operational
   BATCH_SIZE: "5000"
   BATCH_TIMEOUT_MS: "500"
   INFERENCE_WORKERS: "4"
@@ -234,12 +230,12 @@ volumes:
 services:
 
   # =========================================================================
-  # Triage Agent 1 — 2-Model ML Ensemble v7 (LightGBM ONNX + Autoencoder)
+  # Triage Agent 1 — 2-Model ML Ensemble v8 (LightGBM ONNX + Autoencoder)
   # =========================================================================
-  # v7 Pipeline: Kafka → batch extract (32 features) → LightGBM ONNX +
-  # Autoencoder ONNX (AE masks 8 stateful features) → score fusion
-  # (kill-chain boost, cross-host boost, IOC boost, disagreement escalation)
-  # → triage-scores / anomaly-alerts / hunter-tasks
+  # v8 Pipeline: Kafka → batch extract (60 features, 7 layers) → LightGBM ONNX +
+  # Autoencoder ONNX → score fusion (kill-chain boost, cross-host boost,
+  # IOC boost, disagreement escalation) → triage-scores / anomaly-alerts /
+  # hunter-tasks
   # 4 replicas in same consumer group = 12 partitions / 4 = 3 partitions each
   # =========================================================================
   clif-triage-agent:
@@ -264,7 +260,7 @@ services:
     stop_grace_period: 30s
     deploy: *triage-deploy
 
-  # ── Triage Agent 2 (v7) ──
+  # ── Triage Agent 2 (v8) ──
   clif-triage-agent-2:
     container_name: clif-triage-agent-2
     hostname: clif-triage-agent-2
@@ -284,7 +280,7 @@ services:
     stop_grace_period: 30s
     deploy: *triage-deploy
 
-  # ── Triage Agent 3 (v7) ──
+  # ── Triage Agent 3 (v8) ──
   clif-triage-agent-3:
     container_name: clif-triage-agent-3
     hostname: clif-triage-agent-3
@@ -304,7 +300,7 @@ services:
     stop_grace_period: 30s
     deploy: *triage-deploy
 
-  # ── Triage Agent 4 (v7) ──
+  # ── Triage Agent 4 (v8) ──
   clif-triage-agent-4:
     container_name: clif-triage-agent-4
     hostname: clif-triage-agent-4
@@ -325,9 +321,9 @@ services:
     deploy: *triage-deploy
 
   # =========================================================================
-  # Hunter Agent 1 — Triple-Layer Investigation Pipeline (v7)
+  # Hunter Agent 1 — Triple-Layer Investigation Pipeline (v8)
   # =========================================================================
-  # v7 Pipeline: hunter-tasks → secondary score gate (0.80) → dedup →
+  # v8 Pipeline: hunter-tasks → secondary score gate (0.80) → dedup →
   # L1 Sigma + SPC anomaly → L2 ClickHouse temporal (15 min window) →
   # L3 LanceDB similarity → FusionEngine → CatBoost scoring →
   # narrative + attack graph → hunter-results
@@ -365,7 +361,7 @@ services:
           cpus: '0.5'
           memory: 512M
 
-  # ── Hunter Agent 2 (v7 — HA replica, same consumer group) ──
+  # ── Hunter Agent 2 (v8 — HA replica, same consumer group) ──
   clif-hunter-agent-2:
     container_name: clif-hunter-agent-2
     hostname: clif-hunter-agent-2
@@ -396,9 +392,9 @@ services:
           memory: 256M
 
   # =========================================================================
-  # Verifier Agent — Forensic Verification & Evidence Chain (v7)
+  # Verifier Agent — Forensic Verification & Evidence Chain (v8)
   # =========================================================================
-  # v7 Pipeline: hunter-results → HMAC verify → evidence integrity check →
+  # v8 Pipeline: hunter-results → HMAC verify → evidence integrity check →
   # timeline reconstruction (24h) → IOC correlation (72h) → FP analysis
   # (LanceDB similarity) → verdict (true_positive / false_positive /
   # needs_review) → verifier-results
@@ -466,7 +462,7 @@ services:
           memory: 256M
 
   # =========================================================================
-  # XAI Backend Service — Perturbation-SHAP Explainability API (v7)
+  # XAI Backend Service — Perturbation-SHAP Explainability API (v8)
   # =========================================================================
   # Standalone service — no Kafka, no ClickHouse. Loads LightGBM ONNX model
   # and provides per-event feature attribution via perturbation SHAP.
@@ -480,10 +476,10 @@ services:
       dockerfile: Dockerfile
     environment:
       MODEL_DIR: /models
-      MODEL_LGBM_PATH: /models/lgbm_v7.onnx
-      FEATURE_SCALER_PATH: /models/feature_scaler_v7.json
-      MANIFEST_PATH: /models/manifest_v7.json
-      LGBM_TXT_PATH: /models/lgbm_v7.txt
+      MODEL_LGBM_PATH: /models/lgbm_v8.onnx
+      FEATURE_SCALER_PATH: /models/feature_scaler_v8.json
+      MANIFEST_PATH: /models/manifest_v8.json
+      LGBM_TXT_PATH: /models/lgbm_v8.txt
       SHAP_TOP_K: "10"
       XAI_HOST: "0.0.0.0"
       XAI_PORT: "8200"

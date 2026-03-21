@@ -1,16 +1,17 @@
 """
-CLIF Triage Agent v7 — 2-Model Ensemble
+CLIF Triage Agent v8 — 2-Model Ensemble
 ==========================================
 Loads and runs batched inference on:
   1. LightGBM  (ONNX)  — supervised classifier  (weight 0.85)
   2. Autoencoder (ONNX) — reconstruction anomaly  (weight 0.15)
 
-Both models expect a 32-feature vector in canonical order.
+Both models expect a 60-feature vector in canonical order (7 layers).
 
-v7 changes vs v6:
-  - Removed EIF  (Δ0.03 discrimination, noise)
-  - Removed ARF  (constant probs after pickle, throughput bottleneck)
-  - Added Autoencoder with per-source-type calibration
+v8 changes:
+  - 60-feature vector (Shared Core 9, Network 15, Auth 8, DNS 8, Web 7, Email 7, Cloud 6)
+  - LightGBM: 742 trees, F1=0.9447, AUC=0.9957, ONNX=4.32MB
+  - Autoencoder: 60→192→128→16→128→192→60, 77,004 params, AUC-ROC=0.8052
+  - No AE feature masking (all features stateless, no EWMA in feature vector)
   - Single-call batch inference (no row-by-row loop)
   - Feature scaler loaded from JSON (same scaler used in training)
 """
@@ -66,7 +67,7 @@ class FeatureScaler:
         logger.info("Feature scaler loaded from %s (%d features)", scaler_path, NUM_FEATURES)
 
     def transform(self, X: np.ndarray) -> np.ndarray:
-        """Scale features: (X - mean) / std. Input shape: (N, 32)."""
+        """Scale features: (X - mean) / std. Input shape: (N, 60)."""
         return (X - self._mean) / self._std
 
     @property
@@ -114,7 +115,7 @@ class LightGBMONNX:
         Predict anomaly probabilities for a batch.
 
         Args:
-            X: shape (N, 32), float32
+            X: shape (N, 60), float32
 
         Returns:
             scores: shape (N,), float64, probability of class=1 (anomalous)
@@ -144,7 +145,7 @@ class AutoencoderONNX:
     Autoencoder anomaly detector served via ONNX Runtime.
 
     Architecture (trained):
-        32 → 64 → 32 → 16 → 8 → 16 → 32 → 64 → 32
+        60 → 192 → 128 → 16 → 128 → 192 → 60  (77,004 params)
 
     Anomaly score = reconstruction_error / p99_training_error
     Per-source-type calibration normalizes across log heterogeneity.
@@ -167,7 +168,7 @@ class AutoencoderONNX:
             sess_options=self._session_options(),
         )
         self._input_name = self._session.get_inputs()[0].name
-        self._n_features = self._session.get_inputs()[0].shape[-1] or 32
+        self._n_features = self._session.get_inputs()[0].shape[-1] or 60
 
         # Precompute boolean mask for unmasked features used in MSE.
         # Masked (stateful) features are zeroed before inference and must
@@ -229,7 +230,7 @@ class AutoencoderONNX:
         Predict anomaly scores via reconstruction error.
 
         Args:
-            X_scaled: shape (N, 32), float32 — ALREADY z-scaled
+            X_scaled: shape (N, 60), float32 — ALREADY z-scaled
             source_types: list of N source type strings for calibration
 
         Returns:
@@ -293,7 +294,7 @@ def load_manifest(manifest_path: str) -> Dict[str, Any]:
     if not path.exists():
         logger.warning("Model manifest not found at %s", manifest_path)
         return {
-            "version": "v7-unknown",
+            "version": "v8-unknown",
             "features": FEATURE_NAMES,
             "num_features": NUM_FEATURES,
         }
@@ -369,10 +370,10 @@ class ModelEnsemble:
         source_types: Optional[List[str]] = None,
     ) -> Dict[str, np.ndarray]:
         """
-        Run both models on a batch of 32-feature vectors.
+        Run both models on a batch of 60-feature vectors.
 
         Args:
-            X: shape (N, 32), float32 — raw (unscaled) feature matrix
+            X: shape (N, 60), float32 — raw (unscaled) feature matrix
             source_types: list of N source type strings for AE calibration
 
         Returns:

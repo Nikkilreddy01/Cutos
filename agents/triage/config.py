@@ -1,15 +1,14 @@
 """
-CLIF Triage Agent v7 — Configuration
+CLIF Triage Agent v8 — Configuration
 ========================================
 All configuration via environment variables with production defaults.
 
-v7 changes:
-  - 32-feature vector (Universal 12 + Network 8 + Text 6 + Behavioral 6)
+v8 changes:
+  - 60-feature vector (7 layers: Shared Core, Network, Auth, DNS, Web, Email, Cloud)
   - 2-model ensemble (LightGBM 0.85 + Autoencoder 0.15)
-  - ARF and EIF removed
-  - Batch size increased 500 → 2000
-  - EWMA-based rate tracking replaces fixed windows
-  - Kill-chain state machine for multi-stage attack detection
+  - LightGBM: 742 trees, F1=0.9447, AUC=0.9957
+  - Autoencoder: 60→192→128→16→128→192→60, AUC=0.8052, 444.71x separation
+  - No masked AE indices (v8 removed all stateful EWMA features)
 """
 
 import os
@@ -39,40 +38,28 @@ CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "clif_admin")
 CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "clif_secure_password_change_me")
 CLICKHOUSE_DB = os.getenv("CLICKHOUSE_DB", "clif_logs")
 
-# ── Drain3 ──────────────────────────────────────────────────────────────────
-
-DRAIN3_DEPTH = int(os.getenv("DRAIN3_DEPTH", "4"))
-DRAIN3_SIM_TH = float(os.getenv("DRAIN3_SIM_TH", "0.4"))
-DRAIN3_MAX_CHILDREN = int(os.getenv("DRAIN3_MAX_CHILDREN", "100"))
-DRAIN3_MAX_CLUSTERS = int(os.getenv("DRAIN3_MAX_CLUSTERS", "1024"))
-DRAIN3_STATE_PATH = os.getenv("DRAIN3_STATE_PATH", "/app/drain3_state.bin")
-DRAIN3_CONFIG_PATH = os.getenv("DRAIN3_CONFIG_PATH", "/app/drain3.ini")
-
-# ── Models (v7: 2-model ensemble) ──────────────────────────────────────────
+# ── Models (v8: 2-model ensemble) ──────────────────────────────────────────
 
 MODEL_DIR = os.getenv("MODEL_DIR", "/models")
-MODEL_LGBM_PATH = os.getenv("MODEL_LGBM_PATH", "/models/lgbm_v7.onnx")
-MODEL_AUTOENCODER_PATH = os.getenv("MODEL_AUTOENCODER_PATH", "/models/autoencoder_v7.onnx")
+MODEL_LGBM_PATH = os.getenv("MODEL_LGBM_PATH", "/models/lgbm_v8.onnx")
+MODEL_AUTOENCODER_PATH = os.getenv("MODEL_AUTOENCODER_PATH", "/models/autoencoder_v8.onnx")
 MODEL_AE_CALIBRATION_PATH = os.getenv(
-    "MODEL_AE_CALIBRATION_PATH", "/models/ae_calibration_v7.json"
+    "MODEL_AE_CALIBRATION_PATH", "/models/ae_calibration_v8.json"
 )
-FEATURE_SCALER_PATH = os.getenv("FEATURE_SCALER_PATH", "/models/feature_scaler_v7.json")
-MANIFEST_PATH = os.getenv("MANIFEST_PATH", "/models/manifest_v7.json")
+FEATURE_SCALER_PATH = os.getenv("FEATURE_SCALER_PATH", "/models/feature_scaler_v8.json")
+MANIFEST_PATH = os.getenv("MANIFEST_PATH", "/models/manifest_v8.json")
 
-# ── Score Weights (v7: 2-model) ─────────────────────────────────────────────
+# ── Score Weights (v8: 2-model) ─────────────────────────────────────────────
 
 LGBM_WEIGHT = float(os.getenv("LGBM_WEIGHT", "0.85"))
 AUTOENCODER_WEIGHT = float(os.getenv("AUTOENCODER_WEIGHT", "0.15"))
 AE_SCORE_CAP = float(os.getenv("AE_SCORE_CAP", "0.50"))
 
-# Feature indices masked to 0 in AE (stateful EWMA / connection-tracker features
-# that diverge between training accumulation and cold-start inference)
-# F08 entity_event_rate, F09 entity_error_rate, F10 entity_unique_actions,
-# F11 source_novelty, F16 conn_rate_fast, F17 conn_rate_slow,
-# F18 rate_acceleration, F19 port_entropy
-AE_MASKED_INDICES = (8, 9, 10, 11, 16, 17, 18, 19)
+# v8: No masked AE indices — all 60 features are directly computed,
+# no stateful EWMA features that diverge between training and inference.
+AE_MASKED_INDICES = ()
 
-# ── Thresholds (v7) ────────────────────────────────────────────────────────
+# ── Thresholds (v8) ────────────────────────────────────────────────────────
 
 DEFAULT_SUSPICIOUS_THRESHOLD = float(
     os.getenv("DEFAULT_SUSPICIOUS_THRESHOLD", "0.40")

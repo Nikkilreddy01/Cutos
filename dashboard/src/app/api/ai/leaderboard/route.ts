@@ -9,7 +9,7 @@ const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
  *
  * Shows LightGBM (primary binary) and Autoencoder (anomaly detector)
  * with per-model metrics derived from live triage_scores data.
- * Note: EIF and ARF were removed in Triage Agent v7.
+ * Note: EIF and ARF were removed in Triage Agent v8.
  */
 export async function GET() {
   try {

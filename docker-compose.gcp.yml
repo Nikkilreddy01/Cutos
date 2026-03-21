@@ -468,7 +468,7 @@ services:
           memory: 256M
 
   # =========================================================================
-  # Triage Agent 1 — 2-Model ML Ensemble v7 (LightGBM + Autoencoder)
+  # Triage Agent 1 — 2-Model ML Ensemble v8 (LightGBM + Autoencoder)
   # =========================================================================
   clif-triage-agent:
     container_name: clif-triage-agent
@@ -493,26 +493,19 @@ services:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
-      # ── Drain3
-      DRAIN3_DEPTH: 4
-      DRAIN3_SIM_TH: 0.4
-      DRAIN3_MAX_CHILDREN: 100
-      DRAIN3_MAX_CLUSTERS: 1024
-      DRAIN3_CONFIG_PATH: /app/drain3.ini
-      DRAIN3_STATE_PATH: /app/drain3_state.bin
-      # ── v7 Models
+      # ── v8 Models
       MODEL_DIR: /models
-      MODEL_LGBM_PATH: /models/lgbm_v7.onnx
-      MODEL_AUTOENCODER_PATH: /models/autoencoder_v7.onnx
-      MODEL_AE_CALIBRATION_PATH: /models/ae_calibration_v7.json
-      FEATURE_SCALER_PATH: /models/feature_scaler_v7.json
-      MANIFEST_PATH: /models/manifest_v7.json
+      MODEL_LGBM_PATH: /models/lgbm_v8.onnx
+      MODEL_AUTOENCODER_PATH: /models/autoencoder_v8.onnx
+      MODEL_AE_CALIBRATION_PATH: /models/ae_calibration_v8.json
+      FEATURE_SCALER_PATH: /models/feature_scaler_v8.json
+      MANIFEST_PATH: /models/manifest_v8.json
       # ── Score fusion
       LGBM_WEIGHT: "0.85"
       AUTOENCODER_WEIGHT: "0.15"
       AE_SCORE_CAP: "0.50"
-      DEFAULT_SUSPICIOUS_THRESHOLD: "0.45"
-      DEFAULT_ANOMALOUS_THRESHOLD: "0.92"
+      DEFAULT_SUSPICIOUS_THRESHOLD: "0.40"
+      DEFAULT_ANOMALOUS_THRESHOLD: "0.90"
       DISAGREEMENT_THRESHOLD: "0.50"
       DISAGREEMENT_ESCALATION_FLOOR: "0.75"
       # ── Operational
@@ -584,7 +577,7 @@ services:
           cpus: '0.5'
           memory: 1G
 
-  # ── Triage Agent 2 (v7) ──
+  # ── Triage Agent 2 (v8) ──
   clif-triage-agent-2:
     container_name: clif-triage-agent-2
     hostname: clif-triage-agent-2
@@ -603,23 +596,17 @@ services:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
-      DRAIN3_DEPTH: 4
-      DRAIN3_SIM_TH: 0.4
-      DRAIN3_MAX_CHILDREN: 100
-      DRAIN3_MAX_CLUSTERS: 1024
-      DRAIN3_CONFIG_PATH: /app/drain3.ini
-      DRAIN3_STATE_PATH: /app/drain3_state.bin
       MODEL_DIR: /models
-      MODEL_LGBM_PATH: /models/lgbm_v7.onnx
-      MODEL_AUTOENCODER_PATH: /models/autoencoder_v7.onnx
-      MODEL_AE_CALIBRATION_PATH: /models/ae_calibration_v7.json
-      FEATURE_SCALER_PATH: /models/feature_scaler_v7.json
-      MANIFEST_PATH: /models/manifest_v7.json
+      MODEL_LGBM_PATH: /models/lgbm_v8.onnx
+      MODEL_AUTOENCODER_PATH: /models/autoencoder_v8.onnx
+      MODEL_AE_CALIBRATION_PATH: /models/ae_calibration_v8.json
+      FEATURE_SCALER_PATH: /models/feature_scaler_v8.json
+      MANIFEST_PATH: /models/manifest_v8.json
       LGBM_WEIGHT: "0.85"
       AUTOENCODER_WEIGHT: "0.15"
       AE_SCORE_CAP: "0.50"
-      DEFAULT_SUSPICIOUS_THRESHOLD: "0.45"
-      DEFAULT_ANOMALOUS_THRESHOLD: "0.92"
+      DEFAULT_SUSPICIOUS_THRESHOLD: "0.40"
+      DEFAULT_ANOMALOUS_THRESHOLD: "0.90"
       DISAGREEMENT_THRESHOLD: "0.50"
       DISAGREEMENT_ESCALATION_FLOOR: "0.75"
       BATCH_SIZE: "5000"
@@ -683,7 +670,7 @@ services:
           memory: 1G
 
   # =========================================================================
-  # Hunter Agent — Triple-Layer Investigation Pipeline (v7)
+  # Hunter Agent — Triple-Layer Investigation Pipeline (v8)
   # =========================================================================
   clif-hunter-agent:
     container_name: clif-hunter-agent
@@ -755,7 +742,7 @@ services:
           memory: 512M
 
   # =========================================================================
-  # Verifier Agent — Forensic Verification & Evidence Chain (v7)
+  # Verifier Agent — Forensic Verification & Evidence Chain (v8)
   # =========================================================================
   clif-verifier-agent:
     container_name: clif-verifier-agent
@@ -814,7 +801,7 @@ services:
           memory: 256M
 
   # =========================================================================
-  # XAI Backend Service — Perturbation-SHAP Explainability API (v7)
+  # XAI Backend Service — Perturbation-SHAP Explainability API (v8)
   # =========================================================================
   clif-xai-service:
     container_name: clif-xai-service
@@ -824,10 +811,10 @@ services:
       dockerfile: Dockerfile
     environment:
       MODEL_DIR: /models
-      MODEL_LGBM_PATH: /models/lgbm_v7.onnx
-      FEATURE_SCALER_PATH: /models/feature_scaler_v7.json
-      MANIFEST_PATH: /models/manifest_v7.json
-      LGBM_TXT_PATH: /models/lgbm_v7.txt
+      MODEL_LGBM_PATH: /models/lgbm_v8.onnx
+      FEATURE_SCALER_PATH: /models/feature_scaler_v8.json
+      MANIFEST_PATH: /models/manifest_v8.json
+      LGBM_TXT_PATH: /models/lgbm_v8.txt
       SHAP_TOP_K: "10"
       XAI_HOST: "0.0.0.0"
       XAI_PORT: "8200"

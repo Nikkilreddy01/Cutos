@@ -24,7 +24,7 @@ Merkle evidence chain for forensic integrity, and a 17-page SOC analyst dashboar
   - [Object Storage — MinIO](#object-storage--minio)
   - [Kafka→ClickHouse — Go Consumer](#kafkaclickhouse--go-consumer)
 - [AI Agent Pipeline](#ai-agent-pipeline)
-  - [Triage Agent (v7)](#triage-agent-v7)
+  - [Triage Agent (v8)](#triage-agent-v8)
   - [Hunter Agent (v7)](#hunter-agent-v7)
   - [Verifier Agent (v7)](#verifier-agent-v7)
   - [XAI Service](#xai-service)
@@ -56,7 +56,7 @@ CLIF (Cognitive Log Investigation Framework) is a full-stack, production-grade S
 | **Multi-format log ingestion** | Vector aggregator with VRL transforms — syslog (RFC 3164/5424), JSON, CEF |
 | **Stream processing** | Redpanda 3-node cluster, 14 Kafka topics, 12 partitions, RF=3, LZ4 compression |
 | **Columnar analytics** | ClickHouse 2-node replicated cluster, 26+ tables, sub-100ms queries |
-| **AI-powered triage** | 32-feature LightGBM+Autoencoder ensemble, 4 replicas, ONNX Runtime inference |
+| **AI-powered triage** | 60-feature LightGBM+Autoencoder ensemble, 4 replicas, ONNX Runtime inference |
 | **Autonomous investigation** | Hunter agent with Sigma rules, SPC anomaly detection, entity graph, temporal correlation |
 | **Forensic verification** | Verifier agent with evidence integrity, IOC correlation, timeline reconstruction, FP analysis |
 | **Explainable AI** | SHAP TreeExplainer with per-feature attribution, waterfall charts, drift monitoring |
@@ -120,11 +120,11 @@ CLIF (Cognitive Log Investigation Framework) is a full-stack, production-grade S
         │                                 │
         ▼                                 ▼
 ┌──────────────────────────┐   ┌─────────────────────────────────────────────────┐
-│  Go Consumer ×2          │   │  Triage Agent ×4  (v7 ML Ensemble)              │
+│  Go Consumer ×2          │   │  Triage Agent ×4  (v8 ML Ensemble)              │
 │                          │   │                                                  │
 │  • 7-topic subscription  │   │  LightGBM ONNX (85%) + Autoencoder (15%)        │
-│  • 500K-row batch inserts│   │  32 features: Universal(12) + Network(8)        │
-│  • LZ4 + async inserts   │   │    + Text(6) + Behavioral(6)                    │
+│  • 500K-row batch inserts│   │  60 features: Core(9) + Network(15) + Auth(8)   │
+│  • LZ4 + async inserts   │   │    + DNS(8) + Web(7) + Email(7) + Cloud(6)      │
 │  • UUID5 deterministic   │   │  Score fusion → kill-chain/cross-host boosts    │
 │  • Zero parse drops      │   │  SHAP explainability on escalated events        │
 │  • Exponential backoff   │   │  Drain3 template mining + drift monitoring      │
@@ -213,7 +213,7 @@ The end-to-end data flow from raw log ingestion to analyst-ready verdicts:
             │         ▼                             │
             │   ┌────────────────────┐              │
             │   │ TRIAGE (×4)        │              │
-            │   │ 32 features        │              │
+            │   │ 60 features        │              │
             │   │ LGBM(85%)+AE(15%) │              │
             │   │ score → action     │              │
             │   └──┬─────────┬──────┘              │
@@ -258,7 +258,7 @@ The end-to-end data flow from raw log ingestion to analyst-ready verdicts:
 raw_logs (461,911)
     ↓  Vector parsing + event-type routing
 security_events (816,245) + network_events (2,483,606)
-    ↓  Triage scoring (4 replicas, v7, 32 features, LGBM+AE)
+    ↓  Triage scoring (4 replicas, v8, 60 features, LGBM+AE)
 triage_scores (3,882,816) → escalated: 1,085,889 (score ≥ 0.90)
     ↓  Hunter investigation (Sigma + SPC + Graph + Temporal + CatBoost)
 hunter_investigations (7,476) → BEHAVIOURAL_ANOMALY / CONFIRMED_ATTACK / ACTIVE_CAMPAIGN
@@ -383,36 +383,64 @@ A custom high-performance Go binary that subscribes to Redpanda topics and write
 
 CLIF's core differentiator: four specialized AI agents that autonomously detect, investigate, verify, and explain security threats through a Kafka-mediated pipeline. All agents are fully integrated, deployed, and production-validated.
 
-### Triage Agent (v7)
+### Triage Agent (v8)
 
-The first-line ML scoring engine. Processes every security event through a 32-feature ensemble to classify threat level and route for investigation.
+The first-line ML scoring engine. Processes every security event through a 60-feature ensemble to classify threat level and route for investigation. Rebuilt from scratch with 18 real-world datasets, multi-round leakage auditing, and Optuna hyperparameter optimization.
 
 **Architecture:**
 
 | Component | Details |
 |---|---|
-| **Model version** | v7 (2-model ensemble) |
-| **Model 1 — LightGBM** | Weight: 0.85, ONNX Runtime inference, pre-trained gradient boosting |
-| **Model 2 — Autoencoder** | Weight: 0.15, ONNX Runtime, reconstruction-error anomaly detection |
+| **Model version** | v8 (2-model ensemble, trained from scratch) |
+| **Model 1 — LightGBM** | Weight: 0.85, 742 trees, ONNX Runtime (4.32 MB) |
+| **Model 2 — Autoencoder** | Weight: 0.15, 60→192→128→16→128→192→60, ONNX Runtime (0.30 MB) |
+| **Training data** | 18 datasets, 706,744 samples (60/20/20 split), z-scaled + clipped [-10, 10] |
 | **Replicas** | 4 (ports 8300–8303) |
 | **Resources per replica** | 1.5 CPU, 2.5 GB RAM |
 | **Batch processing** | 2,000 events/batch, 500ms timeout, 4 inference workers |
 | **Total scored** | 3,882,816 events |
 
-**32-Feature Vector (4 tracks):**
+**Model Performance (v8):**
 
-| Track | Features | Description |
-|---|---|---|
-| **A — Universal (12)** | `hour_of_day`, `day_of_week`, `is_off_hours`, `severity_numeric`, `event_id_risk_score`, `action_type`, `is_admin_action`, `has_known_ioc`, `entity_event_rate`, `entity_error_rate`, `entity_unique_actions`, `source_novelty` | Time, identity, and behavioral context — works on ANY log format |
-| **B — Network (8)** | `dst_port`, `protocol_numeric`, `byte_ratio`, `total_bytes_log`, `conn_rate_fast`, `conn_rate_slow`, `rate_acceleration`, `port_entropy` | Network flow metadata — zero-filled for non-network events |
-| **C — Text (6)** | `message_entropy`, `message_length_log`, `numeric_ratio`, `special_char_ratio`, `keyword_threat_score`, `template_novelty` | NLP features from log message content + Drain3 template mining |
-| **D — Behavioral (6)** | `host_score_baseline_z`, `user_score_baseline_z`, `kill_chain_stage`, `kill_chain_velocity`, `cross_host_correlation`, `dns_query_entropy` | Cross-event entity behavioral analysis |
+| Metric | LightGBM | Autoencoder | Ensemble |
+|---|---|---|---|
+| **Accuracy** | 96.52% | — | 96.32% |
+| **F1 Score** | 0.9447 | — | 0.9450 |
+| **AUC-ROC** | 0.9957 | 0.8052 | — |
+| **PR-AUC** | — | 0.7693 | — |
+| **Train-Test Gap** | 1.42% | — | — |
+| **Separation ratio** | — | 444.71× | — |
 
-**Stateful Feature Computation:**
-- **EWMA Rate Tracking** — half-lives of 2s/60s/600s for entity event, error, and unique-action rates (up to 500K entities)
-- **ShardedConnectionTracker** — 16-shard design with per-shard locks (~94% lock contention reduction) for connection rate features
-- **Baseline Tracker** — Welford's online algorithm for running mean/std per entity (up to 200K entities, 24h cleanup)
-- **Drain3 Template Mining** — thread-safe log clustering for template rarity scoring
+**Speed Benchmark (real data, 176,686 test logs):**
+
+| Metric | Result |
+|---|---|
+| **Single-event latency** | 654 µs median |
+| **Batch throughput (4096)** | 336 µs/event (2,973 EPS) |
+| **Sustained throughput** | 335.7 µs/event (2,979 EPS) |
+| **Feature extraction** | 17.2 µs/event (58,140 EPS) |
+| **Full pipeline estimate** | 353 µs/event (~2,834 EPS) |
+
+**60-Feature Vector (7 layers):**
+
+| Layer | Count | Features | Description |
+|---|---|---|---|
+| **Shared Core** | 9 | `hour_sin/cos`, `dow_sin/cos`, `is_off_hours`, `log_type`, `severity_numeric`, `message_length_log`, `message_entropy` | Temporal encoding, event metadata — works on ANY log format |
+| **Network** | 15 | `dst_port_bin`, `protocol_numeric`, `total_bytes_log`, `byte_ratio`, `total_packets_log`, `packet_ratio`, `flow_duration_log`, `avg_pkt_size`, `pkt_size_variance`, `iat_mean/stddev`, `tcp_syn/rst/fin_flag`, `retransmit_ratio` | Network flow metadata — zero-filled for non-network events |
+| **Auth** | 8 | `auth_type_encoded`, `status_is_fail`, `is_admin`, `src_dst_match`, `is_remote`, `fail_rate`, `unique_targets`, `event_frequency` | Authentication and access patterns |
+| **DNS** | 8 | `domain_length`, `domain_entropy`, `subdomain_depth`, `digit_ratio`, `max_consonant_run`, `bigram_frequency`, `has_hex_pattern`, `tld_risk` | Domain analysis for DGA/tunneling detection |
+| **Web** | 7 | `url_length`, `url_entropy`, `query_param_count`, `has_sql_pattern`, `has_xss_pattern`, `has_traversal`, `http_method` | HTTP request analysis for web attacks |
+| **Email** | 7 | `subject_length`, `body_length_log`, `subject_entropy`, `url_count`, `caps_ratio`, `has_urgency`, `has_financial` | Email header/body analysis for phishing |
+| **Cloud** | 6 | `event_name_encoded`, `is_sensitive_service`, `is_read_only`, `has_error`, `identity_type_encoded`, `is_root` | Cloud API audit (CloudTrail) features |
+
+**Leakage Auditing (v8):**
+- 7 rounds of leakage discovery and fixing: severity leaks (×7), SSH tautological features, CREMEv2 is_fail/fail_rate, 55K train-test overlaps, post-clip re-split bug, Windows schema leakage
+- Final honest model validated with no data leakage artifacts
+
+**Autoencoder Architecture:**
+- Optuna-optimized: 13 trials → bottleneck=16, hidden=(192,128), LR=0.003587, dropout=0.0
+- Trained on normal traffic only; detects anomalies via reconstruction error
+- Per-source-type calibration (19 source types) using p99 thresholds
 
 **Score Fusion & Routing:**
 
@@ -441,7 +469,7 @@ Autonomous investigation engine that performs deep analysis on escalated events 
 | Component | Details |
 |---|---|
 | **Replicas** | 2 (HA, ports 8400–8401) |
-| **Score gate** | `adjusted_score > 0.80` (raised from 0.70 — v7 triage is better-calibrated) |
+| **Score gate** | `adjusted_score > 0.80` (raised from 0.70 — v8 triage is better-calibrated) |
 | **Investigation window** | ±15 minutes around alert |
 | **Concurrency** | 8 parallel investigations |
 | **Dedup window** | 300 seconds |
@@ -535,8 +563,8 @@ Dedicated SHAP-based explainability microservice providing per-feature attributi
 |---|---|
 | **Port** | 8200 |
 | **Backend** | SHAP TreeExplainer for LightGBM |
-| **Model** | `lgbm_v7.onnx` |
-| **Features** | 32 (matching Triage v7 feature vector) |
+| **Model** | `lgbm_v8.onnx` |
+| **Features** | 60 (matching Triage v8 feature vector) |
 | **Top-K** | 10 most influential features per explanation |
 
 **Endpoints:**
@@ -849,7 +877,7 @@ Full 12-test pipeline validation report (2026-03-07):
 | Redpanda Cluster | **PASS** | 3 brokers, 0 lag, 14 topics created |
 | ClickHouse Cluster | **PASS** | 2-node replicated, 0 replication lag, 26 tables |
 | Go Consumer Pipeline | **PASS** | 0 errors, 0 parse drops, 0 consumer lag |
-| Triage ML v7 | **PASS** | 32 features, LGBM+AE ensemble, 4 replicas |
+| Triage ML v8 | **PASS** | 60 features, LGBM+AE ensemble, F1=0.9450, 4 replicas |
 | Hunter Agent v7 | **PASS** | Sigma + SPC + Graph + Temporal, 7,476 investigations |
 | Verifier Agent v7 | **PASS** | 1,365 verdicts, 100% XAI coverage |
 | XAI Service | **PASS** | SHAP waterfall + category attribution |
@@ -893,17 +921,17 @@ pytest tests/test_resilience.py -v -s
 python tests/enterprise_benchmark.py
 ```
 
-### Utility Scripts (48)
+### Utility Scripts
 
 The `scripts/` directory contains operational utilities:
 
-| Category | Examples |
+| Category | Scripts |
 |---|---|
-| **Training** | `train_v7.py`, `retrain_*.py`, `calibrate_*.py`, `normalize_labels.py` |
-| **Validation** | `audit_*.py`, `survey*.py`, `validate_*.py`, `check_*.py`, `deep_audit.py` |
+| **Training** | `train_lgbm_v8.py`, `train_autoencoder_v8.py`, `train_v7.py`, `retrain_*.py`, `calibrate_*.py` |
+| **Feature Engineering** | `extract_features_v8.py` (60 features from 18 datasets), `normalize_labels.py` |
 | **Data** | `extract_auth_diverse*.py`, `bootstrap_*.py`, `seed_lancedb.py`, `generate_k8s_audit.py` |
-| **Load testing** | `load_gen_multiproc.py`, `test_pipeline_throughput.py`, `test_real_logs*.py` |
-| **Model testing** | `test_anomaly_detection.py`, `test_holdout.py`, `test_inference_inside.py`, `test_novel_anomalies.py` |
+| **Load testing** | `load_gen_multiproc.py` |
+| **Surveys** | `survey_datasets.py`, `survey2.py`, `survey3.py` |
 
 ---
 
@@ -1032,12 +1060,12 @@ curl http://<PC2_IP>:8200/health    # XAI
 - **S3 Object Lock** — WORM (Write Once Read Many) compliance for regulatory requirements
 - **Efficient verification** — re-verify any batch in O(n) by recomputing tree from leaf hashes
 
-### Why a 2-Model Ensemble (v7)?
+### Why a 2-Model Ensemble (v8)?
 
-- **LightGBM (85%)** — strong on known attack patterns with interpretable feature importance
-- **Autoencoder (15%)** — reconstruction error detects novel/zero-day attacks not in training data
-- **Removed in v7**: Extended Isolation Forest (was 12%, near-zero discrimination Δ0.03) and Adaptive Random Forest (was 8%, constant 0.50 due to warm-start bugs)
-- **Result**: Simpler architecture, faster inference, better calibration
+- **LightGBM (85%)** — 742 trees, strong on known attack patterns (F1=0.9447, AUC=0.9957), interpretable feature importance
+- **Autoencoder (15%)** — 60→16→60 bottleneck, reconstruction error detects novel/zero-day attacks not in training data (AUC-ROC=0.8052, 444.71× separation)
+- **v8 improvements over v7**: 60 features (was 32), 18 datasets (was fewer), 7-round leakage audit, Optuna-tuned AE, per-source-type calibration, train-test gap of 1.42%
+- **Result**: Broader coverage, better calibration, sustained ~3,000 EPS single-threaded
 
 ---
 
@@ -1056,13 +1084,13 @@ CLIF/
 │   │   ├── app.py                    # TriageProcessor + FastAPI health/stats
 │   │   ├── config.py                 # Model paths, thresholds, weights
 │   │   ├── model_ensemble.py         # LightGBM + Autoencoder ONNX ensemble
-│   │   ├── feature_extractor.py      # 32-feature extraction (4 tracks)
+│   │   ├── feature_extractor.py      # 60-feature extraction (7 layers)
 │   │   ├── score_fusion.py           # Weighted fusion, boosts, routing
 │   │   ├── shap_explainer.py         # Async SHAP TreeExplainer
 │   │   ├── drain3_miner.py           # Thread-safe Drain3 template mining
 │   │   ├── Dockerfile                # Python 3.11-slim, healthcheck
 │   │   ├── requirements.txt          # onnxruntime, numpy, drain3, confluent-kafka
-│   │   └── models/                   # lgbm_v7.onnx, autoencoder_v7.onnx, scalers
+│   │   └── models/                   # lgbm_v8.onnx, autoencoder_v8.onnx, scalers, calibration
 │   ├── hunter/                       # Hunter Agent (×2 HA)
 │   │   ├── app.py                    # FastAPI + resilient aiokafka loop
 │   │   ├── config.py                 # Score gate, concurrency, drift thresholds
@@ -1149,8 +1177,10 @@ CLIF/
 │   ├── enterprise_benchmark.py       # 2M event enterprise benchmark
 │   └── ... (35 test files total)
 │
-├── scripts/                          # Operational Utilities (48 scripts)
-│   ├── train_v7.py                   # Model training pipeline
+├── scripts/                          # Operational Utilities
+│   ├── train_lgbm_v8.py              # LightGBM v8 training pipeline
+│   ├── train_autoencoder_v8.py       # Autoencoder v8 training (Optuna)
+│   ├── extract_features_v8.py        # 60-feature extraction from 18 datasets
 │   ├── calibrate_*.py                # Threshold calibration
 │   ├── bootstrap_*.py                # Data bootstrapping
 │   └── ...

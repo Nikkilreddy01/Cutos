@@ -59,7 +59,6 @@ x-pc1-hosts: &pc1-hosts
     - "clickhouse01:${DATA_IP}"
     - "clickhouse02:${DATA_IP}"
     - "clickhouse-keeper:${DATA_IP}"
-    - "minio1:${DATA_IP}"
     - "redpanda01:${DATA_IP}"
     - "redpanda02:${DATA_IP}"
     - "redpanda03:${DATA_IP}"
@@ -524,10 +523,6 @@ services:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-clif_logs}
-      MINIO_ENDPOINT: "http://${DATA_IP}:${MINIO_DATA_PORT:-9002}"
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clif_minio_admin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-clif_minio_secret_change_me}
-      MINIO_BUCKET_EVIDENCE: ${MINIO_BUCKET_EVIDENCE:-clif-evidence-archive}
       MERKLE_BATCH_WINDOW: ${MERKLE_BATCH_WINDOW:-1800}
       MERKLE_DAEMON_INTERVAL: ${MERKLE_DAEMON_INTERVAL:-30}
       LOG_LEVEL: INFO

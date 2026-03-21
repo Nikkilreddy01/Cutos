@@ -267,11 +267,19 @@ class ScoreFusion:
             adjustments_log[i].append(f"ioc_boost:{ioc_boost[i]:.3f}")
 
         # ── 4. Disagreement escalation (vectorized) ─────────────────────
+        # Guard: skip disagreement boost when AE is at its score cap.
+        # A capped AE (constant 0.50) provides no real signal — any
+        # "disagreement" is just |lgbm - 0.50| which is meaningless.
+        # Only apply when AE produces calibrated scores above the cap.
+        ae_cap = config.AE_SCORE_CAP
+        ae_is_meaningful = np.abs(ae - ae_cap) > 0.01  # AE not at cap
+
         disagreement = np.abs(lgbm.astype(np.float64) - ae.astype(np.float64))
         min_score = np.minimum(lgbm, ae)
         max_score = np.maximum(lgbm, ae)
         disagree_mask = (
-            (disagreement > config.DISAGREEMENT_THRESHOLD)
+            ae_is_meaningful
+            & (disagreement > config.DISAGREEMENT_THRESHOLD)
             & (max_score > config.DISAGREEMENT_ESCALATION_FLOOR)
             & (min_score > 0.30)
         )

@@ -102,7 +102,7 @@ KILL_CHAIN_BOOST_MAX = float(os.getenv("KILL_CHAIN_BOOST_MAX", "1.25"))
 # ── Cross-Host Correlation ──────────────────────────────────────────────────
 
 CROSS_HOST_WINDOW_SEC = float(os.getenv("CROSS_HOST_WINDOW_SEC", "900.0"))
-CROSS_HOST_MIN_SCORE = float(os.getenv("CROSS_HOST_MIN_SCORE", "0.60"))
+CROSS_HOST_MIN_SCORE = float(os.getenv("CROSS_HOST_MIN_SCORE", "0.85"))
 CROSS_HOST_MIN_HOSTS = float(os.getenv("CROSS_HOST_MIN_HOSTS", "5.0"))
 CROSS_HOST_BOOST = float(os.getenv("CROSS_HOST_BOOST", "1.10"))
 

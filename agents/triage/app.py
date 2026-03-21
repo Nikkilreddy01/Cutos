@@ -246,6 +246,7 @@ class TriageProcessor:
         )
         self._cross_host = CrossHostCorrelator(
             window_sec=config.CROSS_HOST_WINDOW_SEC,
+            min_score=config.CROSS_HOST_MIN_SCORE,
         )
 
         # ── Feature extractor (v8: stateless, no external deps) ───────

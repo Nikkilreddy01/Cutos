@@ -1,3 +1,2 @@
 clickhouse-driver[lz4]>=0.2.7,<1
-boto3>=1.34,<2
 orjson>=3.10,<4

@@ -103,10 +103,12 @@ class LightGBMONNX:
     @staticmethod
     def _session_options():
         import onnxruntime as ort
+        import multiprocessing
 
         opts = ort.SessionOptions()
-        opts.inter_op_num_threads = 1
-        opts.intra_op_num_threads = 1
+        num_cores = multiprocessing.cpu_count()
+        opts.inter_op_num_threads = max(2, num_cores // 2)
+        opts.intra_op_num_threads = max(2, num_cores // 2)
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         return opts
 
@@ -192,10 +194,12 @@ class AutoencoderONNX:
     @staticmethod
     def _session_options():
         import onnxruntime as ort
+        import multiprocessing
 
         opts = ort.SessionOptions()
-        opts.inter_op_num_threads = 1
-        opts.intra_op_num_threads = 1
+        num_cores = multiprocessing.cpu_count()
+        opts.inter_op_num_threads = max(2, num_cores // 2)
+        opts.intra_op_num_threads = max(2, num_cores // 2)
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         return opts
 

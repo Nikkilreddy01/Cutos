@@ -12,6 +12,7 @@ v8 changes:
 """
 
 import os
+import multiprocessing
 
 # ── Kafka / Redpanda ────────────────────────────────────────────────────────
 
@@ -76,7 +77,10 @@ DISAGREEMENT_ESCALATION_FLOOR = float(
 
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "2000"))
 BATCH_TIMEOUT_MS = int(os.getenv("BATCH_TIMEOUT_MS", "500"))
-INFERENCE_WORKERS = int(os.getenv("INFERENCE_WORKERS", "4"))
+INFERENCE_WORKERS = int(os.getenv(
+    "INFERENCE_WORKERS",
+    str(min(8, max(2, multiprocessing.cpu_count() // 2))),
+))
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 HEALTH_PORT = int(os.getenv("TRIAGE_PORT", "8300"))
 

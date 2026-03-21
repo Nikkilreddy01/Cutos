@@ -65,7 +65,9 @@ class BaselineTracker:
                 count, mean, m2, _ = self._entities[entity]
             else:
                 if len(self._entities) >= self._max_entities:
-                    return 0.0
+                    # Evict oldest entity instead of silently dropping
+                    oldest_key = min(self._entities, key=lambda k: self._entities[k][3])
+                    del self._entities[oldest_key]
                 count, mean, m2 = 0, 0.0, 0.0
 
             count += 1
@@ -227,54 +229,60 @@ class ScoreFusion:
         ae = model_scores["ae_scores"]
         combined = model_scores["combined"].copy()
 
-        # Vectorized adjustments
+        # ── Vectorized boost extraction ─────────────────────────────────
+        kc_stages = np.array([f.get("kill_chain_stage", 0.0) for f in features_list])
+        xhost_corrs = np.array([f.get("cross_host_correlation", 0.0) for f in features_list])
+        has_iocs = np.array([f.get("has_known_ioc", 0.0) for f in features_list])
+
+        # Per-event adjustment log (still needs list for string tracking)
         adjustments_log = [[] for _ in range(n)]
 
-        for i in range(n):
-            feat = features_list[i]
+        # ── 1. Kill-chain boost (vectorized) ────────────────────────────
+        kc_mask = kc_stages >= 2
+        kc_boost = np.where(
+            kc_mask,
+            np.minimum(1.0 + kc_stages * config.KILL_CHAIN_BOOST_PER_STAGE,
+                       config.KILL_CHAIN_BOOST_MAX),
+            1.0,
+        )
+        combined *= kc_boost
+        for i in np.where(kc_mask)[0]:
+            adjustments_log[i].append(
+                f"kc_boost:{kc_boost[i]:.2f}(stage={int(kc_stages[i])})"
+            )
 
-            # ── 1. Kill-chain boost ─────────────────────────────────────
-            kc_stage = feat.get("kill_chain_stage", 0.0)
-            if kc_stage >= 2:
-                boost = min(
-                    1.0 + kc_stage * config.KILL_CHAIN_BOOST_PER_STAGE,
-                    config.KILL_CHAIN_BOOST_MAX,
-                )
-                combined[i] *= boost
-                adjustments_log[i].append(
-                    f"kc_boost:{boost:.2f}(stage={int(kc_stage)})"
-                )
+        # ── 2. Cross-host correlation boost (vectorized) ────────────────
+        xhost_mask = xhost_corrs >= config.CROSS_HOST_MIN_HOSTS
+        combined = np.where(xhost_mask, combined * config.CROSS_HOST_BOOST, combined)
+        for i in np.where(xhost_mask)[0]:
+            adjustments_log[i].append(
+                f"xhost_boost:{config.CROSS_HOST_BOOST:.2f}(hosts={xhost_corrs[i]:.0f})"
+            )
 
-            # ── 2. Cross-host correlation boost ─────────────────────────
-            xhost = feat.get("cross_host_correlation", 0.0)
-            if xhost >= config.CROSS_HOST_MIN_HOSTS:
-                combined[i] *= config.CROSS_HOST_BOOST
-                adjustments_log[i].append(f"xhost_boost:{config.CROSS_HOST_BOOST:.2f}(hosts={xhost:.0f})")
+        # ── 3. IOC context-aware boost (vectorized) ─────────────────────
+        ioc_mask = has_iocs > 0.5
+        ioc_boost = config.IOC_BOOST_BASE + config.IOC_BOOST_SCALE * combined
+        combined = np.where(ioc_mask, combined + ioc_boost, combined)
+        for i in np.where(ioc_mask)[0]:
+            adjustments_log[i].append(f"ioc_boost:{ioc_boost[i]:.3f}")
 
-            # ── 3. IOC context-aware boost ──────────────────────────────
-            has_ioc = feat.get("has_known_ioc", 0.0)
-            if has_ioc > 0.5:
-                ioc_boost = config.IOC_BOOST_BASE + config.IOC_BOOST_SCALE * combined[i]
-                combined[i] += ioc_boost
-                adjustments_log[i].append(f"ioc_boost:{ioc_boost:.3f}")
-
-            # ── 4. Disagreement escalation ──────────────────────────────
-            # Only escalate when BOTH models show elevated scores and
-            # disagree — prevents false escalation from a single noisy model.
-            disagreement = abs(float(lgbm[i]) - float(ae[i]))
-            min_score = min(float(lgbm[i]), float(ae[i]))
-            max_score = max(float(lgbm[i]), float(ae[i]))
-            if (
-                disagreement > config.DISAGREEMENT_THRESHOLD
-                and max_score > config.DISAGREEMENT_ESCALATION_FLOOR
-                and min_score > 0.30  # both models must show some signal
-            ):
-                # Damped escalation: blend toward 0.95 rather than hard-set
-                escalation_target = 0.90 + 0.05 * min(disagreement, 1.0)
-                combined[i] = max(combined[i], escalation_target)
-                adjustments_log[i].append(
-                    f"disagree_escalate(Δ={disagreement:.2f},target={escalation_target:.2f})"
-                )
+        # ── 4. Disagreement escalation (vectorized) ─────────────────────
+        disagreement = np.abs(lgbm.astype(np.float64) - ae.astype(np.float64))
+        min_score = np.minimum(lgbm, ae)
+        max_score = np.maximum(lgbm, ae)
+        disagree_mask = (
+            (disagreement > config.DISAGREEMENT_THRESHOLD)
+            & (max_score > config.DISAGREEMENT_ESCALATION_FLOOR)
+            & (min_score > 0.30)
+        )
+        escalation_target = 0.90 + 0.05 * np.minimum(disagreement, 1.0)
+        combined = np.where(
+            disagree_mask, np.maximum(combined, escalation_target), combined
+        )
+        for i in np.where(disagree_mask)[0]:
+            adjustments_log[i].append(
+                f"disagree_escalate(Δ={disagreement[i]:.2f},target={escalation_target[i]:.2f})"
+            )
 
         # Clamp to [0, 1]
         combined = np.clip(combined, 0.0, 1.0)

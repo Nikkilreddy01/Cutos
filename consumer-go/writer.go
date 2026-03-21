@@ -156,10 +156,12 @@ func (w *ClickHouseWriter) reconnect() {
 		if err := w.connect(); err == nil {
 			return
 		}
-		time.Sleep(sleep)
+		// Jittered backoff to avoid thundering herd on reconnect
+		jitter := time.Duration(rand.Int63n(int64(sleep / 2)))
+		time.Sleep(sleep + jitter)
 		sleep *= 2
-		if sleep > 30*time.Second {
-			sleep = 30 * time.Second
+		if sleep > 15*time.Second {
+			sleep = 15 * time.Second
 		}
 	}
 }

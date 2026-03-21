@@ -674,7 +674,7 @@ transforms:
 
       } else {
         # ── Raw log: tag DEBUG events (never drop — zero data loss) ────
-        _lvl = if exists(.level) { to_string!(.level) } else { "INFO" }
+        _lvl = if exists(.level) { to_string(.level) } else { "INFO" }
         _is_debug = (_lvl == "DEBUG")
         _src = if exists(.source) { to_string!(.source) } else { "vector" }
 

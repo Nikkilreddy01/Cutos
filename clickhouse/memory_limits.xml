@@ -1,4 +1,5 @@
 <clickhouse>
-    <!-- Increase from default 2 GB to 6 GB to handle large multi-partition inserts -->
-    <max_server_memory_usage>6442450944</max_server_memory_usage>
+    <!-- Align with container memory limit (4G primary).
+         3G server cap leaves ~1G for OS/buffers. -->
+    <max_server_memory_usage>3221225472</max_server_memory_usage>
 </clickhouse>

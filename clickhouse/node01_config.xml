@@ -37,7 +37,7 @@
     <!-- MergeTree Engine Tuning                                           -->
     <!-- ================================================================= -->
     <merge_tree>
-        <parts_to_delay_insert>300</parts_to_delay_insert>
+        <parts_to_delay_insert>150</parts_to_delay_insert>
         <parts_to_throw_insert>600</parts_to_throw_insert>
         <max_bytes_to_merge_at_max_space_in_pool>161061273600</max_bytes_to_merge_at_max_space_in_pool>
         <number_of_free_entries_in_pool_to_execute_mutation>4</number_of_free_entries_in_pool_to_execute_mutation>
@@ -48,7 +48,7 @@
     <!-- ================================================================= -->
     <!-- Background Pool Sizing                                            -->
     <!-- ================================================================= -->
-    <background_pool_size>8</background_pool_size>
+    <background_pool_size>16</background_pool_size>
     <background_move_pool_size>2</background_move_pool_size>
     <background_merges_mutations_concurrency_ratio>2</background_merges_mutations_concurrency_ratio>
     <background_schedule_pool_size>4</background_schedule_pool_size>
@@ -59,7 +59,7 @@
     <!-- ================================================================= -->
     <!-- Mark / Uncompressed Cache                                         -->
     <!-- ================================================================= -->
-    <mark_cache_size>536870912</mark_cache_size>
+    <mark_cache_size>268435456</mark_cache_size>
     <uncompressed_cache_size>268435456</uncompressed_cache_size>
 
     <remote_servers>

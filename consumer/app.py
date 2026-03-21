@@ -25,7 +25,7 @@ Environment variables:
     CLICKHOUSE_PASSWORD         ClickHouse password
     CLICKHOUSE_DB               target database (default: clif_logs)
     CONSUMER_GROUP_ID           Kafka consumer group
-    CONSUMER_BATCH_SIZE         max events per INSERT batch (default: 200000)
+    CONSUMER_BATCH_SIZE         max events per INSERT batch (default: 50000)
     CONSUMER_FLUSH_INTERVAL_SEC max seconds between flushes (default: 0.5)
     CONSUMER_MAX_RETRIES        retries on ClickHouse insert failure
     CONSUMER_POLL_BATCH         messages per consume() call (default: 10000)
@@ -90,9 +90,9 @@ CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "clif_admin")
 CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "clif_secure_password_change_me")
 CLICKHOUSE_DB = os.getenv("CLICKHOUSE_DB", "clif_logs")
 CONSUMER_GROUP = os.getenv("CONSUMER_GROUP_ID", "clif-clickhouse-consumer")
-BATCH_SIZE = int(os.getenv("CONSUMER_BATCH_SIZE", "500000"))
+BATCH_SIZE = int(os.getenv("CONSUMER_BATCH_SIZE", "50000"))
 FLUSH_INTERVAL = float(os.getenv("CONSUMER_FLUSH_INTERVAL_SEC", "0.5"))
-MAX_RETRIES = int(os.getenv("CONSUMER_MAX_RETRIES", "5"))
+MAX_RETRIES = int(os.getenv("CONSUMER_MAX_RETRIES", "3"))
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 
 # Performance tuning knobs

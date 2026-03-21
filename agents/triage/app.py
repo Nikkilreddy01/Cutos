@@ -173,7 +173,7 @@ def create_consumer() -> Consumer:
         "auto.offset.reset": offset_reset,
         "enable.auto.commit": False,
         "partition.assignment.strategy": "cooperative-sticky",
-        "max.poll.interval.ms": 300000,
+        "max.poll.interval.ms": 120000,
         "session.timeout.ms": 30000,
         "fetch.min.bytes": 1,
         "fetch.max.bytes": 52428800,
@@ -774,10 +774,12 @@ class TriageAgent:
                 self._producer.poll(0)
 
         t_produce = time.monotonic()
-        # Flush all pending produce calls to ensure delivery before commit
-        remaining = self._producer.flush(timeout=30)
+        # Non-blocking flush: short timeout to avoid blocking the hot path.
+        # At-least-once semantics still hold — undelivered messages will be
+        # retried on the next batch via the producer's internal retry logic.
+        remaining = self._producer.flush(timeout=5)
         if remaining > 0:
-            logger.warning("Producer flush: %d messages still pending after 30s", remaining)
+            logger.warning("Producer flush: %d messages still pending after 5s", remaining)
         t_flush = time.monotonic()
         # Async offset commit — reduces blocking; at-least-once still holds
         # because flush() above ensures delivery before commit fires

@@ -146,6 +146,9 @@ CT_EVENT_NAMES = [
     "CreateDBInstance", "ModifyDBInstance", "DeleteDBInstance",
 ]
 
+# O(1) lookup instead of O(n) linear search
+CT_EVENT_NAME_TO_IDX = {name: float(i) for i, name in enumerate(CT_EVENT_NAMES)}
+
 SENSITIVE_SERVICES = {
     "iam.amazonaws.com", "sts.amazonaws.com", "kms.amazonaws.com",
     "secretsmanager.amazonaws.com", "organizations.amazonaws.com",
@@ -539,11 +542,7 @@ class FeatureExtractor:
                 else event.get("identity_type", "")
             )
 
-            evt_idx = -1.0
-            for i, name in enumerate(CT_EVENT_NAMES):
-                if name == event_name:
-                    evt_idx = float(i)
-                    break
+            evt_idx = CT_EVENT_NAME_TO_IDX.get(event_name, -1.0)
 
             id_type_map = {
                 "Root": 0, "IAMUser": 1, "AssumedRole": 2,

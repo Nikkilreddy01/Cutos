@@ -26,6 +26,7 @@ export async function GET(request: Request) {
           merkle_root: string;
           merkle_depth: string;
           s3_key: string;
+          s3_version_id: string;
           status: string;
           prev_merkle_root: string;
         }>(
@@ -39,6 +40,7 @@ export async function GET(request: Request) {
              merkle_root,
              merkle_depth,
              s3_key,
+             s3_version_id,
              status,
              prev_merkle_root
            FROM clif_logs.evidence_anchors
@@ -77,6 +79,7 @@ export async function GET(request: Request) {
           merkleDepth: Number(b.merkle_depth),
           // Only expose filename, not full S3 key path (security)
           s3Key: b.s3_key ? b.s3_key.split("/").pop() || "" : "",
+          s3VersionId: b.s3_version_id || "",
           status: b.status,
           prevMerkleRoot: b.prev_merkle_root,
         })),

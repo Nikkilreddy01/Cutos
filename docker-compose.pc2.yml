@@ -1,7 +1,7 @@
 # =============================================================================
 # CLIF — PC2 Compute & Presentation Tier (Windows — same cores/RAM as PC1)
 # =============================================================================
-# Runs: Triage Agent ×4, Hunter Agent ×2, Verifier Agent, XAI Service, Merkle,
+# Runs: Triage Agent ×4, Hunter Agent ×2, Verifier Agent ×2, XAI Service, Merkle,
 #       LanceDB, Redpanda Console, Prometheus, Grafana.
 #
 # ┌─────────────────────────────────────────────────────────────────────────┐
@@ -97,6 +97,22 @@ x-triage-env: &triage-env
   DEFAULT_ANOMALOUS_THRESHOLD: "0.90"
   DISAGREEMENT_THRESHOLD: "0.50"
   DISAGREEMENT_ESCALATION_FLOOR: "0.75"
+  # ── Rule-based detection (v8.1 — augments ML model gaps)
+  SSH_BRUTE_FORCE_ENABLED: "true"
+  SSH_BRUTE_FORCE_MIN_FAIL_RATE: "0.7"
+  SSH_BRUTE_FORCE_MIN_EVENT_FREQ: "0.5"
+  SSH_BRUTE_FORCE_SCORE_FLOOR: "0.92"
+  WINDOWS_ATTACK_RULE_ENABLED: "true"
+  WINDOWS_ATTACK_RULE_SCORE_FLOOR: "0.85"
+  DNS_EXFIL_RULE_ENABLED: "true"
+  DNS_EXFIL_MIN_DOMAIN_LENGTH: "40"
+  DNS_EXFIL_MIN_SUBDOMAIN_DEPTH: "3"
+  DNS_EXFIL_MAX_BIGRAM_FREQ: "0.20"
+  DNS_EXFIL_SCORE_FLOOR: "0.88"
+  LATERAL_MOVEMENT_RULE_ENABLED: "false"
+  LATERAL_MOVEMENT_MIN_UNIQUE_TARGETS: "1.04"
+  LATERAL_MOVEMENT_SCORE_FLOOR: "0.85"
+  LATERAL_MOVEMENT_MIN_EVENT_FREQ: "1.30"
   # ── v8 Operational
   BATCH_SIZE: "5000"
   BATCH_TIMEOUT_MS: "500"
@@ -188,7 +204,7 @@ x-hunter-env: &hunter-env
   HUNTER_SCORE_GATE: "0.65"
   INVESTIGATION_WINDOW_MIN: "15"
   HUNTER_CONCURRENCY: "20"
-  DEDUP_WINDOW_SEC: "10"
+  DEDUP_WINDOW_SEC: "30"
   BATCH_SIZE: "100"
   # ── Sigma rules
   SIGMA_RULES_DIR: "/app/sigma/rules"
@@ -404,6 +420,7 @@ services:
     build:
       context: ./agents/verifier
       dockerfile: Dockerfile
+    image: clif-verifier-agent:latest
     <<: *pc1-hosts
     depends_on:
       lancedb:
@@ -416,8 +433,9 @@ services:
       TOPIC_OUTPUT: "verifier-results"
       TOPIC_DEAD_LETTER: "dead-letter"
       KAFKA_AUTO_OFFSET_RESET: "earliest"
-      KAFKA_MAX_POLL_RECORDS: "50"
-      VERIFIER_CONCURRENCY: "8"
+      KAFKA_MAX_POLL_RECORDS: "200"
+      VERIFIER_CONCURRENCY: "20"
+      DEDUP_WINDOW_SEC: "30"
       # ── HMAC inter-agent message integrity
       CLIF_HMAC_KEY: ${CLIF_HMAC_KEY:-clif-default-hmac-key-change-me}
       REQUIRE_HMAC: "false"
@@ -454,10 +472,75 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '2.0'
-          memory: 1024M
+          cpus: '3.0'
+          memory: 2048M
         reservations:
           cpus: '0.5'
+          memory: 512M
+
+  # ── Verifier Agent 2 (v8 — HA replica, same consumer group) ──
+  clif-verifier-agent-2:
+    container_name: clif-verifier-agent-2
+    hostname: clif-verifier-agent-2
+    image: clif-verifier-agent:latest
+    build:
+      context: ./agents/verifier
+      dockerfile: Dockerfile
+    <<: *pc1-hosts
+    depends_on:
+      lancedb:
+        condition: service_healthy
+    environment:
+      # ── Kafka
+      KAFKA_BROKERS: "${DATA_IP}:17092,${DATA_IP}:29900,${DATA_IP}:39092"
+      CONSUMER_GROUP_ID: "clif-verifier-agent"
+      TOPIC_INPUT: "hunter-results"
+      TOPIC_OUTPUT: "verifier-results"
+      TOPIC_DEAD_LETTER: "dead-letter"
+      KAFKA_AUTO_OFFSET_RESET: "earliest"
+      KAFKA_MAX_POLL_RECORDS: "200"
+      VERIFIER_CONCURRENCY: "20"
+      DEDUP_WINDOW_SEC: "30"
+      # ── HMAC inter-agent message integrity
+      CLIF_HMAC_KEY: ${CLIF_HMAC_KEY:-clif-default-hmac-key-change-me}
+      REQUIRE_HMAC: "false"
+      # ── ClickHouse (HTTP protocol, port 8123 — clickhouse-connect)
+      CLICKHOUSE_HOST: ${DATA_IP}
+      CLICKHOUSE_PORT: ${CLICKHOUSE_HTTP_PORT:-8123}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
+      CLICKHOUSE_DATABASE: ${CLICKHOUSE_DB:-clif_logs}
+      # ── LanceDB
+      LANCEDB_URL: "http://lancedb:8100"
+      LANCEDB_TIMEOUT_SEC: "5.0"
+      # ── Verifier parameters
+      VERIFIER_PORT: "8500"
+      SKIP_NEGATIVE_VERDICTS: "true"
+      TIMELINE_WINDOW_HOURS: "24"
+      FP_SIMILARITY_THRESHOLD: "0.3"
+      IOC_LOOKBACK_HOURS: "72"
+      EVIDENCE_LOOKBACK_HOURS: "2"
+      LOG_LEVEL: INFO
+    ports:
+      - "8501:8500"
+    networks:
+      - clif-backend
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8500/health')\""]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    logging: *default-logging
+    restart: unless-stopped
+    stop_grace_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'
+          memory: 1536M
+        reservations:
+          cpus: '0.25'
           memory: 256M
 
   # =========================================================================

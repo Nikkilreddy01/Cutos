@@ -73,6 +73,56 @@ DISAGREEMENT_ESCALATION_FLOOR = float(
     os.getenv("DISAGREEMENT_ESCALATION_FLOOR", "0.70")
 )
 
+# ── SSH Brute Force Rule ────────────────────────────────────────────────────
+# The LightGBM model was trained on SSH attacks that only targeted non-admin
+# usernames (invalid_user type).  Admin-targeting brute force (root, admin)
+# produces feature vectors the model considers "benign".  This rule-based
+# detector catches those cases using deterministic indicators.
+
+SSH_BRUTE_FORCE_ENABLED = os.getenv("SSH_BRUTE_FORCE_ENABLED", "true").lower() == "true"
+SSH_BRUTE_FORCE_MIN_FAIL_RATE = float(os.getenv("SSH_BRUTE_FORCE_MIN_FAIL_RATE", "0.7"))
+SSH_BRUTE_FORCE_MIN_EVENT_FREQ = float(os.getenv("SSH_BRUTE_FORCE_MIN_EVENT_FREQ", "0.5"))
+SSH_BRUTE_FORCE_SCORE_FLOOR = float(os.getenv("SSH_BRUTE_FORCE_SCORE_FLOOR", "0.92"))
+
+# ── Windows Attack Pattern Rule ─────────────────────────────────────────────
+# The LightGBM model scores many real Windows attack events (MITRE ATT&CK)
+# below the suspicious threshold because the auth-layer features (fail_rate,
+# unique_targets, event_frequency) require accumulated entity history that
+# may be sparse.  This rule uses deterministic per-event indicators:
+#   A) Security log: severity_numeric >= 2 (high-risk EventIDs)
+#   B) Sysmon: attack-indicative content (suspicious processes, credential
+#      access, persistence, encoded payloads)
+
+WINDOWS_ATTACK_RULE_ENABLED = os.getenv("WINDOWS_ATTACK_RULE_ENABLED", "true").lower() == "true"
+WINDOWS_ATTACK_RULE_SCORE_FLOOR = float(os.getenv("WINDOWS_ATTACK_RULE_SCORE_FLOOR", "0.85"))
+
+# ── DNS Exfiltration Rule ───────────────────────────────────────────────────
+# The LightGBM model was trained on DGA (short random domains).  DNS exfil
+# uses long encoded subdomains for data tunneling — a structurally different
+# pattern the model scores as benign.  This rule detects tunneling indicators:
+#   - domain_length >= threshold (encoded data produces long names)
+#   - subdomain_depth >= threshold (deeply nested subdomains)
+#   - bigram_frequency < threshold (encoded data, not natural language)
+#   - has_hex_pattern (hexadecimal encoding common in exfil)
+# Requires >= 2 indicators to trigger (reduces false positives).
+
+DNS_EXFIL_RULE_ENABLED = os.getenv("DNS_EXFIL_RULE_ENABLED", "true").lower() == "true"
+DNS_EXFIL_MIN_DOMAIN_LENGTH = float(os.getenv("DNS_EXFIL_MIN_DOMAIN_LENGTH", "40"))
+DNS_EXFIL_MIN_SUBDOMAIN_DEPTH = float(os.getenv("DNS_EXFIL_MIN_SUBDOMAIN_DEPTH", "3"))
+DNS_EXFIL_MAX_BIGRAM_FREQ = float(os.getenv("DNS_EXFIL_MAX_BIGRAM_FREQ", "0.20"))
+DNS_EXFIL_SCORE_FLOOR = float(os.getenv("DNS_EXFIL_SCORE_FLOOR", "0.88"))
+
+# ── Lateral Movement Rule ───────────────────────────────────────────────────
+# Credential-based lateral movement: successful remote auth to many distinct
+# targets.  High threshold (10+ machines) avoids false positives on normal
+# admins or shared-service accounts.  Also requires sufficient event volume
+# to ensure we're not triggering on sparse entity-tracker data.
+
+LATERAL_MOVEMENT_RULE_ENABLED = os.getenv("LATERAL_MOVEMENT_RULE_ENABLED", "false").lower() == "true"
+LATERAL_MOVEMENT_MIN_UNIQUE_TARGETS = float(os.getenv("LATERAL_MOVEMENT_MIN_UNIQUE_TARGETS", "1.04"))
+LATERAL_MOVEMENT_SCORE_FLOOR = float(os.getenv("LATERAL_MOVEMENT_SCORE_FLOOR", "0.85"))
+LATERAL_MOVEMENT_MIN_EVENT_FREQ = float(os.getenv("LATERAL_MOVEMENT_MIN_EVENT_FREQ", "1.30"))
+
 # ── Operational ─────────────────────────────────────────────────────────────
 
 BATCH_SIZE = int(os.getenv("BATCH_SIZE", "2000"))

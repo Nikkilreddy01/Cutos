@@ -171,6 +171,197 @@ class DriftMonitor:
         return float(np.sum((current - reference) * np.log(current / reference)))
 
 
+# ── Sysmon attack-content detector ──────────────────────────────────────────
+
+# Sysmon EventIDs that record attack-relevant activity
+_SYSMON_PROCESS_CREATE = {"1"}
+_SYSMON_NETWORK_CONNECT = {"3"}
+_SYSMON_PROCESS_ACCESS = {"10"}
+_SYSMON_FILE_CREATE = {"11"}
+_SYSMON_REGISTRY = {"12", "13", "14"}
+_SYSMON_IMAGE_LOAD = {"7"}
+_SYSMON_ALL = _SYSMON_PROCESS_CREATE | _SYSMON_NETWORK_CONNECT | \
+    _SYSMON_PROCESS_ACCESS | _SYSMON_FILE_CREATE | _SYSMON_REGISTRY | \
+    _SYSMON_IMAGE_LOAD | {"5", "8", "9", "15", "17", "18", "22", "23", "25"}
+
+# Attack indicators: process execution
+_SUSPICIOUS_EXECUTABLES = {
+    "powershell", "powershell.exe", "pwsh", "pwsh.exe",
+    "cmd.exe", "certutil", "certutil.exe",
+    "mshta", "mshta.exe", "regsvr32", "regsvr32.exe",
+    "rundll32", "rundll32.exe", "wmic", "wmic.exe",
+    "cscript", "cscript.exe", "wscript", "wscript.exe",
+    "bitsadmin", "bitsadmin.exe", "msbuild", "msbuild.exe",
+    "installutil", "installutil.exe",
+    "reg.exe", "whoami", "whoami.exe",
+    "net.exe", "net1.exe",
+    "sc.exe", "schtasks", "schtasks.exe",
+    "taskkill.exe", "nltest.exe", "ntdsutil.exe",
+}
+
+# Attack indicators: command-line patterns
+_SUSPICIOUS_CMD_PATTERNS = [
+    "-enc ", "-encodedcommand", "-nop ", "-noprofile",
+    "-windowstyle hidden", "-ep bypass", "-executionpolicy bypass",
+    "invoke-expression", "invoke-command", "iex(",
+    "downloadstring", "downloadfile", "net user ",
+    "net group ", "net localgroup ", "mimikatz",
+    "sekurlsa", "lsadump", "procdump", "comsvcs.dll",
+    "minidump", "whoami", "systeminfo", "ipconfig /all",
+    "tasklist /v", "schtasks /create", "at.exe",
+    "reg add", "reg save", "reg export",
+    "vssadmin", "wevtutil cl", "bcdedit",
+    "ntdsutil", "dsquery", "csvde", "ldifde",
+    "psexec", "wmiexec", "smbexec", "atexec",
+]
+
+# Attack indicators: credential access targets
+_CREDENTIAL_TARGETS = [
+    "lsass.exe", "lsass", "security account manager",
+    "sam", "ntds.dit", "credentials",
+]
+
+# Attack indicators: persistence locations
+_PERSISTENCE_INDICATORS = [
+    "\\run\\", "\\runonce\\", "\\services\\",
+    "\\currentversion\\run", "\\startup\\",
+    "\\winlogon\\", "\\userinit", "\\shell\\",
+    "\\scheduled tasks\\", "\\appinit_dlls",
+]
+
+# Attack indicators: suspicious parent→child relationships
+_SUSPICIOUS_PARENTS = {
+    "winword.exe", "excel.exe", "powerpnt.exe", "outlook.exe",
+    "wmiprvse.exe", "svchost.exe", "services.exe",
+}
+
+
+# Sensitive file paths for credential access detection
+_SENSITIVE_FILE_PATHS = [
+    "login data", "ntds.dit", "\\config\\sam", "\\config\\security",
+    ".kdbx", "id_rsa", "web data", "cookies",
+    "credential", "password", "\\config\\system",
+]
+
+# Known-safe BITS download domains (not attack indicators)
+_BITS_SAFE_DOMAINS = [
+    "microsoft.com", "windowsupdate.com", "windows.net",
+    "google.com", "googleapis.com", "gstatic.com",
+    "mozilla.org", "mozilla.com", "apple.com",
+]
+
+
+def _check_sysmon_attack(
+    event_id: str, msg: str, msg_entropy: float, msg_len_log: float
+) -> tuple:
+    """Check if a Sysmon event contains attack indicators.
+
+    Returns (triggered: bool, reason: str).
+    """
+    eid = event_id.strip()
+    if eid not in _SYSMON_ALL:
+        return False, ""
+
+    # EventID 1: Process Create — check for suspicious executables/commands
+    if eid in _SYSMON_PROCESS_CREATE:
+        for exe in _SUSPICIOUS_EXECUTABLES:
+            if exe in msg:
+                for pat in _SUSPICIOUS_CMD_PATTERNS:
+                    if pat in msg:
+                        return True, f"sysmon_proc_create(eid=1,exe={exe},pat)"
+                if exe not in ("cmd.exe", "powershell", "powershell.exe"):
+                    return True, f"sysmon_proc_create(eid=1,exe={exe})"
+                if msg_entropy > 4.5 and msg_len_log > 2.5:
+                    return True, f"sysmon_encoded_cmd(eid=1,ent={msg_entropy:.1f})"
+        # Processes running from temp/appdata directories
+        if "\\temp\\" in msg or "\\tmp\\" in msg:
+            if "image=" in msg:
+                return True, "sysmon_temp_exec(eid=1)"
+        if "appdata\\local\\temp" in msg and "image=" in msg:
+            return True, "sysmon_appdata_temp_exec(eid=1)"
+        # Suspicious parent processes spawning children
+        for parent in _SUSPICIOUS_PARENTS:
+            if f"parentimage" in msg and parent in msg:
+                return True, f"sysmon_parent_spawn(eid=1,parent={parent})"
+        return False, ""
+
+    # EventID 8: CreateRemoteThread — almost always injection
+    if eid == "8":
+        return True, "sysmon_remote_thread(eid=8)"
+
+    # EventID 10: Process Access — credential dumping detection
+    if eid in _SYSMON_PROCESS_ACCESS:
+        for target in _CREDENTIAL_TARGETS:
+            if target in msg:
+                return True, f"sysmon_cred_access(eid=10,target={target})"
+        return False, ""
+
+    # EventID 3: Network Connection — suspicious outbound connections
+    if eid in _SYSMON_NETWORK_CONNECT:
+        for exe in _SUSPICIOUS_EXECUTABLES:
+            if exe in msg:
+                return True, f"sysmon_net_connect(eid=3,exe={exe})"
+        # Network from temp directory processes
+        if "\\temp\\" in msg or "\\appdata\\" in msg:
+            return True, "sysmon_temp_net(eid=3)"
+        return False, ""
+
+    # EventID 11: File Create — suspicious file locations
+    if eid in _SYSMON_FILE_CREATE:
+        for indicator in _PERSISTENCE_INDICATORS:
+            if indicator in msg:
+                return True, f"sysmon_file_persist(eid=11)"
+        if ("\\temp\\" in msg or "\\tmp\\" in msg or "\\appdata\\" in msg):
+            if msg_entropy > 4.0:
+                return True, f"sysmon_temp_file(eid=11,ent={msg_entropy:.1f})"
+        return False, ""
+
+    # EventID 12/13/14: Registry — persistence/security modifications
+    if eid in _SYSMON_REGISTRY:
+        for indicator in _PERSISTENCE_INDICATORS:
+            if indicator in msg:
+                return True, f"sysmon_reg_persist(eid={eid})"
+        return False, ""
+
+    # EventID 7: Image Loaded — DLL side-loading or suspicious loads
+    if eid in _SYSMON_IMAGE_LOAD:
+        if "unsigned" in msg or "expired" in msg:
+            return True, "sysmon_unsigned_dll(eid=7)"
+        if "\\temp\\" in msg or "\\appdata\\" in msg or "\\downloads\\" in msg:
+            return True, "sysmon_suspicious_dll(eid=7)"
+        # DLL loads by suspicious processes
+        for exe in _SUSPICIOUS_EXECUTABLES:
+            if exe in msg:
+                return True, f"sysmon_dll_load_by(eid=7,exe={exe})"
+        return False, ""
+
+    # EventID 17/18: Named Pipe — C2 and lateral movement indicator
+    if eid in ("17", "18"):
+        return True, f"sysmon_named_pipe(eid={eid})"
+
+    # EventID 19/20/21: WMI Event — persistence mechanism
+    if eid in ("19", "20", "21"):
+        return True, f"sysmon_wmi_event(eid={eid})"
+
+    # EventID 22: DNS Query from Sysmon — check for suspicious processes
+    if eid == "22":
+        for exe in _SUSPICIOUS_EXECUTABLES:
+            if exe in msg:
+                return True, f"sysmon_dns_query(eid=22,exe={exe})"
+        return False, ""
+
+    # Other Sysmon events: flag high-entropy content as suspicious
+    if msg_entropy > 5.0 and msg_len_log > 2.5:
+        return True, f"sysmon_high_entropy(eid={eid},ent={msg_entropy:.1f})"
+
+    # EventID 5: Process Terminated — only suspicious from temp dirs
+    if eid == "5":
+        if "\\temp\\" in msg or "\\appdata\\local\\temp" in msg:
+            return True, "sysmon_temp_proc_exit(eid=5)"
+
+    return False, ""
+
+
 # ── Score Fusion Engine ─────────────────────────────────────────────────────
 
 class ScoreFusion:
@@ -291,6 +482,228 @@ class ScoreFusion:
             adjustments_log[i].append(
                 f"disagree_escalate(Δ={disagreement[i]:.2f},target={escalation_target[i]:.2f})"
             )
+
+        # ── 5. SSH brute force rule-based detection ─────────────────────
+        # The LightGBM model was trained exclusively on SSH "invalid_user"
+        # attacks (non-admin usernames).  Admin-targeting brute force
+        # (root, admin) produces features the model scores as benign.
+        # This rule catches those cases using deterministic indicators:
+        #   - source_type is syslog (SSH logs)
+        #   - fail_rate >= threshold (sustained authentication failures)
+        #   - status_is_fail == 1 (current event IS a failure)
+        #   - event_frequency >= threshold (enough events to be meaningful)
+        #   - lgbm score is low (model missed it)
+        if config.SSH_BRUTE_FORCE_ENABLED:
+            ssh_floor = config.SSH_BRUTE_FORCE_SCORE_FLOOR
+            min_fail = config.SSH_BRUTE_FORCE_MIN_FAIL_RATE
+            min_freq = config.SSH_BRUTE_FORCE_MIN_EVENT_FREQ
+
+            for i in range(n):
+                feat = features_list[i]
+                if feat.get("_source_type", "") != "syslog":
+                    continue
+                fail_rate = feat.get("fail_rate", 0.0)
+                status_fail = feat.get("status_is_fail", 0.0)
+                event_freq = feat.get("event_frequency", 0.0)
+
+                if (
+                    fail_rate >= min_fail
+                    and status_fail >= 0.5
+                    and event_freq >= min_freq
+                    and combined[i] < ssh_floor
+                ):
+                    adjustments_log[i].append(
+                        f"ssh_brute_rule(floor={ssh_floor:.2f},"
+                        f"fail_rate={fail_rate:.2f},"
+                        f"freq={event_freq:.2f})"
+                    )
+                    combined[i] = ssh_floor
+
+        # ── 6. Windows attack pattern detection ────────────────────────
+        # Two sub-detectors:
+        #   A) Security log: high-risk EventIDs (4625, 4697, etc.)
+        #   B) Sysmon: attack-indicative content in process creation,
+        #      credential access, persistence, etc.
+        # The ML model was trained on Security log events and scores
+        # Sysmon events ~0.  Rule-based detection catches these.
+        if config.WINDOWS_ATTACK_RULE_ENABLED:
+            win_floor = config.WINDOWS_ATTACK_RULE_SCORE_FLOOR
+            for i in range(n):
+                feat = features_list[i]
+                if feat.get("_log_type", "") != "windows":
+                    continue
+                if combined[i] >= win_floor:
+                    continue
+
+                severity = feat.get("severity_numeric", 0)
+                is_admin_val = feat.get("is_admin", 0)
+                is_remote_val = feat.get("is_remote", 0)
+                is_fail_val = feat.get("status_is_fail", 0)
+
+                triggered = False
+                reason = ""
+
+                # (A) Security log EventID-based detection
+                if severity >= 2.0:
+                    triggered = True
+                    reason = f"high_risk_eid(sev={severity:.0f})"
+                elif severity >= 1.0 and is_remote_val > 0.5:
+                    triggered = True
+                    reason = f"remote_med_risk(sev={severity:.0f})"
+                elif is_admin_val > 0.5 and is_remote_val > 0.5:
+                    triggered = True
+                    reason = "remote_admin"
+                elif is_fail_val > 0.5 and severity >= 1.0:
+                    triggered = True
+                    reason = f"auth_fail(sev={severity:.0f})"
+
+                # (B) Sysmon content-based detection
+                if not triggered:
+                    event_id = feat.get("_event_id", "")
+                    msg = feat.get("_message_body", "").lower()
+                    msg_entropy = feat.get("message_entropy", 0)
+                    msg_len = feat.get("message_length_log", 0)
+
+                    if event_id and msg:
+                        triggered, reason = _check_sysmon_attack(
+                            event_id, msg, msg_entropy, msg_len
+                        )
+
+                # (C) BITS download to suspicious URLs
+                if not triggered:
+                    event_id = feat.get("_event_id", "")
+                    msg = feat.get("_message_body", "").lower()
+                    if event_id in ("59", "60", "61"):
+                        if "url=" in msg:
+                            safe = any(d in msg for d in _BITS_SAFE_DOMAINS)
+                            if not safe:
+                                triggered = True
+                                reason = "bits_suspicious_url"
+
+                # (D) Security audit: sensitive file access / SMB lateral mvmt
+                if not triggered:
+                    event_id = feat.get("_event_id", "")
+                    msg = feat.get("_message_body", "").lower()
+                    if event_id == "4663":
+                        for sf in _SENSITIVE_FILE_PATHS:
+                            if sf in msg:
+                                triggered = True
+                                reason = f"sensitive_file({sf})"
+                                break
+                    # SMB share access: admin/IPC shares used in lateral movement
+                    elif event_id == "5145":
+                        for share in ("admin$", "c$", "ipc$"):
+                            if share in msg:
+                                triggered = True
+                                reason = f"smb_admin_share({share})"
+                                break
+                    # Explicit credential logon (pass-the-hash/token)
+                    elif event_id == "4648":
+                        triggered = True
+                        reason = "explicit_credential_logon"
+                    # AD modification (persistence/privilege escalation)
+                    elif event_id == "5136":
+                        triggered = True
+                        reason = "ad_modification"
+                    # Windows Defender threat detection
+                    elif event_id in ("1116", "1117"):
+                        triggered = True
+                        reason = "defender_alert"
+
+                # (E) Sysmon network connect — broader detection
+                # Any Sysmon EID 3 event is an observed network connection;
+                # even without a known-bad executable, the presence of
+                # EID 3 in attack context is noteworthy.
+                if not triggered:
+                    event_id = feat.get("_event_id", "")
+                    msg = feat.get("_message_body", "").lower()
+                    if event_id == "3" and "destinationip" in msg:
+                        triggered = True
+                        reason = "sysmon_network(eid=3)"
+
+                if triggered:
+                    adjustments_log[i].append(
+                        f"windows_rule({reason},floor={win_floor:.2f})"
+                    )
+                    combined[i] = win_floor
+
+        # ── 7. DNS exfiltration pattern detection ──────────────────────
+        # DNS tunneling/exfil uses long encoded subdomains that differ
+        # from the DGA patterns the ML model was trained on.
+        if config.DNS_EXFIL_RULE_ENABLED:
+            dns_floor = config.DNS_EXFIL_SCORE_FLOOR
+            min_dlen = config.DNS_EXFIL_MIN_DOMAIN_LENGTH
+            min_depth = config.DNS_EXFIL_MIN_SUBDOMAIN_DEPTH
+            max_bigram = config.DNS_EXFIL_MAX_BIGRAM_FREQ
+
+            for i in range(n):
+                feat = features_list[i]
+                if feat.get("_log_type", "") != "dns":
+                    continue
+                if combined[i] >= dns_floor:
+                    continue
+
+                domain_len = feat.get("domain_length", 0)
+                depth = feat.get("subdomain_depth", 0)
+                bigram = feat.get("bigram_frequency", 1.0)
+                has_hex = feat.get("has_hex_pattern", 0)
+
+                indicators = 0
+                if domain_len >= min_dlen:
+                    indicators += 1
+                if depth >= min_depth:
+                    indicators += 1
+                if bigram < max_bigram:
+                    indicators += 1
+                if has_hex > 0.5:
+                    indicators += 1
+
+                if indicators >= 2:
+                    adjustments_log[i].append(
+                        f"dns_exfil_rule(floor={dns_floor:.2f},"
+                        f"len={domain_len:.0f},depth={depth:.0f},"
+                        f"bigram={bigram:.3f},hex={has_hex:.0f})"
+                    )
+                    combined[i] = dns_floor
+
+        # ── 8. Lateral movement detection ──────────────────────────────
+        # Credential-based lateral movement: successful remote auth from
+        # one entity to many distinct targets.  Requires high unique_targets
+        # count (10+ machines) to avoid false positives on normal admins
+        # who legitimately access multiple servers.
+        if config.LATERAL_MOVEMENT_RULE_ENABLED:
+            lat_floor = config.LATERAL_MOVEMENT_SCORE_FLOOR
+            min_targets = config.LATERAL_MOVEMENT_MIN_UNIQUE_TARGETS
+            min_freq = config.LATERAL_MOVEMENT_MIN_EVENT_FREQ
+
+            for i in range(n):
+                feat = features_list[i]
+                log_type = feat.get("_log_type", "")
+                if log_type not in ("ad", "syslog", "windows"):
+                    continue
+                if combined[i] >= lat_floor:
+                    continue
+
+                is_remote_val = feat.get("is_remote", 0)
+                is_fail_val = feat.get("status_is_fail", 0)
+                src_dst_match = feat.get("src_dst_match", 0)
+                unique_targets = feat.get("unique_targets", 0)
+                event_freq = feat.get("event_frequency", 0)
+
+                # Successful remote auth to many distinct targets with
+                # sufficient event volume (avoids triggering on sparse data)
+                if (is_remote_val > 0.5
+                        and is_fail_val < 0.5
+                        and src_dst_match < 0.5
+                        and unique_targets > min_targets
+                        and event_freq > min_freq):
+                    adjustments_log[i].append(
+                        f"lateral_move_rule(floor={lat_floor:.2f},"
+                        f"targets={unique_targets:.2f},"
+                        f"freq={event_freq:.2f},"
+                        f"remote={is_remote_val:.0f})"
+                    )
+                    combined[i] = lat_floor
 
         # Clamp to [0, 1]
         combined = np.clip(combined, 0.0, 1.0)

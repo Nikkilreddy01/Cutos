@@ -37,9 +37,8 @@ logger = logging.getLogger("clif.triage.ensemble")
 class FeatureScaler:
     """
     Z-score feature normalization with per-feature mean/std.
-    The autoencoder was trained on scaled features; LightGBM
-    handles unscaled features natively but we normalize for
-    consistency.
+    Both LightGBM and Autoencoder were trained on z-scored features,
+    so all models must receive scaled inputs at inference time.
     """
 
     def __init__(self, scaler_path: str):
@@ -258,6 +257,15 @@ class AutoencoderONNX:
             mse = diff_sq.mean(axis=1)  # no masking — original behaviour
 
         # Per-source-type calibration
+        # Uses log-based normalization instead of linear (MSE/p99).
+        # Linear normalization clips to 1.0 when MSE > p99, destroying
+        # all discriminative power for OOD data.  Log-based preserves
+        # relative ordering: score = log1p(MSE/p99) / log1p(100).
+        #   MSE ≈ 0    → score ≈ 0.00
+        #   MSE = p99   → score ≈ 0.15
+        #   MSE = 10×p99 → score ≈ 0.52  (meaningful spread)
+        #   MSE ≥ 100×p99 → score = 1.00
+        _LOG1P_100 = np.log1p(100.0)
         n = len(mse)
         scores = np.zeros(n, dtype=np.float64)
         default_cal = self._calibration["_default"]
@@ -268,10 +276,12 @@ class AutoencoderONNX:
                 p99 = cal.get("p99_error", default_cal["p99_error"])
                 if p99 < 1e-10:
                     p99 = default_cal["p99_error"]
-                scores[i] = mse[i] / p99
+                raw_ratio = mse[i] / p99
+                scores[i] = min(1.0, np.log1p(raw_ratio) / _LOG1P_100)
         else:
             p99 = default_cal["p99_error"]
-            scores = mse / max(p99, 1e-10)
+            raw_ratios = mse / max(p99, 1e-10)
+            scores = np.minimum(1.0, np.log1p(raw_ratios) / _LOG1P_100)
 
         return np.clip(scores, 0.0, 1.0)
 
@@ -391,13 +401,17 @@ class ModelEnsemble:
 
         n = X.shape[0]
 
-        # LightGBM: uses raw features (tree models are scale-invariant)
-        lgbm_scores = self._lgbm.predict_batch(X)
-
-        # Autoencoder: uses z-scaled features
+        # Z-score scale once — both models were trained on scaled features
         X_scaled = self._scaler.transform(X)
-        X_scaled[:, config.AE_MASKED_INDICES] = 0.0  # mask stateful features
-        ae_scores = self._autoencoder.predict_batch(X_scaled, source_types)
+
+        # LightGBM: trained on z-scored features (extract_features_v8.py scales before saving)
+        lgbm_scores = self._lgbm.predict_batch(X_scaled)
+
+        # Autoencoder: also uses z-scaled features, with masked indices zeroed
+        X_ae = X_scaled.copy()
+        if config.AE_MASKED_INDICES:
+            X_ae[:, config.AE_MASKED_INDICES] = 0.0
+        ae_scores = self._autoencoder.predict_batch(X_ae, source_types)
 
         # Cap AE scores to prevent saturation dominating the combined score
         ae_scores = np.clip(ae_scores, 0.0, config.AE_SCORE_CAP)

@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 const PROM_URL = process.env.PROMETHEUS_URL || "http://localhost:9090";
 const PROM_TIMEOUT_MS = 8_000;
 
-/** Cache TTL for dashboard metrics — 5s balances freshness vs. query cost */
-const METRICS_CACHE_TTL_MS = 5_000;
+/** Cache TTL for dashboard metrics — 30s balances freshness vs. query cost */
+const METRICS_CACHE_TTL_MS = 30_000;
 
 async function fetchUptime(): Promise<string> {
   const controller = new AbortController();
@@ -54,7 +54,7 @@ export async function GET(request: Request) {
 
   try {
     const data = await cached(`metrics:dashboard:${range}`, METRICS_CACHE_TTL_MS, async () => {
-      const [totalEvents, recentRate, alertCount, topSources, severityDist, eventsTimeline, uptimePct, criticalAlerts, tableCounts, evidenceStats, mitreStats, eventsTimelineFallback, recentRateFallback, riskyEntitiesQ, mitreTacticHeatmapQ, prevAlertsQ, mttrQ] =
+      const [totalEvents, recentRate, alertCount, topSources, severityDist, eventsTimeline, uptimePct, criticalAlerts, tableCounts, evidenceStats, mitreStats, eventsTimelineFallback, recentRateFallback, riskyEntitiesQ, mitreTacticHeatmapQ, prevAlertsQ, triageActionsQ, hunterTypesQ, verifierVerdictsQ, mttrQ] =
         await Promise.allSettled([
           queryClickHouse<{ cnt: string }>(
             `SELECT
@@ -130,13 +130,17 @@ export async function GET(request: Request) {
             `SELECT count() AS cnt
              FROM clif_logs.security_events
              WHERE severity >= 3
-               AND timestamp >= now() - INTERVAL 30 DAY`
+               AND timestamp >= now() - INTERVAL 30 DAY
+             SETTINGS max_threads = 1`
           ),
           queryClickHouse<{ tbl: string; cnt: string }>(
             `SELECT 'raw_logs' AS tbl, count() AS cnt FROM clif_logs.raw_logs
              UNION ALL SELECT 'security_events', count() FROM clif_logs.security_events
              UNION ALL SELECT 'process_events', count() FROM clif_logs.process_events
-             UNION ALL SELECT 'network_events', count() FROM clif_logs.network_events`
+             UNION ALL SELECT 'network_events', count() FROM clif_logs.network_events
+             UNION ALL SELECT 'triage_scores', count() FROM clif_logs.triage_scores
+             UNION ALL SELECT 'hunter_investigations', count() FROM clif_logs.hunter_investigations
+             UNION ALL SELECT 'verifier_results', count() FROM clif_logs.verifier_results`
           ),
           queryClickHouse<{ batches: string; anchored: string }>(
             `SELECT count() AS batches, sum(event_count) AS anchored
@@ -151,7 +155,8 @@ export async function GET(request: Request) {
                AND timestamp >= now() - INTERVAL 7 DAY
              GROUP BY mitre_technique, mitre_tactic
              ORDER BY cnt DESC
-             LIMIT 10`
+             LIMIT 10
+             SETTINGS max_threads = 1`
           ),
           // ── Fallback: events_per_minute for timeline when events_per_10s TTL expired ──
           queryClickHouse<{ minute: string; cnt: string }>(
@@ -179,7 +184,8 @@ export async function GET(request: Request) {
                       multiIf(severity=4, 25, severity=3, 10, severity=2, 4, severity=1, 1, 0) AS weight
                FROM clif_logs.security_events
                WHERE hostname != '' AND timestamp >= now() - INTERVAL ${sqlInterval}
-             ) GROUP BY entity, entity_type ORDER BY risk DESC LIMIT 8`
+             ) GROUP BY entity, entity_type ORDER BY risk DESC LIMIT 8
+             SETTINGS max_threads = 1`
           ),
           // ── NEW: MITRE tactic heatmap (distinct techniques count + total alerts per tactic) ──
           queryClickHouse<{ tactic: string; techniques: string; alerts: string }>(
@@ -190,7 +196,8 @@ export async function GET(request: Request) {
              WHERE mitre_tactic != ''
                AND timestamp >= now() - INTERVAL ${sqlInterval}
              GROUP BY mitre_tactic
-             ORDER BY alerts DESC`
+             ORDER BY alerts DESC
+             SETTINGS max_threads = 1`
           ),
           // ── NEW: Previous period alerts (for trend comparison) ──
           queryClickHouse<{ cnt: string }>(
@@ -199,6 +206,23 @@ export async function GET(request: Request) {
              WHERE severity >= 2
                AND hour >= now() - INTERVAL ${prevInterval}
                AND hour < now() - INTERVAL ${sqlInterval}`
+          ),
+          // ── AI Pipeline Summary (triage actions + hunter + verifier) ──
+          queryClickHouse<{ action: string; cnt: string; avg_score: string }>(
+            `SELECT toString(action) AS action, count() AS cnt, round(avg(adjusted_score), 4) AS avg_score
+             FROM clif_logs.triage_scores
+             GROUP BY action
+             SETTINGS max_threads = 1`
+          ),
+          queryClickHouse<{ finding_type: string; cnt: string }>(
+            `SELECT finding_type, count() AS cnt
+             FROM clif_logs.hunter_investigations
+             GROUP BY finding_type`
+          ),
+          queryClickHouse<{ verdict: string; cnt: string; avg_conf: string }>(
+            `SELECT verdict, count() AS cnt, avg(confidence) AS avg_conf
+             FROM clif_logs.verifier_results
+             GROUP BY verdict`
           ),
           // ── NEW: Mean Time to Respond (avg seconds from alert creation to investigation completion) ──
           queryClickHouse<{ mttr_sec: string }>(
@@ -209,9 +233,27 @@ export async function GET(request: Request) {
                  AND timestamp >= now() - INTERVAL ${sqlInterval}
                GROUP BY category
                HAVING count() >= 2
-             )`
+             )
+             SETTINGS max_threads = 1`
           ),
         ]);
+
+      // If most ClickHouse queries failed, return empty data (no mock)
+      const allResults = [totalEvents, recentRate, alertCount, topSources, severityDist, eventsTimeline, criticalAlerts, tableCounts, evidenceStats, mitreStats, riskyEntitiesQ, mitreTacticHeatmapQ, prevAlertsQ, triageActionsQ, hunterTypesQ, verifierVerdictsQ, mttrQ];
+      const failedCount = allResults.filter((r) => r.status === "rejected").length;
+      const totalEventsVal = totalEvents.status === "fulfilled" ? Number(totalEvents.value.data[0]?.cnt ?? 0) : 0;
+      const useEmptyFallback = failedCount >= allResults.length / 2 || (failedCount > 0 && totalEventsVal === 0);
+      if (useEmptyFallback) {
+        log.warn("Most ClickHouse queries failed, returning empty data", { component: "api/metrics", failedCount, total: allResults.length });
+        return {
+          totalEvents: 0, ingestRate: 0, activeAlerts: 0, topSources: [],
+          severityDistribution: [], eventsTimeline: [], uptime: "—",
+          criticalAlertCount: 0, tableCounts: {}, evidenceBatches: 0, evidenceAnchored: 0,
+          mitreTopTechniques: [], riskyEntities: [], mitreTacticHeatmap: [],
+          riskScore: 0, riskTrend: 0, mttr: 0, mttrTrend: 0, prevActiveAlerts: 0,
+          aiPipeline: { triageTotal: 0, triageActions: [], hunterTotal: 0, hunterTypes: [], verifierTotal: 0, verifierVerdicts: [] },
+        };
+      }
 
       return {
         totalEvents:
@@ -313,8 +355,27 @@ export async function GET(request: Request) {
         mttrTrend: 0, // placeholder – needs previous-period MTTR for comparison
         prevActiveAlerts:
           prevAlertsQ.status === "fulfilled" ? Number(prevAlertsQ.value.data[0]?.cnt ?? 0) : 0,
+        aiPipeline: (() => {
+          const triageActions = triageActionsQ.status === "fulfilled"
+            ? triageActionsQ.value.data.map((r) => ({ action: r.action, count: Number(r.cnt), avgScore: Number(Number(r.avg_score).toFixed(4)) }))
+            : [];
+          const hunterTypes = hunterTypesQ.status === "fulfilled"
+            ? hunterTypesQ.value.data.map((r) => ({ type: r.finding_type, count: Number(r.cnt) }))
+            : [];
+          const verifierVerdicts = verifierVerdictsQ.status === "fulfilled"
+            ? verifierVerdictsQ.value.data.map((r) => ({ verdict: r.verdict, count: Number(r.cnt), avgConfidence: Number(Number(r.avg_conf).toFixed(4)) }))
+            : [];
+          return {
+            triageTotal: triageActions.reduce((s, a) => s + a.count, 0),
+            triageActions,
+            hunterTotal: hunterTypes.reduce((s, a) => s + a.count, 0),
+            hunterTypes,
+            verifierTotal: verifierVerdicts.reduce((s, a) => s + a.count, 0),
+            verifierVerdicts,
+          };
+        })(),
       };
-    });
+    }, 120_000);
 
     // Pre-warm adjacent route caches in the background so page navigation feels instant.
     // These fire-and-forget calls populate the stream/alerts caches before the user clicks.
@@ -343,9 +404,13 @@ export async function GET(request: Request) {
       component: "api/metrics",
       error: err instanceof Error ? err.message : "unknown",
     });
-    return NextResponse.json(
-      { error: "Failed to fetch metrics" },
-      { status: 500 }
-    );
+
+    return NextResponse.json({
+      totalEvents: 0, ingestRate: 0, activeAlerts: 0, topSources: [],
+      severityDistribution: [], eventsTimeline: [], uptime: "—",
+      criticalAlertCount: 0, tableCounts: {}, evidenceBatches: 0, evidenceAnchored: 0,
+      mitreTopTechniques: [], riskyEntities: [], mitreTacticHeatmap: [],
+      riskScore: 0, riskTrend: 0, mttr: 0, mttrTrend: 0, prevActiveAlerts: 0,
+    }, { status: 500 });
   }
 }

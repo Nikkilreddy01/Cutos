@@ -1,8 +1,8 @@
 # =============================================================================
-# CLIF Triage Agent v8 — Production Dockerfile
+# CLIF Triage Agent v8.3 — Production Dockerfile
 # =============================================================================
-# 2-model ML ensemble (LightGBM ONNX + Autoencoder ONNX) with 60-feature
-# stateless extraction, EWMA rate tracking, kill-chain state machine,
+# LightGBM-only ML inference with 60-feature stateless extraction,
+# EWMA rate tracking, kill-chain state machine,
 # and parallel feature extraction.
 #
 # Input:  raw-logs, security-events, process-events, network-events (Kafka)
@@ -43,8 +43,6 @@ COPY app.py .
 # (see docker-compose.pc2.yml: ./agents/triage/models:/models:ro)
 # Expected files:
 #   /models/lgbm_v8.onnx
-#   /models/autoencoder_v8.onnx
-#   /models/ae_calibration_v8.json
 #   /models/feature_scaler_v8.json
 #   /models/manifest_v8.json
 

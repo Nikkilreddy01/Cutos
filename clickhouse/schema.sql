@@ -618,7 +618,8 @@ CREATE TABLE IF NOT EXISTS clif_logs.triage_scores ON CLUSTER 'clif_cluster'
     INDEX idx_template    template_id     TYPE bloom_filter(0.01) GRANULARITY 4,
     INDEX idx_hostname    hostname        TYPE bloom_filter(0.01) GRANULARITY 4,
     INDEX idx_ioc         ioc_match       TYPE set(2)             GRANULARITY 4,
-    INDEX idx_disagree    disagreement_flag TYPE set(2)           GRANULARITY 4
+    INDEX idx_disagree    disagreement_flag TYPE set(2)           GRANULARITY 4,
+    INDEX idx_event_id    event_id        TYPE bloom_filter(0.01) GRANULARITY 4
 )
 ENGINE = ReplicatedMergeTree(
     '/clickhouse/tables/{shard}/triage_scores',

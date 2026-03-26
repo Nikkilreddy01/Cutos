@@ -5,7 +5,7 @@
 # is already running via docker-compose.pc1.yml.
 #
 # Usage:
-#   docker compose -f demo/docker-compose.demo.yml up -d
+#   docker compose -f demo/docker-compose.demo.yml up -d --build
 #
 # Prerequisites:
 #   - CLIF pipeline running (Vector must be accepting on :9514)
@@ -27,6 +27,10 @@ services:
       VECTOR_PORT: "9514"
       BANK_HOSTNAME: securebank-web01
       PORT: "5000"
+      CLICKHOUSE_URL: "http://clif-clickhouse01:8123"
+      CLICKHOUSE_USER: "clif_admin"
+      CLICKHOUSE_PASS: "Cl1f_Ch@ngeM3_2026!"
+      CLICKHOUSE_DB: "clif_logs"
     networks:
       - clif-backend
     healthcheck:

@@ -198,7 +198,8 @@ export async function queryClickHouse<T = Record<string, unknown>>(
         throw new Error(`ClickHouse error (HTTP ${res.status}): ${sanitized}`);
       }
 
-      const json = await res.json();
+      const text = await res.text();
+      const json = text.length > 0 ? JSON.parse(text) : {};
       const result: CHResult<T> = {
         data: json.data ?? [],
         rows: json.rows ?? 0,
@@ -261,66 +262,11 @@ export async function queryClickHouse<T = Record<string, unknown>>(
 }
 
 /**
- * Execute a non-SELECT ClickHouse query (INSERT, ALTER, etc.).
- * Unlike queryClickHouse, this does not expect a JSON response.
+ * Execute a non-SELECT statement (INSERT, ALTER, etc.) that returns no rows.
+ * Reuses the same connection params, circuit breaker, and retry logic.
  */
-export async function executeClickHouse(
-  sql: string,
-  params?: Record<string, string | number>,
-): Promise<void> {
-  if (circuitIsOpen()) {
-    throw new Error("ClickHouse circuit breaker is open — service unavailable");
-  }
-
-  const url = new URL(`http://${CH_HOST}:${CH_PORT}/`);
-  url.searchParams.set("database", CH_DB);
-  url.searchParams.set("max_execution_time", String(Math.ceil(CH_QUERY_TIMEOUT_MS / 1000)));
-
-  if (params) {
-    for (const [key, value] of Object.entries(params)) {
-      url.searchParams.set(`param_${key}`, String(value));
-    }
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CH_QUERY_TIMEOUT_MS);
-
-  try {
-    const res = await fetch(url.toString(), {
-      method: "POST",
-      body: sql,
-      headers: {
-        "Content-Type": "text/plain",
-        "X-ClickHouse-User": CH_USER,
-        "X-ClickHouse-Key": CH_PASSWORD,
-        Connection: "keep-alive",
-      },
-      signal: controller.signal,
-      cache: "no-store",
-    });
-
-    if (!res.ok) {
-      const text = await res.text();
-      const sanitized = sanitizeError(text);
-      log.error("ClickHouse execute failed", {
-        component: "clickhouse",
-        status: res.status,
-        error: sanitized,
-        query: sql.slice(0, 200),
-      });
-      throw new Error(`ClickHouse error (HTTP ${res.status}): ${sanitized}`);
-    }
-
-    circuitRecordSuccess();
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw new Error(`ClickHouse execute timed out after ${CH_QUERY_TIMEOUT_MS}ms`);
-    }
-    circuitRecordFailure();
-    throw err;
-  } finally {
-    clearTimeout(timeout);
-  }
+export async function executeClickHouse(sql: string): Promise<void> {
+  await queryClickHouse(sql);
 }
 
 // ─── Table name safety ──────────────────────────────────────────────────────────

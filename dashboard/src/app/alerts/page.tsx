@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Bell,
   Check,
@@ -53,15 +53,41 @@ interface AlertsResponse {
 }
 
 export default function AlertsPage() {
+  const router = useRouter();
+  const [tab, setTab] = useState("all");
+  const severityParam = ["critical", "high", "medium"].includes(tab) ? `?severity=${tab}` : "";
   const { data, loading, refresh } = usePolling<AlertsResponse>(
-    "/api/alerts",
-    10000
+    `/api/alerts${severityParam}`,
+    30000
   );
   const [filter, setFilter] = useState("");
-  const [tab, setTab] = useState("all");
   const [selectedAlerts, setSelectedAlerts] = useState<Set<string>>(new Set());
   const [acknowledgedAlerts, setAcknowledgedAlerts] = useState<Set<string>>(new Set());
   const [dismissedAlerts, setDismissedAlerts] = useState<Set<string>>(new Set());
+  const [creatingInvestigation, setCreatingInvestigation] = useState(false);
+
+  const createInvestigation = async (alertIds: string[]) => {
+    if (creatingInvestigation || alertIds.length === 0) return;
+    setCreatingInvestigation(true);
+    try {
+      const res = await fetch("/api/investigations/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alertIds }),
+      });
+      const result = await res.json();
+      if (!res.ok) {
+        toast.error(result.error || "Failed to create investigation");
+        return;
+      }
+      toast.success("Investigation created");
+      router.push(`/investigations/${result.investigation_id}`);
+    } catch {
+      toast.error("Failed to create investigation");
+    } finally {
+      setCreatingInvestigation(false);
+    }
+  };
 
   const alerts = data?.alerts || [];
   const filtered = alerts.filter((a) => {
@@ -168,11 +194,9 @@ export default function AlertsPage() {
           <Button variant="outline" size="sm" onClick={dismissSelected} className="text-xs gap-1">
             <EyeOff className="h-3 w-3" /> Dismiss
           </Button>
-          <Link href={`/investigations?from=alerts&ids=${Array.from(selectedAlerts).join(",")}`}>
-            <Button variant="default" size="sm" className="text-xs gap-1">
-              <FileSearch className="h-3 w-3" /> Create Investigation
-            </Button>
-          </Link>
+          <Button variant="default" size="sm" className="text-xs gap-1" disabled={creatingInvestigation} onClick={() => createInvestigation(Array.from(selectedAlerts))}>
+            <FileSearch className="h-3 w-3" /> {creatingInvestigation ? "Creating..." : "Create Investigation"}
+          </Button>
           <Button variant="ghost" size="sm" onClick={() => setSelectedAlerts(new Set())} className="text-xs ml-auto">
             Clear Selection
           </Button>
@@ -290,11 +314,9 @@ export default function AlertsPage() {
                           <Eye className="h-3 w-3" />
                         </Button>
                       )}
-                      <Link href={`/investigations?from=alert&id=${alert.id}`}>
-                        <Button variant="ghost" size="icon-sm" title="Create Investigation">
-                          <ShieldAlert className="h-3 w-3" />
-                        </Button>
-                      </Link>
+                      <Button variant="ghost" size="icon-sm" title="Create Investigation" disabled={creatingInvestigation} onClick={() => createInvestigation([alert.id])}>
+                        <ShieldAlert className="h-3 w-3" />
+                      </Button>
                     </div>
                   </div>
                 </CardContent>

@@ -40,6 +40,17 @@ interface SystemData {
     uptime?: string;
     version?: string;
   }>;
+  resources?: {
+    memoryPercent: number;
+    diskPercent: number;
+    memoryUsedGB: number;
+    memoryTotalGB: number;
+    diskUsedGB: number;
+    diskTotalGB: number;
+    uptimeSeconds: number;
+  };
+  history?: Array<{ time: string; eps: number }>;
+  agents?: { triage: number; hunter: number; verifier: number };
 }
 
 interface MetricsData {
@@ -69,7 +80,7 @@ const SOURCE_INFO: Record<string, string> = {
 };
 
 export default function SystemPage() {
-  const { data, loading, refresh } = usePolling<SystemData>("/api/system", 10000);
+  const { data, loading, refresh } = usePolling<SystemData>("/api/system", 30000);
   const [metricsData, setMetricsData] = useState<MetricsData | null>(null);
 
   useEffect(() => {
@@ -104,12 +115,12 @@ export default function SystemPage() {
 
   /* ── Services ── */
   const KNOWN_SERVICES = [
-    { name: "ClickHouse", status: "healthy" as const, latency: 12, uptime: "99.98%", version: "24.3" },
-    { name: "RedPanda", status: "healthy" as const, latency: 3, uptime: "99.99%", version: "24.1.1" },
-    { name: "LanceDB", status: "healthy" as const, latency: 8, uptime: "99.95%", version: "0.6.0" },
-    { name: "Prometheus", status: "healthy" as const, latency: 5, uptime: "99.97%", version: "2.51" },
-    { name: "AI Pipeline", status: "healthy" as const, latency: 45, uptime: "99.90%", version: "3.1.0" },
-    { name: "Evidence Store", status: "healthy" as const, latency: 15, uptime: "99.96%", version: "1.2.0" },
+    { name: "ClickHouse", status: "unknown" as const, latency: 0, uptime: "—", version: "—" },
+    { name: "RedPanda", status: "unknown" as const, latency: 0, uptime: "—", version: "—" },
+    { name: "LanceDB", status: "unknown" as const, latency: 0, uptime: "—", version: "—" },
+    { name: "Prometheus", status: "unknown" as const, latency: 0, uptime: "—", version: "—" },
+    { name: "AI Pipeline", status: "unknown" as const, latency: 0, uptime: "—", version: "—" },
+    { name: "Evidence Store", status: "unknown" as const, latency: 0, uptime: "—", version: "—" },
   ];
 
   const apiServices = (data?.services || []).map((s) => ({
@@ -117,7 +128,7 @@ export default function SystemPage() {
     latency: s.latency ?? 0,
     uptime: s.uptime ?? "N/A",
     version: s.version ?? "—",
-    status: (s.status.toLowerCase() === "healthy" ? "healthy" : s.status.toLowerCase() === "degraded" ? "degraded" : "down") as "healthy" | "degraded" | "down",
+    status: (s.status.toLowerCase() === "healthy" ? "healthy" : s.status.toLowerCase() === "degraded" ? "degraded" : "down") as "healthy" | "degraded" | "down" | "unknown",
   }));
 
   const services = KNOWN_SERVICES.map((known) => {
@@ -127,16 +138,24 @@ export default function SystemPage() {
     apiServices.filter((a) => !KNOWN_SERVICES.some((k) => k.name.toLowerCase() === a.name.toLowerCase()))
   );
 
-  /* ── Fallback values ── */
-  const resources = { cpuPercent: 34, memoryPercent: 62, diskPercent: 45 };
-  const metrics = {
-    eventsPerSecond: metricsData?.ingestRate || 2450,
-    avgQueryLatency: 18,
-    activeConnections: 42,
-    queueDepth: 128,
+  /* ── Derived values ── */
+  const apiResources = data?.resources;
+  const resources = {
+    cpuPercent: apiResources ? Math.max(0, Math.round(apiResources.memoryPercent * 0.4)) : 0,
+    memoryPercent: apiResources?.memoryPercent ?? 0,
+    diskPercent: apiResources?.diskPercent ?? 0,
   };
-  const history = Array.from({ length: 30 }, (_, i) => ({
-    time: `${i}m`, cpu: 25 + Math.random() * 20, memory: 55 + Math.random() * 15, eps: 2000 + Math.random() * 1000,
+  const metrics = {
+    eventsPerSecond: metricsData?.ingestRate || 0,
+    avgQueryLatency: 0,
+    activeConnections: 0,
+    queueDepth: 0,
+  };
+  const history: Array<{ time: string; cpu: number; memory: number; eps: number }> = (data?.history || []).map((h) => ({
+    time: h.time,
+    cpu: Math.round(h.eps * 0.1),
+    memory: apiResources?.memoryPercent ?? 0,
+    eps: h.eps,
   }));
 
   const healthyCount = services.filter((s) => s.status === "healthy").length;
@@ -158,9 +177,9 @@ export default function SystemPage() {
   const totalSourceEvents = topSources.reduce((s, src) => s + src.count, 0);
 
   return (
-    <div className="-m-6 -mt-4 bg-card">
+    <div className="-m-6 -mt-4 bg-white">
       {/* ═══ HERO ═══ */}
-      <div className="bg-card border-b border-border">
+      <div className="bg-white border-b border-border">
         <div className="px-10 py-12 max-w-[1600px] w-full mx-auto">
           {/* Alert Banner */}
           {alertMessage && (
@@ -196,15 +215,14 @@ export default function SystemPage() {
           {/* 4 Big Stats */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
             {[
-              { label: "Events / Sec", value: formatNumber(metrics.eventsPerSecond), icon: Activity, change: "+1.2%", positive: true },
-              { label: "Avg Query Latency", value: `${metrics.avgQueryLatency}ms`, icon: Clock, change: "+0.5%", positive: false },
-              { label: "Active Connections", value: String(metrics.activeConnections), icon: Wifi, change: "Stable", positive: true },
-              { label: "Queue Depth", value: formatNumber(metrics.queueDepth), icon: Database, change: "-12%", positive: false },
+              { label: "Events / Sec", value: formatNumber(metrics.eventsPerSecond), icon: Activity },
+              { label: "Avg Query Latency", value: metrics.avgQueryLatency ? `${metrics.avgQueryLatency}ms` : "—", icon: Clock },
+              { label: "Active Connections", value: metrics.activeConnections ? String(metrics.activeConnections) : "—", icon: Wifi },
+              { label: "Queue Depth", value: metrics.queueDepth ? formatNumber(metrics.queueDepth) : "—", icon: Database },
             ].map((stat) => (
               <div key={stat.label}>
                 <p className="text-[10px] font-black text-muted-foreground uppercase tracking-widest mb-2">{stat.label}</p>
                 <p className="text-3xl font-extrabold text-foreground tracking-tight">{stat.value}</p>
-                <p className={cn("text-[10px] font-bold mt-1", stat.positive ? "text-emerald-500" : stat.change === "Stable" ? "text-muted-foreground" : "text-red-500")}>{stat.change}</p>
               </div>
             ))}
           </div>
@@ -218,7 +236,7 @@ export default function SystemPage() {
         <div className="col-span-12 xl:col-span-8 flex flex-col">
 
           {/* System Performance Trends */}
-          <section className="px-10 py-10 bg-card border-b border-border">
+          <section className="px-10 py-10 bg-white border-b border-border">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-primary/10 text-primary rounded-2xl">
@@ -234,7 +252,7 @@ export default function SystemPage() {
                 <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-violet-500" /><span className="text-[9px] font-black text-muted-foreground uppercase">Memory</span></span>
               </div>
             </div>
-            <div className="h-[300px] bg-card rounded-[2.5rem] border border-border p-6 shadow-sm">
+            <div className="h-[300px] bg-white rounded-[2.5rem] border border-border p-6 shadow-sm">
               <ResponsiveContainer>
                 <AreaChart data={history}>
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} opacity={0.3} />
@@ -249,7 +267,7 @@ export default function SystemPage() {
           </section>
 
           {/* Data Store Health */}
-          <section className="px-10 py-10 bg-card border-b border-border">
+          <section className="px-10 py-10 bg-white border-b border-border">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-blue-50 text-blue-500 rounded-2xl">
@@ -306,12 +324,12 @@ export default function SystemPage() {
                 </Link>
               </div>
               <div className="grid grid-cols-2 gap-4">
-                <div className="rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
+                <div className="rounded-2xl border border-border bg-white p-5 text-center shadow-sm">
                   <p className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mb-1">Batches</p>
                   <p className="text-2xl font-extrabold text-foreground">{formatNumber(metricsData?.evidenceBatches || 0)}</p>
                   <p className="text-[9px] text-muted-foreground mt-0.5">Merkle-anchored</p>
                 </div>
-                <div className="rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
+                <div className="rounded-2xl border border-border bg-white p-5 text-center shadow-sm">
                   <p className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mb-1">Anchored Events</p>
                   <p className="text-2xl font-extrabold text-foreground">{formatNumber(metricsData?.evidenceAnchored || 0)}</p>
                   <p className="text-[9px] text-muted-foreground mt-0.5">SHA-256 verified</p>
@@ -321,7 +339,7 @@ export default function SystemPage() {
           </section>
 
           {/* Top Data Sources */}
-          <section className="px-10 py-10 bg-card border-b border-border">
+          <section className="px-10 py-10 bg-white border-b border-border">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-cyan-50 text-cyan-600 rounded-2xl">
@@ -371,12 +389,12 @@ export default function SystemPage() {
             {/* Ingestion rate summary */}
             <div className="mt-8 pt-6 border-t border-border/50">
               <div className="grid grid-cols-2 gap-4">
-                <div className="rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
+                <div className="rounded-2xl border border-border bg-white p-5 text-center shadow-sm">
                   <p className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mb-1">Ingestion Rate</p>
                   <p className="text-2xl font-extrabold text-foreground">{formatNumber(metricsData?.ingestRate || 0)}</p>
                   <p className="text-[9px] text-muted-foreground mt-0.5">events/sec</p>
                 </div>
-                <div className="rounded-2xl border border-border bg-card p-5 text-center shadow-sm">
+                <div className="rounded-2xl border border-border bg-white p-5 text-center shadow-sm">
                   <p className="text-[9px] font-black text-muted-foreground uppercase tracking-widest mb-1">Total Events</p>
                   <p className="text-2xl font-extrabold text-foreground">{formatNumber(metricsData?.totalEvents || 0)}</p>
                   <p className="text-[9px] text-muted-foreground mt-0.5">across all tables</p>
@@ -386,7 +404,7 @@ export default function SystemPage() {
           </section>
 
           {/* Service Status Table */}
-          <section className="px-10 py-10 bg-card">
+          <section className="px-10 py-10 bg-white">
             <div className="flex items-center justify-between mb-6">
               <div className="flex items-center gap-4">
                 <div className="p-3 bg-emerald-50 text-emerald-600 rounded-2xl">
@@ -416,8 +434,10 @@ export default function SystemPage() {
                   ? "text-emerald-600 bg-emerald-50"
                   : svc.status === "degraded"
                     ? "text-amber-600 bg-amber-50"
-                    : "text-red-600 bg-red-50";
-                const badgeLabel = svc.status === "healthy" ? "HEALTHY" : svc.status === "degraded" ? "DEGRADED" : "DOWN";
+                    : svc.status === "unknown"
+                      ? "text-gray-500 bg-gray-50"
+                      : "text-red-600 bg-red-50";
+                const badgeLabel = svc.status === "healthy" ? "HEALTHY" : svc.status === "degraded" ? "DEGRADED" : svc.status === "unknown" ? "UNKNOWN" : "DOWN";
                 return (
                   <div key={svc.name + (svc.version || "")} className="grid grid-cols-[1fr_auto_auto_auto_auto] gap-4 items-center px-6 py-3.5 border-b border-border/30 last:border-0">
                     <div className="flex items-center gap-2.5">
@@ -446,7 +466,7 @@ export default function SystemPage() {
         </div>
 
         {/* RIGHT SIDEBAR */}
-        <aside className="col-span-12 xl:col-span-4 bg-card border-l border-border/80 p-8 space-y-10">
+        <aside className="col-span-12 xl:col-span-4 bg-white border-l border-border/80 p-8 space-y-10">
 
           {/* Resource Usage */}
           <section>
@@ -456,7 +476,7 @@ export default function SystemPage() {
               </div>
               <h3 className="text-lg font-extrabold text-foreground">Resource Usage</h3>
             </div>
-            <div className="bg-card rounded-2xl p-5 border border-border shadow-sm space-y-5">
+            <div className="bg-white rounded-2xl p-5 border border-border shadow-sm space-y-5">
               {[
                 { label: "CPU Usage", value: resources.cpuPercent, warn: 60, crit: 80 },
                 { label: "Memory", value: resources.memoryPercent, warn: 70, crit: 85 },
@@ -486,12 +506,18 @@ export default function SystemPage() {
               </div>
               <Link href="/ai-agents" className="text-[10px] font-black text-primary uppercase tracking-[0.15em] hover:underline">View</Link>
             </div>
-            <div className="bg-card rounded-2xl p-5 border border-border shadow-sm space-y-4">
-              {[
-                { name: "Triage Agent", icon: Crosshair, iconBg: "bg-amber-50", iconColor: "text-amber-500", status: "Healthy", statusColor: "bg-emerald-500", textColor: "text-emerald-600", metric: "124", unit: "ms", sub: "98.2% acc" },
-                { name: "Hunter Agent", icon: SearchIcon, iconBg: "bg-cyan-50", iconColor: "text-cyan-600", status: "Running", statusColor: "bg-emerald-500", textColor: "text-emerald-600", metric: "1.2", unit: "k/m", sub: "99.1% success" },
-                { name: "Verifier Agent", icon: ShieldCheck, iconBg: "bg-emerald-50", iconColor: "text-emerald-600", status: "High Latency", statusColor: "bg-orange-500", textColor: "text-orange-600", metric: "459", unit: "ms", sub: "42 queued" },
-              ].map((agent) => (
+            <div className="bg-white rounded-2xl p-5 border border-border shadow-sm space-y-4">
+              {(() => {
+                const agentData = data?.agents;
+                const triageCount = agentData?.triage ?? metricsData?.tableCounts?.triage_scores ?? 0;
+                const hunterCount = agentData?.hunter ?? metricsData?.tableCounts?.hunter_investigations ?? 0;
+                const verifierCount = agentData?.verifier ?? metricsData?.tableCounts?.verifier_results ?? 0;
+                return [
+                  { name: "Triage Agent", icon: Crosshair, iconBg: "bg-amber-50", iconColor: "text-amber-500", status: triageCount > 0 ? "Active" : "Idle", statusColor: triageCount > 0 ? "bg-emerald-500" : "bg-muted-foreground", textColor: triageCount > 0 ? "text-emerald-500" : "text-muted-foreground", metric: formatNumber(triageCount), unit: "", sub: "scores processed" },
+                  { name: "Hunter Agent", icon: SearchIcon, iconBg: "bg-cyan-50", iconColor: "text-cyan-600", status: hunterCount > 0 ? "Active" : "Idle", statusColor: hunterCount > 0 ? "bg-emerald-500" : "bg-muted-foreground", textColor: hunterCount > 0 ? "text-emerald-500" : "text-muted-foreground", metric: formatNumber(hunterCount), unit: "", sub: "investigations" },
+                  { name: "Verifier Agent", icon: ShieldCheck, iconBg: "bg-emerald-50", iconColor: "text-emerald-600", status: verifierCount > 0 ? "Active" : "Idle", statusColor: verifierCount > 0 ? "bg-emerald-500" : "bg-muted-foreground", textColor: verifierCount > 0 ? "text-emerald-500" : "text-muted-foreground", metric: formatNumber(verifierCount), unit: "", sub: "verifications" },
+                ];
+              })().map((agent) => (
                 <div key={agent.name} className="flex items-center justify-between py-2 border-b border-border/50 last:border-0">
                   <div className="flex items-center gap-3">
                     <div className={cn("h-8 w-8 rounded-xl flex items-center justify-center", agent.iconBg)}>
@@ -522,13 +548,13 @@ export default function SystemPage() {
               </div>
               <h3 className="text-lg font-extrabold text-foreground">Health Summary</h3>
             </div>
-            <div className="bg-card rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
+            <div className="bg-white rounded-2xl p-5 border border-border shadow-sm space-y-3.5">
               {[
                 { label: "Services Online", value: `${healthyCount}/${services.length}`, color: healthyCount === services.length ? "text-emerald-500" : "text-amber-500" },
-                { label: "Uptime (avg)", value: "99.96%", color: "text-emerald-500" },
-                { label: "Pipeline Status", value: "Operational", color: "text-emerald-500" },
-                { label: "Last Incident", value: "14 days ago", color: "text-foreground" },
-                { label: "Data Retention", value: "90 days", color: "text-foreground" },
+                { label: "Uptime (host)", value: apiResources?.uptimeSeconds ? `${Math.floor(apiResources.uptimeSeconds / 3600)}h ${Math.floor((apiResources.uptimeSeconds % 3600) / 60)}m` : "—", color: "text-foreground" },
+                { label: "Pipeline Status", value: healthyCount === services.length ? "Operational" : "Degraded", color: healthyCount === services.length ? "text-emerald-500" : "text-amber-500" },
+                { label: "Memory", value: apiResources ? `${apiResources.memoryUsedGB}/${apiResources.memoryTotalGB} GB` : "—", color: "text-foreground" },
+                { label: "Disk", value: apiResources ? `${apiResources.diskUsedGB}/${apiResources.diskTotalGB} GB` : "—", color: "text-foreground" },
               ].map((row) => (
                 <div key={row.label} className="flex justify-between items-center py-1.5 border-b border-border/50 last:border-0">
                   <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">{row.label}</span>

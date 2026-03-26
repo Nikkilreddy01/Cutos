@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { rpGet } from "@/lib/redpanda";
+import { queryClickHouse } from "@/lib/clickhouse";
 import { checkRateLimit, getClientId } from "@/lib/rate-limit";
 import { cached } from "@/lib/cache";
 import { log } from "@/lib/logger";
@@ -76,42 +77,31 @@ export async function GET(request: Request) {
         metric?: string;
       }> = [];
 
-      // Optional services that may not be deployed — exclude from status board
-      const OPTIONAL_SERVICES = new Set(["lancedb", "vector"]);
-      const OPTIONAL_METRICS = ["clif-lancedb", "clif-vector"];
-
       // Parse up targets from Prometheus
       if (upTargets.status === "fulfilled" && upTargets.value) {
         for (const target of upTargets.value) {
           const instance = target.metric?.instance || "";
-          const jobName = target.metric?.job || instance || "Unknown";
           // Skip clickhouse exporter targets (9363) — we check CH directly below
           if (instance.includes("9363")) continue;
-          // Skip optional services that are not deployed in this environment
-          if (OPTIONAL_SERVICES.has(jobName)) continue;
-          if (OPTIONAL_METRICS.some(m => instance.includes(m))) continue;
           services.push({
-            name: jobName,
+            name: target.metric?.job || instance || "Unknown",
             status: target.value?.[1] === "1" ? "Healthy" : "Down",
             metric: instance,
           });
         }
       }
 
-      // Add primary ClickHouse node with direct health check
+      // Add ClickHouse nodes with direct health check
       services.push({
         name: "ClickHouse",
         status: ch01Health.status === "fulfilled" && ch01Health.value ? "Healthy" : "Down",
         metric: `clickhouse01:${CH_PORT}`,
       });
-      // Only add clickhouse02 if it responds — it's a replica that may not be deployed
-      if (ch02Health.status === "fulfilled" && ch02Health.value) {
-        services.push({
-          name: "ClickHouse (Replica)",
-          status: "Healthy",
-          metric: "clickhouse02:8124",
-        });
-      }
+      services.push({
+        name: "ClickHouse",
+        status: ch02Health.status === "fulfilled" && ch02Health.value ? "Healthy" : "Down",
+        metric: "clickhouse02:8124",
+      });
 
       // Build Redpanda live detail from Admin API
       const brokersData = rpBrokersAdmin.status === "fulfilled" ? rpBrokersAdmin.value : null;
@@ -130,8 +120,75 @@ export async function GET(request: Request) {
         ? Array.from(topicMap.keys()).filter((n: string) => !n.startsWith("_"))
         : null;
 
+      // ── Resource metrics from ClickHouse system tables ──
+      let resources: { memoryPercent: number; diskPercent: number; memoryUsedGB: number; memoryTotalGB: number; diskUsedGB: number; diskTotalGB: number; uptimeSeconds: number } | null = null;
+      try {
+        const [memRows, diskRows, uptimeRows] = await Promise.all([
+          queryClickHouse<{ metric: string; value: string }>(
+            `SELECT metric, toString(value) as value FROM system.asynchronous_metrics WHERE metric IN ('OSMemoryTotal','OSMemoryAvailable')`
+          ),
+          queryClickHouse<{ free_space: string; total_space: string }>(
+            `SELECT toString(free_space) as free_space, toString(total_space) as total_space FROM system.disks WHERE name = 'default'`
+          ),
+          queryClickHouse<{ value: string }>(
+            `SELECT toString(value) as value FROM system.asynchronous_metrics WHERE metric = 'OSUptime'`
+          ),
+        ]);
+        const memTotal = Number(memRows.find(r => r.metric === "OSMemoryTotal")?.value || 0);
+        const memAvail = Number(memRows.find(r => r.metric === "OSMemoryAvailable")?.value || 0);
+        const diskTotal = Number(diskRows[0]?.total_space || 0);
+        const diskFree = Number(diskRows[0]?.free_space || 0);
+        const uptimeSec = Number(uptimeRows[0]?.value || 0);
+        resources = {
+          memoryPercent: memTotal > 0 ? Math.round(((memTotal - memAvail) / memTotal) * 100) : 0,
+          diskPercent: diskTotal > 0 ? Math.round(((diskTotal - diskFree) / diskTotal) * 100) : 0,
+          memoryUsedGB: Math.round(((memTotal - memAvail) / 1073741824) * 10) / 10,
+          memoryTotalGB: Math.round((memTotal / 1073741824) * 10) / 10,
+          diskUsedGB: Math.round(((diskTotal - diskFree) / 1073741824) * 10) / 10,
+          diskTotalGB: Math.round((diskTotal / 1073741824) * 10) / 10,
+          uptimeSeconds: Math.round(uptimeSec),
+        };
+      } catch (e) {
+        log.warn("Failed to fetch resource metrics", { error: e instanceof Error ? e.message : "unknown", component: "api/system" });
+      }
+
+      // ── Event history by minute (latest 30 min window from data) ──
+      let history: Array<{ time: string; eps: number }> = [];
+      try {
+        const histRows = await queryClickHouse<{ minute: string; cnt: string }>(
+          `SELECT formatDateTime(toStartOfMinute(timestamp), '%H:%i') as minute, count() as cnt
+           FROM clif_logs.triage_scores
+           WHERE timestamp >= (SELECT max(timestamp) - INTERVAL 30 MINUTE FROM clif_logs.triage_scores)
+           GROUP BY toStartOfMinute(timestamp)
+           ORDER BY toStartOfMinute(timestamp)`
+        );
+        history = histRows.map(r => ({ time: r.minute, eps: Math.round(Number(r.cnt) / 60) }));
+      } catch {
+        // no history available
+      }
+
+      // ── Agent counts ──
+      let agents: { triage: number; hunter: number; verifier: number } | null = null;
+      try {
+        const [triageC, hunterC, verifierC] = await Promise.all([
+          queryClickHouse<{ cnt: string }>(`SELECT count() as cnt FROM clif_logs.triage_scores`),
+          queryClickHouse<{ cnt: string }>(`SELECT count() as cnt FROM clif_logs.hunter_investigations`),
+          queryClickHouse<{ cnt: string }>(`SELECT count() as cnt FROM clif_logs.verifier_results`),
+        ]);
+        agents = {
+          triage: Number(triageC[0]?.cnt || 0),
+          hunter: Number(hunterC[0]?.cnt || 0),
+          verifier: Number(verifierC[0]?.cnt || 0),
+        };
+      } catch {
+        // agents stats unavailable
+      }
+
       return {
         services,
+        resources,
+        history,
+        agents,
         clickhouseInserted:
           chInserted.status === "fulfilled" ? chInserted.value?.[0]?.value?.[1] : null,
         redpandaBrokers:

@@ -1,15 +1,17 @@
 """
 Graph Builder – L1 investigation thread.
 
-Queries ClickHouse to build an entity-relationship picture around the
-alert's primary entities and derives 8 feature-vector dimensions:
+Queries ClickHouse (4 round-trips, merged from original 5) to build an
+entity-relationship picture around the alert's primary entities and
+derives 8 feature-vector dimensions:
   [graph_unique_destinations, graph_unique_src_ips,
    graph_has_ioc_neighbor, graph_hop_count,
    graph_high_risk_neighbors, graph_escalation_count,
    graph_lateral_movement_score, graph_c2_candidate_score]
 
-Noisy-IP cap: hosts with > 50 escalations AND no IOC are excluded to
-prevent high-volume scanning hosts from dominating the feature values.
+Noisy-IP cap: hosts with > 50 escalations AND no IOC are excluded via
+countDistinctIf to prevent high-volume scanning hosts from dominating
+the unique_destinations feature while still computing hop_count.
 """
 from __future__ import annotations
 
@@ -41,28 +43,33 @@ def _query(payload: Dict[str, Any], ch_client: Any) -> GraphResult:
 
     try:
         # -------------------------------------------------------------------
-        # Q1 – Unique destination IPs reached from this source (noisy-IP cap)
+        # Q1 – Merged: unique destinations (noisy-IP cap) + hop count
+        #       Uses countDistinctIf so hop_count is always computed but
+        #       unique_dests respects the noisy-IP filter — one round-trip.
         # -------------------------------------------------------------------
         q1 = f"""
-            SELECT countDistinct(dst_ip) AS unique_dests
+            SELECT
+                countDistinctIf(dst_ip,
+                    toString(src_ip) IN (
+                        SELECT ioc_value FROM {CLICKHOUSE_DATABASE}.ioc_cache
+                        WHERE ioc_type = 'ip'
+                    )
+                    OR toString(src_ip) NOT IN (
+                        SELECT source_ip
+                        FROM {CLICKHOUSE_DATABASE}.triage_scores
+                        GROUP BY source_ip
+                        HAVING count() > 50
+                    )
+                ) AS unique_dests,
+                countDistinct(hostname) AS hop_count
             FROM {CLICKHOUSE_DATABASE}.network_events
             WHERE toString(src_ip) = '{source_ip}'
               AND timestamp >= now() - INTERVAL {INVESTIGATION_WINDOW_MIN} MINUTE
-              AND (
-                toString(src_ip) IN (
-                    SELECT ioc_value FROM {CLICKHOUSE_DATABASE}.ioc_cache
-                    WHERE ioc_type = 'ip'
-                )
-                OR toString(src_ip) NOT IN (
-                    SELECT source_ip
-                    FROM {CLICKHOUSE_DATABASE}.triage_scores
-                    GROUP BY source_ip
-                    HAVING count() > 50
-                )
-              )
         """
         rows = ch_client.query(q1).result_rows
         result.unique_destinations = int(rows[0][0]) if rows else 0
+        hop_count = int(rows[0][1]) if rows else 0
+        result.hop_count = hop_count
 
         # -------------------------------------------------------------------
         # Q2 – Unique source IPs that also touched this hostname
@@ -89,22 +96,9 @@ def _query(payload: Dict[str, Any], ch_client: Any) -> GraphResult:
         result.has_ioc_neighbor = bool(rows[0][0]) if rows else False
 
         # -------------------------------------------------------------------
-        # Q4 – Hop count: how many distinct hosts did source_ip visit?
+        # Q4 – High-risk neighbour count (IOC-listed destinations)
         # -------------------------------------------------------------------
         q4 = f"""
-            SELECT countDistinct(hostname) AS hop_count
-            FROM {CLICKHOUSE_DATABASE}.network_events
-            WHERE toString(src_ip) = '{source_ip}'
-              AND timestamp >= now() - INTERVAL {INVESTIGATION_WINDOW_MIN} MINUTE
-        """
-        rows = ch_client.query(q4).result_rows
-        hop_count = int(rows[0][0]) if rows else 0
-        result.hop_count = hop_count
-
-        # -------------------------------------------------------------------
-        # Q5 – High-risk neighbour count (IOC-listed destinations)
-        # -------------------------------------------------------------------
-        q5 = f"""
             SELECT count() AS hr_neighbors,
                    countIf(action = 'escalate') AS escalation_count
             FROM {CLICKHOUSE_DATABASE}.triage_scores
@@ -119,7 +113,7 @@ def _query(payload: Dict[str, Any], ch_client: Any) -> GraphResult:
                   )
               )
         """
-        rows = ch_client.query(q5).result_rows
+        rows = ch_client.query(q4).result_rows
         if rows:
             result.high_risk_neighbors = int(rows[0][0] or 0)
             result.escalation_count = int(rows[0][1] or 0)

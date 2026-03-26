@@ -35,6 +35,7 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY", "clif-demo-secret-key-change
 VECTOR_HOST = os.environ.get("VECTOR_HOST", "localhost")
 VECTOR_PORT = int(os.environ.get("VECTOR_PORT", "9514"))
 BANK_HOSTNAME = os.environ.get("BANK_HOSTNAME", "securebank-web01")
+BANK_IP = os.environ.get("BANK_IP", "10.0.1.50")  # simulated server IP
 
 # Simulated user database
 USERS_DB = {
@@ -84,6 +85,51 @@ _failed_logins = {}
 
 
 # =============================================================================
+# Per-request network telemetry — feeds KDD aggregation features
+# =============================================================================
+
+@app.before_request
+def _start_timer():
+    request._start_time = time.monotonic()
+
+
+@app.after_request
+def _emit_network_event(response):
+    """Emit a network-events log for every HTTP request.
+    This feeds the KDD sliding-window tracker in the triage agent
+    (count, srv_count, same_srv_rate, diff_srv_rate, etc.)."""
+    try:
+        elapsed_ms = int((time.monotonic() - getattr(request, '_start_time', time.monotonic())) * 1000)
+        req_bytes = request.content_length or len(request.get_data(as_text=True) or "")
+        resp_bytes = response.content_length or len(response.get_data() or b"")
+        # Determine severity from status code
+        level = "INFO"
+        if response.status_code >= 500:
+            level = "ERROR"
+        elif response.status_code >= 400:
+            level = "WARNING"
+        send_log({
+            "clif_event_type": "network",
+            "log_type": "netflow",
+            "src_ip": request.remote_addr or "0.0.0.0",
+            "dst_ip": BANK_IP,
+            "src_port": random.randint(40000, 65000),
+            "dst_port": 443,
+            "protocol": "TCP",
+            "bytes_sent": req_bytes,
+            "bytes_received": resp_bytes,
+            "direction": "inbound",
+            "duration_ms": max(elapsed_ms, 1),
+            "level": level,
+            "message": f"HTTP {request.method} {request.path} {response.status_code} "
+                       f"{req_bytes}B→{resp_bytes}B {elapsed_ms}ms",
+        })
+    except Exception:
+        pass  # never break the response
+    return response
+
+
+# =============================================================================
 # Logging to Vector (TCP NDJSON on port 9514)
 # =============================================================================
 
@@ -107,8 +153,12 @@ def send_log(log_dict):
 
 
 def log_security(category, severity, message, **extra):
-    """Emit a security-classified log event."""
-    send_log({
+    """Emit a security-classified log event.
+
+    Accepts log_type= to set the explicit log type for feature extraction.
+    Accepts url= and http_method= for web-layer features.
+    """
+    event = {
         "clif_event_type": "security",
         "level": ["INFO", "INFO", "WARNING", "ERROR", "CRITICAL"][min(severity, 4)],
         "category": category,
@@ -119,13 +169,32 @@ def log_security(category, severity, message, **extra):
         "ip_address": extra.get("ip", request.remote_addr if request else "0.0.0.0"),
         "mitre_tactic": extra.get("mitre_tactic", ""),
         "mitre_technique": extra.get("mitre_technique", ""),
-        **{k: v for k, v in extra.items() if k not in ("user_id", "ip", "mitre_tactic", "mitre_technique")},
-    })
+    }
+    # pass through log_type, url, http_method, status, auth_type, username explicitly
+    passthrough = ("log_type", "url", "http_method", "status", "auth_type", "username",
+                   "user_id", "ip", "mitre_tactic", "mitre_technique")
+    for k, v in extra.items():
+        if k not in passthrough:
+            event[k] = v
+    # set the passthrough fields directly on the event
+    if "log_type" in extra:
+        event["log_type"] = extra["log_type"]
+    if "url" in extra:
+        event["url"] = extra["url"]
+    if "http_method" in extra:
+        event["http_method"] = extra["http_method"]
+    if "status" in extra:
+        event["status"] = extra["status"]
+    if "auth_type" in extra:
+        event["auth_type"] = extra["auth_type"]
+    if "username" in extra:
+        event["username"] = extra["username"]
+    send_log(event)
 
 
 def log_network(src_ip, dst_ip, dst_port, protocol="TCP", bytes_sent=0, bytes_received=0, **extra):
-    """Emit a network event log."""
-    send_log({
+    """Emit a network event log. Accepts log_type= for feature extraction."""
+    event = {
         "clif_event_type": "network",
         "src_ip": src_ip,
         "dst_ip": dst_ip,
@@ -138,8 +207,13 @@ def log_network(src_ip, dst_ip, dst_port, protocol="TCP", bytes_sent=0, bytes_re
         "duration_ms": random.randint(1, 500),
         "message": extra.get("message", f"Connection {src_ip} -> {dst_ip}:{dst_port}"),
         "level": "INFO",
-        **{k: v for k, v in extra.items() if k != "message"},
-    })
+    }
+    if "log_type" in extra:
+        event["log_type"] = extra["log_type"]
+    for k, v in extra.items():
+        if k not in ("message", "log_type"):
+            event[k] = v
+    send_log(event)
 
 
 def log_access(message, level="INFO"):
@@ -177,6 +251,7 @@ def admin_required(f):
                 f"Access denied: user '{session['user']}' attempted to access admin panel — privilege escalation attempt",
                 user_id=session["user"],
                 ip=request.remote_addr,
+                log_type="syslog", status="denied", auth_type="password", username=session["user"],
                 mitre_tactic="privilege-escalation",
                 mitre_technique="T1548",
             )
@@ -204,7 +279,7 @@ def login():
         pw_hash = hashlib.sha256(password.encode()).hexdigest()
 
         # Log network event for the connection
-        log_network(ip, "10.0.1.50", 443, bytes_sent=len(password) + len(username), bytes_received=256)
+        log_network(ip, "10.0.1.50", 443, bytes_sent=len(password) + len(username), bytes_received=256, log_type="netflow")
 
         user = USERS_DB.get(username)
         if user and user["password"] == pw_hash:
@@ -221,6 +296,7 @@ def login():
                     f"Login successful AFTER {fails} failed attempts — possible brute force success. "
                     f"user={username} ip={ip} — authentication failure pattern followed by access",
                     user_id=username, ip=ip,
+                    log_type="syslog", status="success", auth_type="password", username=username,
                     mitre_tactic="credential-access",
                     mitre_technique="T1110",
                 )
@@ -229,6 +305,7 @@ def login():
                     "auth", 1,
                     f"Login successful for user={username} from ip={ip} — session opened",
                     user_id=username, ip=ip,
+                    log_type="syslog", status="success", auth_type="password", username=username,
                     mitre_tactic="initial-access",
                     mitre_technique="T1078",
                 )
@@ -246,6 +323,7 @@ def login():
                     f"Brute force detected: {count} failed login attempts from ip={ip} "
                     f"for user='{username}' — account locked threshold exceeded — brute force attack",
                     user_id=username, ip=ip,
+                    log_type="syslog", status="failure", auth_type="password", username=username,
                     mitre_tactic="credential-access",
                     mitre_technique="T1110",
                 )
@@ -255,6 +333,7 @@ def login():
                     f"Multiple authentication failures: {count} failed password attempts from ip={ip} "
                     f"for user='{username}' — possible credential stuffing — login failed",
                     user_id=username, ip=ip,
+                    log_type="syslog", status="failure", auth_type="password", username=username,
                     mitre_tactic="credential-access",
                     mitre_technique="T1110",
                 )
@@ -264,6 +343,7 @@ def login():
                     f"Authentication failure: invalid user or password for user='{username}' "
                     f"from ip={ip} — failed password — login failed",
                     user_id=username, ip=ip,
+                    log_type="syslog", status="failure", auth_type="password", username=username,
                     mitre_tactic="credential-access",
                     mitre_technique="T1078",
                 )
@@ -323,6 +403,7 @@ def api_users():
             f"in single API call — data leak — unusual transfer — large upload from ip={request.remote_addr}",
             user_id=session["user"],
             ip=request.remote_addr,
+            log_type="web", url=f"/api/users?per_page={per_page}", http_method="GET",
             mitre_tactic="exfiltration",
             mitre_technique="T1041",
         )
@@ -364,16 +445,18 @@ def api_export():
         f"unusual transfer — large upload — {len(CUSTOMERS) * 200} bytes from ip={request.remote_addr}",
         user_id=session["user"],
         ip=request.remote_addr,
+        log_type="web", url=f"/api/export?format={fmt}", http_method="GET",
         mitre_tactic="exfiltration",
         mitre_technique="T1041",
     )
 
     # Also emit network event for the large data transfer
     log_network(
-        "10.0.1.50", request.remote_addr, 443,
-        bytes_sent=len(CUSTOMERS) * 200,
+        BANK_IP, request.remote_addr, 443,
+        bytes_sent=len(CUSTOMERS) * 500,  # PII records are high-value
         bytes_received=64,
-        message=f"Large outbound data transfer: {len(CUSTOMERS) * 200} bytes to {request.remote_addr} — unusual transfer",
+        log_type="netflow",
+        message=f"Large outbound data transfer: {len(CUSTOMERS) * 500} bytes to {request.remote_addr} — unusual transfer — data leak — exfiltration",
     )
 
     return jsonify({"customers": CUSTOMERS, "exported_by": session["user"], "count": len(CUSTOMERS)})
@@ -396,14 +479,110 @@ def api_search():
             f"access denied — malicious input — from ip={request.remote_addr}",
             user_id=session["user"],
             ip=request.remote_addr,
+            log_type="web", url=f"/api/search?q={query}", http_method="GET",
             mitre_tactic="initial-access",
             mitre_technique="T1190",
+        )
+        # Network event with actual payload size — triggers src_bytes feature
+        log_network(
+            request.remote_addr, BANK_IP, 443,
+            bytes_sent=len(query) * 10,
+            bytes_received=64,
+            log_type="ids",
+            message=f"SQLi payload {len(query)}B from {request.remote_addr} — malicious input",
         )
         return jsonify({"error": "Invalid search query"}), 400
 
     log_access(f"Search query by {session['user']}: q={query}")
     results = [c for c in CUSTOMERS if query.lower() in c["name"].lower()] if query else []
     return jsonify({"results": results[:20], "query": query})
+
+
+@app.route("/api/profile", methods=["GET", "POST"])
+@login_required
+def api_profile():
+    """Profile update endpoint — XSS attack target."""
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+        display_name = data.get("display_name", "")
+        bio = data.get("bio", "")
+
+        # Detect XSS patterns
+        xss_patterns = ["<script", "javascript:", "onerror=", "onload=", "onclick=",
+                        "<img", "<iframe", "<svg", "alert(", "document.cookie",
+                        "eval(", "<body", "onmouseover=", "onfocus="]
+        combined = (display_name + " " + bio).lower()
+        is_xss = any(p.lower() in combined for p in xss_patterns)
+
+        if is_xss:
+            log_security(
+                "injection", 4,
+                f"XSS attack detected: user={session['user']} injected script payload in profile update — "
+                f"cross-site scripting — malicious input — access denied — from ip={request.remote_addr}",
+                user_id=session["user"],
+                ip=request.remote_addr,
+                log_type="web", url=f"/api/profile", http_method="POST",
+                mitre_tactic="initial-access",
+                mitre_technique="T1059",
+                payload_preview=combined[:100],
+            )
+            # Network event with payload size
+            log_network(
+                request.remote_addr, BANK_IP, 443,
+                bytes_sent=len(combined) * 5,
+                bytes_received=64,
+                log_type="ids",
+                message=f"XSS payload {len(combined)}B from {request.remote_addr} — malicious script injection",
+            )
+            return jsonify({"error": "Malicious content detected"}), 400
+
+        log_access(f"Profile updated by {session['user']} — display_name={display_name}")
+        return jsonify({"status": "updated", "user": session["user"]})
+
+    return jsonify({"user": session["user"], "role": session.get("role")})
+
+
+@app.route("/api/documents/<path:filepath>")
+@login_required
+def api_documents(filepath):
+    """Document retrieval — path traversal target."""
+    # Detect path traversal patterns
+    traversal_patterns = ["..", "%2e%2e", "..%2f", "%2f..", "/etc/passwd",
+                          "/etc/shadow", "../../", "....//", "..\\"]
+    is_traversal = any(p.lower() in filepath.lower() for p in traversal_patterns)
+
+    if is_traversal:
+        log_security(
+            "injection", 4,
+            f"Path traversal attack detected: user={session['user']} path='{filepath}' — "
+            f"directory traversal — unauthorized file access — access denied — from ip={request.remote_addr}",
+            user_id=session["user"],
+            ip=request.remote_addr,
+            log_type="web", url=f"/api/documents/{filepath}", http_method="GET",
+            mitre_tactic="discovery",
+            mitre_technique="T1083",
+        )
+        # Network event for traversal
+        log_network(
+            request.remote_addr, BANK_IP, 443,
+            bytes_sent=len(filepath) * 5,
+            bytes_received=64,
+            log_type="ids",
+            message=f"Path traversal {len(filepath)}B from {request.remote_addr} — directory traversal",
+        )
+        return jsonify({"error": "Access denied — invalid path"}), 403
+
+    # Simulated document listing
+    fake_docs = {
+        "statements/march-2026.pdf": {"name": "March 2026 Statement", "size": "245 KB"},
+        "statements/february-2026.pdf": {"name": "February 2026 Statement", "size": "198 KB"},
+        "tax/w2-2025.pdf": {"name": "W-2 Form 2025", "size": "52 KB"},
+    }
+    doc = fake_docs.get(filepath)
+    if doc:
+        log_access(f"Document accessed by {session['user']}: {filepath}")
+        return jsonify({"document": doc, "path": filepath})
+    return jsonify({"error": "Document not found"}), 404
 
 
 @app.route("/api/transfer", methods=["POST"])
@@ -421,8 +600,17 @@ def api_transfer():
             f"to={to_account} — unusual transfer — possible money laundering from ip={request.remote_addr}",
             user_id=session["user"],
             ip=request.remote_addr,
+            log_type="web", url="/api/transfer", http_method="POST",
             mitre_tactic="exfiltration",
             mitre_technique="T1041",
+        )
+        # Large outbound transfer network event
+        log_network(
+            BANK_IP, request.remote_addr, 443,
+            bytes_sent=int(amount * 10),  # financial data volume
+            log_type="netflow",
+            bytes_received=256,
+            message=f"High-value transfer ${amount:,.2f} to {to_account} — unusual transfer — exfiltration",
         )
     else:
         log_access(f"Transfer: user={session['user']} amount=${amount:,.2f} to={to_account}")
@@ -445,8 +633,17 @@ def not_found(e):
         f"404 Not Found: {request.path} from ip={request.remote_addr} — "
         f"possible directory enumeration — port scan",
         ip=request.remote_addr,
+        log_type="web", url=request.path, http_method=request.method,
         mitre_tactic="discovery",
         mitre_technique="T1046",
+    )
+    # Network event with varied ports to trigger diff_srv_rate features
+    log_network(
+        request.remote_addr, BANK_IP, random.choice([80, 443, 8080, 8443, 3306, 5432, 22, 21]),
+        bytes_sent=len(request.path),
+        bytes_received=0,
+        log_type="ids",
+        message=f"Recon probe: {request.path} from {request.remote_addr} — 404 — port scan — discovery",
     )
     return render_template("error.html", code=404, message="Page Not Found"), 404
 
@@ -455,9 +652,85 @@ def not_found(e):
 # Health check (for Docker)
 # =============================================================================
 
+# =============================================================================
+# Live CLIF Detection Feed (for jury demo — queries ClickHouse directly)
+# =============================================================================
+
+_CH_HTTP = os.environ.get("CLICKHOUSE_URL", "http://10.52.166.221:8123")
+_CH_USER = os.environ.get("CLICKHOUSE_USER", "clif_admin")
+_CH_PASS = os.environ.get("CLICKHOUSE_PASS", "Cl1f_Ch@ngeM3_2026!")
+_CH_DB = os.environ.get("CLICKHOUSE_DB", "clif_logs")
+
+
+def _ch_query(sql):
+    """Quick ClickHouse HTTP query for the live feed."""
+    import requests as _rq
+    try:
+        resp = _rq.post(
+            f"{_CH_HTTP}/",
+            params={"database": _CH_DB, "default_format": "JSON"},
+            data=sql.encode(),
+            headers={"X-ClickHouse-User": _CH_USER, "X-ClickHouse-Key": _CH_PASS},
+            timeout=5,
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except Exception as e:
+        print(f"[CH-QUERY-ERROR] {e} | url={_CH_HTTP} | sql={sql[:80]}", flush=True)
+        return {"data": []}
+
+
+@app.route("/live-feed")
+def live_feed_page():
+    """Live CLIF detection feed — real-time view for jury demo."""
+    return render_template("live_feed.html")
+
+
+@app.route("/api/live-feed")
+def api_live_feed():
+    """API endpoint returning latest triage scores for live feed."""
+    limit = min(request.args.get("limit", 50, type=int), 200)
+    result = _ch_query(
+        f"SELECT event_id, timestamp, source_type, hostname, source_ip, user_id, "
+        f"adjusted_score, lgbm_score, combined_score, action, "
+        f"mitre_tactic, mitre_technique, shap_top_features, model_version "
+        f"FROM triage_scores ORDER BY timestamp DESC LIMIT {limit}"
+    )
+    return jsonify({"events": result.get("data", []), "count": len(result.get("data", []))})
+
+
+@app.route("/api/live-stats")
+def api_live_stats():
+    """API endpoint returning pipeline stats for live feed header."""
+    stats = _ch_query(
+        "SELECT "
+        "  countIf(action = 'escalate') AS escalated, "
+        "  countIf(action = 'monitor') AS monitored, "
+        "  countIf(action = 'discard') AS discarded, "
+        "  count() AS total, "
+        "  max(adjusted_score) AS max_score, "
+        "  avg(adjusted_score) AS avg_score "
+        "FROM triage_scores "
+        "WHERE timestamp >= now() - INTERVAL 24 HOUR"
+    )
+    hunters = _ch_query("SELECT count() AS c FROM hunter_investigations WHERE started_at >= now() - INTERVAL 24 HOUR")
+    verifiers = _ch_query("SELECT count() AS c FROM verifier_results WHERE started_at >= now() - INTERVAL 24 HOUR")
+    row = (stats.get("data") or [{}])[0]
+    return jsonify({
+        "total": row.get("total", 0),
+        "escalated": row.get("escalated", 0),
+        "monitored": row.get("monitored", 0),
+        "discarded": row.get("discarded", 0),
+        "max_score": row.get("max_score", 0),
+        "avg_score": row.get("avg_score", 0),
+        "hunter_investigations": (hunters.get("data") or [{}])[0].get("c", 0),
+        "verifier_results": (verifiers.get("data") or [{}])[0].get("c", 0),
+    })
+
+
 @app.route("/health")
 def health():
-    return jsonify({"status": "ok", "service": "securebank", "version": "1.0.0"})
+    return jsonify({"status": "ok", "service": "securebank", "version": "2.0.0"})
 
 
 # =============================================================================

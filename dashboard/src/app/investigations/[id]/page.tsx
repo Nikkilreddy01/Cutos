@@ -11,8 +11,9 @@ import {
   Loader2, ZoomIn,
 } from "lucide-react";
 import {
-  useState, useCallback, useMemo, useRef,
+  useState, useCallback, useMemo, useRef, useEffect,
 } from "react";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   ReactFlow, Background, Controls, MiniMap, Panel,
   useNodesState, useEdgesState, useReactFlow, ReactFlowProvider,
@@ -50,7 +51,17 @@ const KILL_CHAIN = [
 /* ================================================================ */
 
 const fmt  = (v: unknown) => (v == null || v === "" ? "-" : String(v));
-const fmtD = (v: unknown) => { if (!v) return "-"; try { return new Date(String(v)).toLocaleString(); } catch { return String(v); } };
+const fmtD = (v: unknown) => {
+  if (!v) return "-";
+  try {
+    const d = new Date(String(v));
+    if (Number.isNaN(d.getTime())) return String(v);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())} UTC`;
+  } catch {
+    return String(v);
+  }
+};
 const fmtS = (v: unknown, d = 4) => { if (v == null) return "-"; const n = Number(v); return isNaN(n) ? String(v) : n.toFixed(d); };
 const fmtP = (v: unknown) => { if (v == null) return "-"; const n = Number(v); return isNaN(n) ? String(v) : `${(n * 100).toFixed(1)}%`; };
 function dur(a: string | null, b: string | null) {
@@ -58,6 +69,8 @@ function dur(a: string | null, b: string | null) {
   const ms = new Date(b).getTime() - new Date(a).getTime();
   return ms < 1000 ? `${ms}ms` : ms < 60000 ? `${(ms / 1000).toFixed(1)}s` : `${(ms / 60000).toFixed(1)}m`;
 }
+
+
 
 /* ================================================================ */
 /*  Reusable UI                                                     */
@@ -78,9 +91,9 @@ function Sec({ title, icon, badge, open: def = true, accent = "border-gray-200 d
 }) {
   const [open, set] = useState(def);
   return (
-    <div className={`rounded-xl border ${accent} bg-white dark:bg-gray-900/70 backdrop-blur overflow-hidden shadow-sm dark:shadow-none`}>
+    <div className={`rounded-xl border ${accent} bg-white dark:bg-gray-900/70 overflow-hidden shadow-sm`}>
       <button onClick={() => set(!open)}
-        className="flex w-full items-center gap-3 px-5 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-white/[0.03] transition-colors">
+        className="flex w-full items-center gap-2.5 px-5 py-3.5 text-left text-sm font-semibold text-gray-900 dark:text-gray-100 hover:bg-gray-50 dark:hover:bg-white/[0.03] transition-colors">
         {icon}<span className="flex-1">{title}</span>{badge}
         {open ? <ChevronDown className="h-4 w-4 text-gray-400" /> : <ChevronRight className="h-4 w-4 text-gray-400" />}
       </button>
@@ -93,12 +106,12 @@ function Stat({ label, value, sub, icon, accent }: {
   label: string; value: string; sub?: string; icon?: React.ReactNode; accent?: string;
 }) {
   return (
-    <div className="flex items-start gap-3 rounded-lg border border-gray-200 dark:border-gray-700/40 bg-gray-50 dark:bg-gray-800/40 px-4 py-3">
+    <div className="flex items-start gap-2.5 rounded-lg border border-gray-200 dark:border-gray-700/40 bg-gray-50 dark:bg-gray-800/40 px-3.5 py-2.5">
       {icon && <div className={`mt-0.5 ${accent || "text-gray-500"}`}>{icon}</div>}
       <div className="min-w-0 flex-1">
-        <div className="text-[10px] font-medium uppercase tracking-wider text-gray-500">{label}</div>
+        <div className="text-[11px] font-medium uppercase tracking-wider text-gray-500">{label}</div>
         <div className="text-sm font-semibold text-gray-900 dark:text-gray-100 truncate">{value}</div>
-        {sub && <div className="text-[10px] text-gray-500 mt-0.5">{sub}</div>}
+        {sub && <div className="text-[11px] text-gray-500">{sub}</div>}
       </div>
     </div>
   );
@@ -106,8 +119,8 @@ function Stat({ label, value, sub, icon, accent }: {
 
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
-    <div className="group flex items-start gap-3 py-1.5 border-b border-gray-100 dark:border-gray-800/40 last:border-0">
-      <span className="text-[11px] font-medium text-gray-500 w-40 shrink-0 pt-0.5">{label}</span>
+    <div className="group flex items-start gap-3 py-2 border-b border-gray-100 dark:border-gray-800/40 last:border-0">
+      <span className="text-xs font-medium text-gray-500 w-40 shrink-0">{label}</span>
       <span className={`text-sm text-gray-800 dark:text-gray-200 break-all ${mono ? "font-mono" : ""}`}>
         {value || "-"}{mono && value && value !== "-" && <CopyBtn text={value} />}
       </span>
@@ -121,8 +134,8 @@ function Bar({ value, max = 1, color = "bg-cyan-500", label }: {
   const pct = Math.min(100, Math.max(0, (value / max) * 100));
   return (
     <div className="space-y-1">
-      {label && <div className="flex justify-between text-[10px] text-gray-500"><span>{label}</span><span>{fmtS(value)}</span></div>}
-      <div className="h-2 w-full rounded-full bg-gray-200 dark:bg-gray-700/50 overflow-hidden">
+      {label && <div className="flex justify-between text-xs text-gray-500"><span>{label}</span><span>{fmtS(value)}</span></div>}
+      <div className="h-2.5 w-full rounded-full bg-gray-200 dark:bg-gray-700/50 overflow-hidden">
         <div className={`h-full rounded-full ${color} transition-all`} style={{ width: `${pct}%` }} />
       </div>
     </div>
@@ -145,7 +158,7 @@ function Ring({ score, label, size = 72 }: { score: number; label: string; size?
           {Math.round(pct * 100)}%
         </text>
       </svg>
-      <span className="text-[10px] font-medium text-gray-500 uppercase tracking-wide">{label}</span>
+      <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">{label}</span>
     </div>
   );
 }
@@ -251,15 +264,17 @@ function FitBtn() {
 }
 
 function AttackGraphInner({ data }: { data: InvestigationDetail }) {
+  const hunterGraph = data?.attack_graph?.hunter ?? null;
+  const verifierGraph = data?.attack_graph?.verifier ?? null;
   const { nodes: initial, edges: initEdges } = useMemo(
-    () => buildReactFlowGraph(data.attack_graph.hunter, data.attack_graph.verifier, data.investigation),
-    [data],
+    () => buildReactFlowGraph(hunterGraph, verifierGraph, data.investigation),
+    [hunterGraph, verifierGraph, data.investigation],
   );
   const [nodes, , onNodesChange] = useNodesState(initial);
   const [edges, , onEdgesChange] = useEdgesState(initEdges);
 
   return (
-    <div className="h-[420px] w-full rounded-lg border border-gray-200 dark:border-gray-700/60 overflow-hidden bg-gray-50 dark:bg-gray-950/40">
+    <div className="h-[360px] w-full rounded-xl border border-gray-200 dark:border-gray-700/60 overflow-hidden bg-gray-50 dark:bg-gray-950/40">
       <ReactFlow nodes={nodes} edges={edges} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
         fitView fitViewOptions={{ padding: 0.15 }} proOptions={{ hideAttribution: true }}
         minZoom={0.2} maxZoom={3} className="bg-gray-50 dark:bg-gray-950">
@@ -377,10 +392,10 @@ function MerkleProof({ batchIds, rawLog, secEvent }: {
                 <span className="text-xs text-gray-500 font-mono ml-auto">{r.batchId}</span>
               </div>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                <div><div className="text-[10px] text-gray-500 uppercase tracking-wider">Table</div><div className="text-sm font-mono text-gray-800 dark:text-gray-200">{r.table}</div></div>
-                <div><div className="text-[10px] text-gray-500 uppercase tracking-wider">Events</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.storedCount} stored / {r.actualCount} actual</div></div>
-                <div><div className="text-[10px] text-gray-500 uppercase tracking-wider">Tree Depth</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.depth}</div></div>
-                <div><div className="text-[10px] text-gray-500 uppercase tracking-wider">Root Match</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.storedRoot === r.computedRoot ? "Match" : "MISMATCH"}</div></div>
+                <div><div className="text-[11px] text-gray-500 uppercase tracking-wider">Table</div><div className="text-sm font-mono text-gray-800 dark:text-gray-200">{r.table}</div></div>
+                <div><div className="text-[11px] text-gray-500 uppercase tracking-wider">Events</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.storedCount} stored / {r.actualCount} actual</div></div>
+                <div><div className="text-[11px] text-gray-500 uppercase tracking-wider">Tree Depth</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.depth}</div></div>
+                <div><div className="text-[11px] text-gray-500 uppercase tracking-wider">Root Match</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.storedRoot === r.computedRoot ? "Match" : "MISMATCH"}</div></div>
               </div>
               <details className="mt-3">
                 <summary className="cursor-pointer text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300">Show roots</summary>
@@ -397,7 +412,7 @@ function MerkleProof({ batchIds, rawLog, secEvent }: {
       {/* Anchor info from raw log / security event */}
       {(rawLog?.anchor_tx_id || secEvent?.anchor_tx_id) && (
         <div className="rounded-lg bg-gray-50 dark:bg-gray-950/40 border border-gray-200 dark:border-gray-700/40 p-4">
-          <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">Log Anchor References</div>
+          <div className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Log Anchor References</div>
           <div className="grid gap-1">
             {rawLog?.anchor_tx_id && <Row label="Raw Log Anchor TX" value={rawLog.anchor_tx_id} mono />}
             {rawLog?.anchor_batch_hash && <Row label="Raw Log Batch Hash" value={rawLog.anchor_batch_hash} mono />}
@@ -437,8 +452,8 @@ function TimelineSection({ timeline }: { timeline: Array<{ source: string; times
             <div key={i} className="relative">
               <div className={`absolute -left-[37px] top-1 h-3.5 w-3.5 rounded-full ring-4 ${cc.dot}`} />
               <div className="flex items-center gap-2 mb-0.5">
-                <span className={`text-[10px] font-bold uppercase tracking-wider ${cc.lbl}`}>{evt.source.replace(/_/g, " ")}</span>
-                <span className="text-[10px] text-gray-400">{fmtD(evt.timestamp)}</span>
+                <span className={`text-xs font-bold uppercase tracking-wider ${cc.lbl}`}>{evt.source.replace(/_/g, " ")}</span>
+                <span className="text-xs text-gray-400">{fmtD(evt.timestamp)}</span>
               </div>
               {evt.label && <div className="text-sm text-gray-700 dark:text-gray-300 break-words">{evt.label}</div>}
             </div>
@@ -512,7 +527,8 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
       lines.push(""); lines.push(sr); lines.push("  TRIAGE AGENT SCORING"); lines.push(sr);
       lines.push(`Combined Score  : ${tri.combined_score}`);
       lines.push(`LightGBM Score  : ${tri.lgbm_score}`);
-      lines.push(`Autoencoder     : ${tri.eif_score}`);
+      lines.push(`EIF Score       : ${tri.eif_score}`);
+      lines.push(`ARF Score       : ${tri.arf_score}`);
       lines.push(`Adjusted Score  : ${tri.adjusted_score}`);
       lines.push(`Action          : ${tri.action}`);
       lines.push(`Agreement       : ${tri.agreement}`);
@@ -604,504 +620,752 @@ export default function InvestigationDetailPage() {
     `/api/investigations/${encodeURIComponent(id)}`, 20_000,
   );
 
-  /* -- Loading -- */
-  if (loading && !data) {
+  const [xaiFeatures, setXaiFeatures] = useState<Array<{ feature: string; display_name?: string; importance: number }>>([]);
+  const [perEventShap, setPerEventShap] = useState<Array<{ feature: string; display_name: string; shap_value: number; feature_value: number; impact: string }> | null>(null);
+  const [shapLoading, setShapLoading] = useState(false);
+  useEffect(() => {
+    fetch("/api/ai/xai")
+      .then((r) => r.json())
+      .then((d) => {
+        const feats = d.globalFeatures ?? d.features ?? [];
+        if (Array.isArray(feats)) {
+          setXaiFeatures(
+            feats
+              .filter((f: Record<string, unknown>) => typeof f.importance === "number")
+              .sort((a: { importance: number }, b: { importance: number }) => b.importance - a.importance)
+              .slice(0, 8),
+          );
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Parse real per-event SHAP from triage_scores.shap_top_features
+  const shapRaw = (data as any)?.triage?.shap_top_features;
+  useEffect(() => {
+    if (shapRaw && typeof shapRaw === "string" && shapRaw.length > 2) {
+      try {
+        const parsed = JSON.parse(shapRaw);
+        // Format: { "feature_name": { "contribution": 0.023, "value": 4.7 }, ... }
+        const features = Object.entries(parsed).map(([name, data]: [string, any]) => ({
+          feature: name,
+          display_name: name.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+          shap_value: data.contribution ?? data.shap_value ?? 0,
+          feature_value: data.value ?? data.raw_value ?? data.feature_value ?? 0,
+          impact: (data.contribution ?? data.shap_value ?? 0) > 0 ? "positive" : "negative",
+        }));
+        features.sort((a, b) => Math.abs(b.shap_value) - Math.abs(a.shap_value));
+        setPerEventShap(features);
+      } catch { /* not valid JSON, ignore */ }
+    }
+  }, [shapRaw]);
+
+  if (!data) {
     return (
-      <div className="flex h-[70vh] items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="relative h-12 w-12">
-            <div className="absolute inset-0 rounded-full border-2 border-cyan-500/20" />
-            <div className="absolute inset-0 rounded-full border-2 border-cyan-500 border-t-transparent animate-spin" />
-          </div>
-          <span className="text-sm text-gray-500">Loading investigation {id?.slice(0, 8)}...</span>
+      <div className="-m-6 -mt-4 bg-white min-h-[60vh] flex items-center justify-center">
+        <div className="text-center space-y-4">
+          {loading && !error ? (
+            <>
+              <Loader2 className="h-8 w-8 animate-spin text-gray-400 mx-auto" />
+              <p className="text-sm text-gray-500">Loading investigation {id}…</p>
+            </>
+          ) : (
+            <>
+              <AlertTriangle className="h-8 w-8 text-red-400 mx-auto" />
+              <p className="text-sm text-red-600 font-semibold">Failed to load investigation</p>
+              <p className="text-xs text-gray-500">{error || "Investigation data unavailable"}</p>
+              <button onClick={() => router.push("/investigations")}
+                className="mt-2 inline-flex items-center gap-1.5 rounded-md bg-gray-100 px-3 py-1.5 text-xs text-gray-600 hover:text-gray-900 hover:bg-gray-200 transition-colors">
+                <ArrowLeft className="h-3.5 w-3.5" /> Back to Investigations
+              </button>
+            </>
+          )}
         </div>
       </div>
     );
   }
 
-  /* -- Error -- */
-  if (error || !data) {
-    return (
-      <div className="flex h-[70vh] items-center justify-center">
-        <div className="rounded-xl border border-red-200 dark:border-red-700/50 bg-red-50 dark:bg-red-950/30 p-8 text-center max-w-md">
-          <XCircle className="mx-auto mb-4 h-10 w-10 text-red-500" />
-          <h2 className="text-lg font-bold text-red-700 dark:text-red-300">Investigation not found</h2>
-          <p className="mt-2 text-sm text-gray-500">{error || "Could not load investigation."}</p>
-          <button onClick={() => router.push("/investigations")}
-            className="mt-5 rounded-lg bg-gray-100 dark:bg-gray-800 px-4 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors">
-            Back to investigations
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const effectiveData = data as InvestigationDetail & { merkle_batch_ids?: string[] };
 
   const { investigation: inv, verification: ver, triage: tri, raw_log: raw,
     security_event: sec, timeline, attack_graph: ag, evidence,
-    merkle_batch_ids: apiBatchIds } = data as InvestigationDetail & { merkle_batch_ids?: string[] };
+    merkle_batch_ids: apiBatchIds } = effectiveData;
 
   const sev = SEV_CFG[inv.severity?.toLowerCase()] ?? SEV_CFG.info;
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-6 p-4 pb-20">
-
-      {/* ───────────────── HEADER ───────────────── */}
-      <header className="space-y-4">
-        <div className="flex items-center gap-3 flex-wrap">
-          <button onClick={() => router.push("/investigations")}
-            className="flex items-center gap-1.5 rounded-lg bg-gray-100 dark:bg-gray-800/80 px-3 py-1.5 text-xs text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-200 dark:hover:bg-gray-700 transition-colors">
-            <ArrowLeft className="h-3.5 w-3.5" /> Back
-          </button>
-          <span className={`rounded-md px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ring-1 ${sev.bg} ${sev.text} ${sev.ring}`}>{sev.label}</span>
-          <span className="flex items-center gap-1.5 text-xs">
-            <span className={`h-2 w-2 rounded-full ${inv.status === "completed" ? "bg-green-500" : "bg-yellow-500 animate-pulse"}`} />
-            <span className={inv.status === "completed" ? "text-green-600 dark:text-green-400" : "text-yellow-600 dark:text-yellow-400"}>{inv.status}</span>
-          </span>
-          {ver && (
-            <>
-              <span className="text-gray-300 dark:text-gray-600">|</span>
-              <span className={`flex items-center gap-1 text-xs font-semibold ${VERDICT_COLOR[ver.verdict] || "text-gray-500"}`}>
-                {ver.verdict === "true_positive" ? <ShieldAlert className="h-3.5 w-3.5" />
-                  : ver.verdict === "false_positive" ? <ShieldCheck className="h-3.5 w-3.5" />
-                  : <ShieldQuestion className="h-3.5 w-3.5" />}
-                {ver.verdict?.replace(/_/g, " ")}
-              </span>
-              {ver.priority && <span className="rounded bg-gray-100 dark:bg-gray-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-gray-300 ring-1 ring-gray-300 dark:ring-gray-600">{ver.priority}</span>}
-            </>
-          )}
-          <div className="ml-auto flex items-center gap-3">
-            <ReportGenerator data={data} />
-            <span className="text-[10px] font-mono text-gray-400 select-all">{inv.investigation_id}</span>
-          </div>
-        </div>
-
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-gray-900 dark:text-white tracking-tight">{inv.finding_type}</h1>
-            <p className="text-sm text-gray-500 mt-1">
-              {inv.hostname}{inv.source_ip && inv.source_ip !== "0.0.0.0" ? ` / ${inv.source_ip}` : ""}
-              {inv.user_id ? ` / ${inv.user_id}` : ""} &mdash; {fmtD(inv.started_at)}
-            </p>
-          </div>
-          <div className="flex gap-4 shrink-0">
-            <Ring score={inv.trigger_score} label="Trigger" size={76} />
-            <Ring score={inv.confidence} label="Confidence" size={76} />
-          </div>
-        </div>
-
-        {/* Pipeline stages */}
-        <div className="flex items-center gap-2 text-xs font-semibold">
-          {["Raw Log","Triage","Hunter","Verifier"].map((s, i) => {
-            const active = s === "Raw Log" ? !!raw : s === "Triage" ? !!tri : s === "Hunter" ? true : !!ver;
-            const colors = active
-              ? { "Raw Log": "bg-gray-200 dark:bg-gray-600 text-gray-800 dark:text-gray-100",
-                  Triage: "bg-blue-100 dark:bg-blue-600/80 text-blue-700 dark:text-blue-100",
-                  Hunter: "bg-cyan-100 dark:bg-cyan-600/80 text-cyan-700 dark:text-cyan-100",
-                  Verifier: "bg-purple-100 dark:bg-purple-600/80 text-purple-700 dark:text-purple-100",
-                }[s] : "bg-gray-100 dark:bg-gray-800 text-gray-400 dark:text-gray-600";
-            return (
-              <span key={s} className="flex items-center gap-2">
-                {i > 0 && <span className="text-gray-400 dark:text-gray-600">&rarr;</span>}
-                <span className={`rounded-full px-3 py-1 ${colors}`}>{s}</span>
-              </span>
-            );
-          })}
-        </div>
-      </header>
-
-      {/* ───────────────── KPI ROW ───────────────── */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <Stat icon={<Server className="h-4 w-4" />} accent="text-cyan-600 dark:text-cyan-400" label="Hostname" value={fmt(inv.hostname)} />
-        <Stat icon={<Globe className="h-4 w-4" />} accent="text-cyan-600 dark:text-cyan-400" label="Source IP" value={fmt(inv.source_ip)} />
-        <Stat icon={<User className="h-4 w-4" />} accent="text-cyan-600 dark:text-cyan-400" label="User" value={fmt(inv.user_id)} />
-        <Stat icon={<Clock className="h-4 w-4" />} accent="text-cyan-600 dark:text-cyan-400" label="Duration"
-          value={dur(inv.started_at, inv.completed_at)} sub={`Started: ${fmtD(inv.started_at)}`} />
-        <Stat icon={<Zap className="h-4 w-4" />} accent="text-yellow-600 dark:text-yellow-400" label="Action"
-          value={tri?.action?.toUpperCase() || inv.recommended_action?.split(".")[0] || "-"} />
-        <Stat icon={<Database className="h-4 w-4" />} accent="text-purple-600 dark:text-purple-400" label="Alert ID"
-          value={inv.alert_id.slice(0, 8) + "..."} sub={inv.alert_id} />
-      </div>
-
-      {/* ───────────────── AGENT VERDICTS SUMMARY ───────────────── */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        {/* Triage */}
-        <div className={`rounded-xl border p-5 ${tri ? "border-blue-200 dark:border-blue-800/50 bg-blue-50/50 dark:bg-blue-950/20" : "border-gray-200 dark:border-gray-700/40 bg-gray-50 dark:bg-gray-800/20"}`}>
-          <div className="flex items-center gap-2 mb-3">
-            <BarChart3 className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">Triage Agent</span>
-            {tri && <span className="ml-auto rounded bg-blue-100 dark:bg-blue-900/40 px-2 py-0.5 text-[10px] font-mono text-blue-700 dark:text-blue-300">{tri.model_version}</span>}
-          </div>
-          {tri ? (
-            <div className="space-y-2">
-              <div className="flex items-baseline gap-2">
-                <span className="text-3xl font-black text-blue-700 dark:text-blue-300">{(tri.adjusted_score * 100).toFixed(0)}%</span>
-                <span className="text-xs text-gray-500">adjusted score</span>
-              </div>
-              <div className="text-xs text-gray-600 dark:text-gray-400">
-                LightGBM: {fmtS(tri.lgbm_score,3)} &middot; Autoencoder: {fmtS(tri.eif_score,3)}
-              </div>
-              <div className={`text-xs font-bold uppercase ${tri.action === "escalate" ? "text-red-600 dark:text-red-400" : tri.action === "investigate" ? "text-orange-600 dark:text-orange-400" : "text-green-600 dark:text-green-400"}`}>
-                Action: {tri.action}
-              </div>
-            </div>
-          ) : <span className="text-sm text-gray-400">Not available</span>}
-        </div>
-
-        {/* Hunter */}
-        <div className="rounded-xl border border-cyan-200 dark:border-cyan-800/50 bg-cyan-50/50 dark:bg-cyan-950/20 p-5">
-          <div className="flex items-center gap-2 mb-3">
-            <Crosshair className="h-5 w-5 text-cyan-600 dark:text-cyan-400" />
-            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">Hunter Agent</span>
-          </div>
-          <div className="space-y-2">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl font-black text-cyan-700 dark:text-cyan-300">{(inv.confidence * 100).toFixed(0)}%</span>
-              <span className="text-xs text-gray-500">confidence</span>
-            </div>
-            <div className="text-xs text-gray-600 dark:text-gray-400">{inv.finding_type}</div>
-            {(() => { const h = evidence.hunter as Record<string, unknown> | null; return h ? (
-              <div className="text-xs text-gray-500">
-                Model: {fmt(h.ml_model)} &middot; Z: {fmtS(h.spc_z_score,2)} &middot; Hops: {fmt(h.graph_hop_count)}
-              </div>
-            ) : null; })()}
-          </div>
-        </div>
-
-        {/* Verifier */}
-        <div className={`rounded-xl border p-5 ${ver ? "border-purple-200 dark:border-purple-800/50 bg-purple-50/50 dark:bg-purple-950/20" : "border-gray-200 dark:border-gray-700/40 bg-gray-50 dark:bg-gray-800/20"}`}>
-          <div className="flex items-center gap-2 mb-3">
-            <Shield className="h-5 w-5 text-purple-600 dark:text-purple-400" />
-            <span className="text-sm font-bold text-gray-900 dark:text-gray-100">Verifier Agent</span>
-          </div>
-          {ver ? (
-            <div className="space-y-2">
-              <div className="flex items-baseline gap-2">
-                <span className={`text-3xl font-black ${VERDICT_COLOR[ver.verdict] || "text-gray-700 dark:text-gray-300"}`}>
-                  {ver.verdict?.replace(/_/g, " ").toUpperCase()}
+    <div className="-m-6 -mt-4 bg-white">
+      {/* ═══ HEADER HERO ═══ */}
+      <div className="bg-white border-b border-gray-200">
+        <div className="px-10 py-8 max-w-[1600px] w-full mx-auto">
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+            <div className="space-y-3">
+              <div className="flex items-center gap-3 flex-wrap">
+                <button onClick={() => router.push("/investigations")}
+                  className="flex items-center gap-1.5 rounded-md bg-gray-100 px-3 py-1.5 text-xs text-gray-600 hover:text-gray-900 hover:bg-gray-200 transition-colors">
+                  <ArrowLeft className="h-3.5 w-3.5" /> Back
+                </button>
+                <span className={`rounded-md px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ring-1 ${sev.bg} ${sev.text} ${sev.ring}`}>{sev.label}</span>
+                <span className="flex items-center gap-1.5 text-xs">
+                  <span className={`h-1.5 w-1.5 rounded-full ${inv.status === "completed" ? "bg-green-500" : "bg-yellow-500 animate-pulse"}`} />
+                  <span className={inv.status === "completed" ? "text-green-600" : "text-yellow-600"}>{inv.status}</span>
                 </span>
+                {ver && (
+                  <>
+                    <span className="text-gray-300">|</span>
+                    <span className={`flex items-center gap-1.5 text-xs font-semibold ${VERDICT_COLOR[ver.verdict] || "text-gray-500"}`}>
+                      {ver.verdict === "true_positive" ? <ShieldAlert className="h-3 w-3" />
+                        : ver.verdict === "false_positive" ? <ShieldCheck className="h-3 w-3" />
+                        : <ShieldQuestion className="h-3 w-3" />}
+                      {ver.verdict?.replace(/_/g, " ")}
+                    </span>
+                    {ver.priority && <span className="rounded bg-gray-100 px-2 py-0.5 text-[10px] font-bold text-gray-700 ring-1 ring-gray-300">{ver.priority}</span>}
+                  </>
+                )}
               </div>
-              <div className="text-xs text-gray-600 dark:text-gray-400">
-                Confidence: {fmtP(ver.confidence)} &middot; Priority: {ver.priority}
-              </div>
-              <div className="text-xs text-gray-500">
-                Evidence verified: {ver.evidence_verified ? "Yes" : "No"}
+              <h1 className="text-3xl lg:text-4xl font-extrabold text-gray-900 tracking-tight leading-[1.1]">{inv.finding_type}</h1>
+              <p className="text-base text-gray-500">
+                {inv.hostname}{inv.source_ip && inv.source_ip !== "0.0.0.0" ? ` / ${inv.source_ip}` : ""}
+                {inv.user_id ? ` / ${inv.user_id}` : ""} &mdash; {fmtD(inv.started_at)}
+              </p>
+              {/* Pipeline stages */}
+              <div className="flex items-center gap-1.5 text-xs font-semibold">
+                {["Raw Log","Triage","Hunter","Verifier"].map((s, i) => {
+                  const active = s === "Raw Log" ? !!raw : s === "Triage" ? !!tri : s === "Hunter" ? true : !!ver;
+                  const colors = active
+                    ? { "Raw Log": "bg-gray-200 text-gray-800",
+                        Triage: "bg-blue-100 text-blue-700",
+                        Hunter: "bg-cyan-100 text-cyan-700",
+                        Verifier: "bg-purple-100 text-purple-700",
+                      }[s] : "bg-gray-100 text-gray-400";
+                  return (
+                    <span key={s} className="flex items-center gap-1.5">
+                      {i > 0 && <span className="text-gray-400">&rarr;</span>}
+                      <span className={`rounded-full px-2 py-0.5 ${colors}`}>{s}</span>
+                    </span>
+                  );
+                })}
               </div>
             </div>
-          ) : <span className="text-sm text-gray-400">Not available</span>}
+            <div className="flex items-center gap-4 shrink-0">
+              <Ring score={inv.trigger_score} label="Trigger" size={72} />
+              <Ring score={inv.confidence} label="Confidence" size={72} />
+              <ReportGenerator data={effectiveData} />
+            </div>
+          </div>
         </div>
       </div>
 
-      {/* ───────────────── INTERACTIVE ATTACK GRAPH ───────────────── */}
-      <Sec title="Attack Graph" icon={<GitBranch className="h-4 w-4 text-pink-600 dark:text-pink-400" />}
-        accent="border-pink-200 dark:border-pink-900/60">
-        <div className="mt-3 space-y-3">
-          <div className="flex flex-wrap gap-3 text-[10px]">
+      {/* ═══ TAB NAVIGATION ═══ */}
+      <div className="px-10 max-w-[1600px] w-full mx-auto">
+      <Tabs defaultValue="overview">
+        <TabsList className="w-full justify-start border-b border-gray-200 bg-transparent p-0 mt-0">
+          <TabsTrigger value="overview" className="data-[state=active]:border-b-2 data-[state=active]:border-blue-600 rounded-none px-6 py-3 text-sm font-bold">
+            Overview
+          </TabsTrigger>
+          <TabsTrigger value="attack-graph" className="data-[state=active]:border-b-2 data-[state=active]:border-pink-600 rounded-none px-6 py-3 text-sm font-bold">
+            Attack Graph
+          </TabsTrigger>
+          <TabsTrigger value="scoring" className="data-[state=active]:border-b-2 data-[state=active]:border-purple-600 rounded-none px-6 py-3 text-sm font-bold">
+            Scoring &amp; Verification
+          </TabsTrigger>
+          <TabsTrigger value="evidence" className="data-[state=active]:border-b-2 data-[state=active]:border-indigo-600 rounded-none px-6 py-3 text-sm font-bold">
+            Evidence &amp; MITRE
+          </TabsTrigger>
+          <TabsTrigger value="timeline" className="data-[state=active]:border-b-2 data-[state=active]:border-green-600 rounded-none px-6 py-3 text-sm font-bold">
+            Timeline
+          </TabsTrigger>
+          <TabsTrigger value="xai" className="data-[state=active]:border-b-2 data-[state=active]:border-amber-600 rounded-none px-6 py-3 text-sm font-bold">
+            XAI
+          </TabsTrigger>
+          <TabsTrigger value="raw-data" className="data-[state=active]:border-b-2 data-[state=active]:border-gray-600 rounded-none px-6 py-3 text-sm font-bold">
+            Raw Data
+          </TabsTrigger>
+        </TabsList>
+
+        {/* ═══════════════ OVERVIEW TAB ═══════════════ */}
+        <TabsContent value="overview" className="mt-8 space-y-6 pb-10">
+          {/* KPI ROW */}
+          <div className="grid grid-cols-3 gap-3 lg:grid-cols-6">
+            <Stat icon={<Server className="h-3.5 w-3.5" />} accent="text-cyan-600" label="Hostname" value={fmt(inv.hostname)} />
+            <Stat icon={<Globe className="h-3.5 w-3.5" />} accent="text-cyan-600" label="Source IP" value={fmt(inv.source_ip)} />
+            <Stat icon={<User className="h-3.5 w-3.5" />} accent="text-cyan-600" label="User" value={fmt(inv.user_id)} />
+            <Stat icon={<Clock className="h-3.5 w-3.5" />} accent="text-cyan-600" label="Duration"
+              value={dur(inv.started_at, inv.completed_at)} sub={`Started: ${fmtD(inv.started_at)}`} />
+            <Stat icon={<Zap className="h-3.5 w-3.5" />} accent="text-yellow-600" label="Action"
+              value={tri?.action?.toUpperCase() || inv.recommended_action?.split(".")[0] || "-"} />
+            <Stat icon={<Database className="h-3.5 w-3.5" />} accent="text-purple-600" label="Alert ID"
+              value={inv.alert_id.slice(0, 8) + "..."} sub={inv.alert_id} />
+          </div>
+
+          {/* AGENT VERDICTS */}
+          <div className="grid gap-4 lg:grid-cols-3">
+            {/* Triage */}
+            <div className={`rounded-xl border p-5 ${tri ? "border-blue-200 bg-blue-50/50" : "border-gray-200 bg-gray-50"}`}>
+              <div className="flex items-center gap-2 mb-3">
+                <BarChart3 className="h-4 w-4 text-blue-600" />
+                <span className="text-sm font-bold text-gray-900">Triage Agent</span>
+                {tri && <span className="ml-auto rounded bg-blue-100 px-2 py-0.5 text-[10px] font-mono text-blue-700">{tri.model_version}</span>}
+              </div>
+              {tri ? (
+                <div className="space-y-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-3xl font-black text-blue-700">{(tri.adjusted_score * 100).toFixed(0)}%</span>
+                    <span className="text-xs text-gray-500">adjusted</span>
+                  </div>
+                  <div className="text-xs text-gray-600">
+                    LGB: {fmtS(tri.lgbm_score,3)} &middot; EIF: {fmtS(tri.eif_score,3)} &middot; ARF: {fmtS(tri.arf_score,3)}
+                  </div>
+                  <div className={`text-xs font-bold uppercase ${tri.action === "escalate" ? "text-red-600" : tri.action === "investigate" ? "text-orange-600" : "text-green-600"}`}>
+                    Action: {tri.action}
+                  </div>
+                </div>
+              ) : <span className="text-xs text-gray-400">Not available</span>}
+            </div>
+
+            {/* Hunter */}
+            <div className="rounded-xl border border-cyan-200 bg-cyan-50/50 p-5">
+              <div className="flex items-center gap-2 mb-3">
+                <Crosshair className="h-4 w-4 text-cyan-600" />
+                <span className="text-sm font-bold text-gray-900">Hunter Agent</span>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-baseline gap-2">
+                  <span className="text-3xl font-black text-cyan-700">{(inv.confidence * 100).toFixed(0)}%</span>
+                  <span className="text-xs text-gray-500">confidence</span>
+                </div>
+                <div className="text-xs text-gray-600">{inv.finding_type}</div>
+                {(() => { const h = evidence.hunter as Record<string, unknown> | null; return h ? (
+                  <div className="text-xs text-gray-500">
+                    Model: {fmt(h.ml_model)} &middot; Z: {fmtS(h.spc_z_score,2)} &middot; Hops: {fmt(h.graph_hop_count)}
+                  </div>
+                ) : null; })()}
+              </div>
+            </div>
+
+            {/* Verifier */}
+            <div className={`rounded-xl border p-5 ${ver ? "border-purple-200 bg-purple-50/50" : "border-gray-200 bg-gray-50"}`}>
+              <div className="flex items-center gap-2 mb-3">
+                <Shield className="h-4 w-4 text-purple-600" />
+                <span className="text-sm font-bold text-gray-900">Verifier Agent</span>
+              </div>
+              {ver ? (
+                <div className="space-y-1">
+                  <div className="flex items-baseline gap-2">
+                    <span className={`text-3xl font-black ${VERDICT_COLOR[ver.verdict] || "text-gray-700"}`}>
+                      {ver.verdict?.replace(/_/g, " ").toUpperCase()}
+                    </span>
+                  </div>
+                  <div className="text-xs text-gray-600">
+                    Confidence: {fmtP(ver.confidence)} &middot; Priority: {ver.priority}
+                  </div>
+                  <div className="text-xs text-gray-500">
+                    Evidence verified: {ver.evidence_verified ? "Yes" : "No"}
+                  </div>
+                </div>
+              ) : <span className="text-xs text-gray-400">Not available</span>}
+            </div>
+          </div>
+
+          {/* Hunter Summary */}
+          <Sec title="Hunter Analysis Summary" icon={<Crosshair className="h-3.5 w-3.5 text-cyan-600" />} accent="border-cyan-200">
+            <div className="mt-2 space-y-2">
+              <div className="rounded-md bg-gray-50 p-4 text-sm text-gray-700 leading-relaxed whitespace-pre-wrap font-mono max-h-[240px] overflow-y-auto">
+                {inv.summary || "No summary available."}
+              </div>
+              {inv.recommended_action && (
+                <div className="rounded-md border border-amber-200 bg-amber-50 p-4">
+                  <div className="flex items-center gap-1.5 mb-1.5">
+                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                    <span className="text-xs font-bold uppercase tracking-wider text-amber-600">Recommended Action</span>
+                  </div>
+                  <p className="text-sm text-amber-900">{inv.recommended_action}</p>
+                </div>
+              )}
+            </div>
+          </Sec>
+        </TabsContent>
+
+        {/* ═══════════════ ATTACK GRAPH TAB ═══════════════ */}
+        <TabsContent value="attack-graph" className="mt-8 space-y-6 pb-10">
+          <div className="flex flex-wrap gap-2 text-[11px]">
             {[{c:"bg-indigo-100 border-indigo-400 text-indigo-700",l:"User/Identity"},
               {c:"bg-yellow-100 border-yellow-400 text-yellow-700",l:"Host/Endpoint"},
               {c:"bg-red-100 border-red-400 text-red-700",l:"Critical/Verdict"},
               {c:"bg-blue-100 border-blue-400 text-blue-700",l:"MITRE Technique"},
               {c:"bg-amber-100 border-amber-400 text-amber-700",l:"IOC"},
-            ].map(x => <span key={x.l} className={`rounded px-2 py-0.5 border font-semibold ${x.c}`}>{x.l}</span>)}
+            ].map(x => <span key={x.l} className={`rounded px-1.5 py-0.5 border font-semibold ${x.c}`}>{x.l}</span>)}
           </div>
-          <AttackGraph data={data} />
-          {ag.hunter?.metadata && (
+          <AttackGraph data={effectiveData} />
+          {ag?.hunter?.metadata && (
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              <Stat label="Signals Fired" value={String(ag.hunter.metadata.signals_fired ?? 0)} />
-              <Stat label="Signals Checked" value={String(ag.hunter.metadata.signals_checked ?? 0)} />
-              <Stat label="Graph Density" value={String(ag.hunter.metadata.graph_density ?? "-")} />
-              <Stat label="Model" value={String(ag.hunter.metadata.model ?? "-")} />
+              <Stat label="Signals Fired" value={String(ag?.hunter?.metadata?.signals_fired ?? 0)} />
+              <Stat label="Signals Checked" value={String(ag?.hunter?.metadata?.signals_checked ?? 0)} />
+              <Stat label="Graph Density" value={String(ag?.hunter?.metadata?.graph_density ?? "-")} />
+              <Stat label="Model" value={String(ag?.hunter?.metadata?.model ?? "-")} />
             </div>
           )}
-        </div>
-      </Sec>
 
-      {/* ───────────────── HUNTER ANALYSIS ───────────────── */}
-      <Sec title="Hunter Analysis" icon={<Crosshair className="h-4 w-4 text-cyan-600 dark:text-cyan-400" />}
-        accent="border-cyan-200 dark:border-cyan-900/60">
-        <div className="mt-3 space-y-4">
-          <div className="rounded-lg bg-gray-50 dark:bg-gray-950/50 p-4 text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap font-mono">
-            {inv.summary || "No summary available."}
-          </div>
-          {inv.recommended_action && (
-            <div className="rounded-lg border border-amber-200 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-950/20 p-4">
-              <div className="flex items-center gap-2 mb-2">
-                <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                <span className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">Recommended Action</span>
-              </div>
-              <p className="text-sm text-amber-900 dark:text-amber-200/90">{inv.recommended_action}</p>
-            </div>
-          )}
+          {/* Hunter evidence details */}
           {evidence.hunter && (() => {
             const h = evidence.hunter as Record<string, unknown>;
             const sigmaHits = h.sigma_hits as Array<Record<string, unknown>> | undefined;
             return (
-              <>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Stat label="ML Model" value={fmt(h.ml_model)} icon={<Cpu className="h-3.5 w-3.5" />} accent="text-cyan-600 dark:text-cyan-400" />
-                  <Stat label="Sigma Hits" value={String(sigmaHits?.length ?? 0)} icon={<Target className="h-3.5 w-3.5" />} accent="text-orange-600 dark:text-orange-400" />
-                  <Stat label="SPC Z-Score" value={fmtS(h.spc_z_score, 2)} icon={<BarChart3 className="h-3.5 w-3.5" />} accent="text-blue-600 dark:text-blue-400" />
-                  <Stat label="Graph Hops" value={String(h.graph_hop_count ?? 0)} sub={`IOC Neighbor: ${h.has_ioc_neighbor ? "Yes" : "No"}`}
-                    icon={<GitBranch className="h-3.5 w-3.5" />} accent="text-green-600 dark:text-green-400" />
+              <div className="space-y-3">
+                <div className="grid gap-2 grid-cols-2 lg:grid-cols-4">
+                  <Stat label="ML Model" value={fmt(h.ml_model)} icon={<Cpu className="h-3 w-3" />} accent="text-cyan-600" />
+                  <Stat label="Sigma Hits" value={String(sigmaHits?.length ?? 0)} icon={<Target className="h-3 w-3" />} accent="text-orange-600" />
+                  <Stat label="SPC Z-Score" value={fmtS(h.spc_z_score, 2)} icon={<BarChart3 className="h-3 w-3" />} accent="text-blue-600" />
+                  <Stat label="Graph Hops" value={String(h.graph_hop_count ?? 0)} sub={`IOC: ${h.has_ioc_neighbor ? "Yes" : "No"}`}
+                    icon={<GitBranch className="h-3 w-3" />} accent="text-green-600" />
                 </div>
                 {sigmaHits && sigmaHits.length > 0 && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Sigma Rule Matches</h4>
                     {sigmaHits.map((hit, i) => (
-                      <div key={i} className="flex items-center gap-2 rounded-lg bg-orange-50 dark:bg-orange-950/20 border border-orange-200 dark:border-orange-800/30 px-3 py-2">
+                      <div key={i} className="flex items-center gap-2 rounded-lg bg-orange-50 border border-orange-200 px-3 py-2">
                         <Target className="h-3.5 w-3.5 text-orange-500 shrink-0" />
-                        <span className="text-sm text-orange-700 dark:text-orange-200 font-mono">{String(hit.rule_id)}</span>
-                        <span className="text-sm text-gray-700 dark:text-gray-300">{String(hit.title)}</span>
-                        <span className="ml-auto rounded bg-orange-100 dark:bg-orange-900/50 px-1.5 py-0.5 text-[10px] text-orange-700 dark:text-orange-300">sev: {String(hit.severity)}</span>
+                        <span className="text-xs text-orange-700 font-mono">{String(hit.rule_id)}</span>
+                        <span className="text-xs text-gray-700">{String(hit.title)}</span>
+                        <span className="ml-auto rounded bg-orange-100 px-1.5 py-0.5 text-[10px] text-orange-700">sev: {String(hit.severity)}</span>
                       </div>
                     ))}
                   </div>
                 )}
-              </>
+              </div>
             );
           })()}
-        </div>
-      </Sec>
+        </TabsContent>
 
-      {/* ───────────────── TRIAGE SCORING ───────────────── */}
-      {tri && (
-        <Sec title="Triage Scoring" icon={<BarChart3 className="h-4 w-4 text-blue-600 dark:text-blue-400" />}
-          badge={<span className="rounded bg-blue-100 dark:bg-blue-900/40 px-2 py-0.5 text-[10px] text-blue-700 dark:text-blue-300">{tri.model_version}</span>}
-          accent="border-blue-200 dark:border-blue-900/60">
-          <div className="mt-3 space-y-5">
-            <div className="flex flex-wrap gap-6 justify-center py-2">
-              <Ring score={tri.combined_score} label="Combined" size={80} />
-              <Ring score={tri.lgbm_score} label="LightGBM" size={80} />
-              <Ring score={tri.eif_score} label="Autoencoder" size={80} />
-              <Ring score={tri.adjusted_score} label="Adjusted" size={80} />
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-3">
-                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Model Scores</h4>
-                <Bar value={tri.lgbm_score} label="LightGBM" color="bg-blue-500" />
-                <Bar value={tri.eif_score} label="Autoencoder (AE)" color="bg-teal-500" />
-                <Bar value={tri.combined_score} label="Combined (ensemble)" color="bg-cyan-500" />
-                <Bar value={tri.adjusted_score} label="Adjusted (final)" color="bg-amber-500" />
-              </div>
-              <div className="space-y-3">
-                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Score Statistics</h4>
-                <div className="grid grid-cols-2 gap-2">
-                  <Stat label="Std Dev" value={fmtS(tri.score_std_dev)} />
-                  <Stat label="Agreement" value={fmtS(tri.agreement)} />
-                  <Stat label="CI Lower" value={fmtS(tri.ci_lower)} />
-                  <Stat label="CI Upper" value={fmtS(tri.ci_upper)} />
-                  <Stat label="Asset Multiplier" value={`${tri.asset_multiplier}x`} />
-                  <Stat label="Template Rarity" value={fmtS(tri.template_rarity)} />
-                  <Stat label="IOC Match" value={tri.ioc_match ? `Yes (${tri.ioc_confidence}%)` : "No"} />
-                  <Stat label="Disagreement" value={tri.disagreement_flag ? "Yes" : "No"} />
-                </div>
-              </div>
-            </div>
-            {(tri.mitre_tactic || tri.mitre_technique) && (
-              <div className="flex flex-wrap gap-2">
-                {tri.mitre_tactic && <span className="rounded-md bg-red-50 dark:bg-red-950/40 px-2.5 py-1 text-[11px] font-mono text-red-700 dark:text-red-300 ring-1 ring-red-200 dark:ring-red-800/40">Tactic: {tri.mitre_tactic}</span>}
-                {tri.mitre_technique && <span className="rounded-md bg-orange-50 dark:bg-orange-950/40 px-2.5 py-1 text-[11px] font-mono text-orange-700 dark:text-orange-300 ring-1 ring-orange-200 dark:ring-orange-800/40">Technique: {tri.mitre_technique}</span>}
-              </div>
-            )}
-            {tri.shap_top_features && tri.shap_top_features !== "" && (
-              <div>
-                <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">SHAP Top Features</h4>
-                <pre className="rounded-lg bg-gray-50 dark:bg-gray-950/60 p-3 text-xs text-gray-700 dark:text-gray-300 font-mono whitespace-pre-wrap overflow-x-auto">
-                  {typeof tri.shap_top_features === "string" ? tri.shap_top_features : JSON.stringify(tri.shap_top_features, null, 2)}
-                </pre>
-              </div>
-            )}
-          </div>
-        </Sec>
-      )}
-
-      {/* ───────────────── VERIFIER ANALYSIS ───────────────── */}
-      {ver && (
-        <Sec title="Verifier Analysis" icon={<Shield className="h-4 w-4 text-purple-600 dark:text-purple-400" />}
-          badge={
-            <span className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
-              ver.verdict === "true_positive" ? "bg-red-100 dark:bg-red-900/50 text-red-700 dark:text-red-300"
-              : ver.verdict === "false_positive" ? "bg-green-100 dark:bg-green-900/50 text-green-700 dark:text-green-300"
-              : "bg-yellow-100 dark:bg-yellow-900/50 text-yellow-700 dark:text-yellow-300"
-            }`}>
-              {ver.verdict === "true_positive" ? <ShieldAlert className="h-3 w-3" />
-                : ver.verdict === "false_positive" ? <ShieldCheck className="h-3 w-3" />
-                : <ShieldQuestion className="h-3 w-3" />}
-              {ver.verdict?.replace(/_/g, " ").toUpperCase()}
-            </span>
-          }
-          accent="border-purple-200 dark:border-purple-900/60">
-          <div className="mt-3 space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <Stat label="Verdict" value={ver.verdict?.replace(/_/g, " ")} icon={<CheckCircle2 className="h-3.5 w-3.5" />} accent="text-purple-600 dark:text-purple-400" />
-              <Stat label="Confidence" value={fmtP(ver.confidence)} icon={<Activity className="h-3.5 w-3.5" />} accent="text-purple-600 dark:text-purple-400" />
-              <Stat label="Priority" value={ver.priority} icon={<Zap className="h-3.5 w-3.5" />} accent="text-purple-600 dark:text-purple-400" />
-              <Stat label="Evidence Verified" value={ver.evidence_verified ? "Yes" : "No"} icon={<Lock className="h-3.5 w-3.5" />} accent="text-purple-600 dark:text-purple-400" />
-            </div>
-            {ver.analyst_summary && (
-              <div className="rounded-lg bg-purple-50 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-800/30 p-4">
-                <div className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider mb-2">Analyst Summary</div>
-                <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">{ver.analyst_summary}</p>
-              </div>
-            )}
-            {ver.report_narrative && (
-              <div className="rounded-lg bg-purple-50 dark:bg-purple-950/20 border border-purple-200 dark:border-purple-800/30 p-4">
-                <div className="text-[10px] font-bold text-purple-600 dark:text-purple-400 uppercase tracking-wider mb-2">Report Narrative</div>
-                <p className="text-sm text-gray-700 dark:text-gray-300 leading-relaxed whitespace-pre-wrap">{ver.report_narrative}</p>
-              </div>
-            )}
-            {ver.recommended_action && (
-              <div className="rounded-lg border border-amber-200 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-950/20 p-4">
-                <div className="flex items-center gap-2 mb-2"><AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" /><span className="text-[11px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">Verifier Recommended Action</span></div>
-                <p className="text-sm text-amber-900 dark:text-amber-200/90">{ver.recommended_action}</p>
-              </div>
-            )}
-          </div>
-        </Sec>
-      )}
-
-      {/* ───────────────── MERKLE PROOF & LOG INTEGRITY ───────────────── */}
-      <Sec title="Merkle Proof &amp; Log Integrity" icon={<Fingerprint className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />}
-        accent="border-indigo-200 dark:border-indigo-900/60">
-        <div className="mt-3">
-          <MerkleProof batchIds={apiBatchIds && apiBatchIds.length > 0 ? apiBatchIds : ver?.merkle_batch_ids || null} rawLog={raw} secEvent={sec} />
-        </div>
-      </Sec>
-
-      {/* ───────────────── MITRE ATT&CK ───────────────── */}
-      {((inv.mitre_tactics && inv.mitre_tactics.length > 0) || tri?.mitre_tactic || sec?.mitre_tactic) && (
-        <Sec title="MITRE ATT&CK Mapping" icon={<Target className="h-4 w-4 text-red-600 dark:text-red-400" />}
-          accent="border-red-200 dark:border-red-900/60">
-          <div className="mt-3 space-y-4">
-            <div className="flex flex-wrap gap-1">
-              {KILL_CHAIN.map(step => {
-                const all = [...(inv.mitre_tactics || []),tri?.mitre_tactic||"",sec?.mitre_tactic||""].map(t=>t.toLowerCase().replace(/\s+/g,"-")).filter(Boolean);
-                const on = all.includes(step);
-                return (
-                  <div key={step} className={`px-2 py-1.5 text-[10px] rounded-md font-mono transition-colors ${on
-                    ? "bg-red-100 dark:bg-red-600/30 text-red-700 dark:text-red-300 ring-1 ring-red-300 dark:ring-red-500/50 font-semibold"
-                    : "bg-gray-100 dark:bg-gray-800/40 text-gray-400 dark:text-gray-600 ring-1 ring-gray-200 dark:ring-gray-700/30"}`}>
-                    {step}
+        {/* ═══════════════ SCORING & VERIFICATION TAB ═══════════════ */}
+        <TabsContent value="scoring" className="mt-8 space-y-6 pb-10">
+          <div className="grid gap-4 lg:grid-cols-2">
+            {/* TRIAGE SCORING */}
+            {tri && (
+              <Sec title="Triage Scoring" icon={<BarChart3 className="h-3.5 w-3.5 text-blue-600" />}
+                badge={<span className="rounded bg-blue-100 px-2 py-0.5 text-[10px] text-blue-700">{tri.model_version}</span>}
+                accent="border-blue-200">
+                <div className="mt-2 space-y-3">
+                  <div className="flex flex-wrap gap-3 justify-center py-1">
+                    <Ring score={tri.combined_score} label="Combined" size={56} />
+                    <Ring score={tri.lgbm_score} label="LightGBM" size={56} />
+                    <Ring score={tri.eif_score} label="EIF" size={56} />
+                    <Ring score={tri.arf_score} label="ARF" size={56} />
+                    <Ring score={tri.adjusted_score} label="Adjusted" size={56} />
                   </div>
-                );
-              })}
-            </div>
-            {((inv.mitre_techniques && inv.mitre_techniques.length > 0) || tri?.mitre_technique) && (
-              <div className="flex flex-wrap gap-2">
-                {(inv.mitre_techniques||[]).map(t => <span key={t} className="rounded-md bg-cyan-50 dark:bg-cyan-950/40 px-2.5 py-1 text-[11px] font-mono text-cyan-700 dark:text-cyan-300 ring-1 ring-cyan-200 dark:ring-cyan-800/40">{t}</span>)}
-                {tri?.mitre_technique && !inv.mitre_techniques?.includes(tri.mitre_technique) && (
-                  <span className="rounded-md bg-blue-50 dark:bg-blue-950/40 px-2.5 py-1 text-[11px] font-mono text-blue-700 dark:text-blue-300 ring-1 ring-blue-200 dark:ring-blue-800/40">{tri.mitre_technique} (triage)</span>
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Model Scores</h4>
+                      <Bar value={tri.lgbm_score} label="LightGBM" color="bg-blue-500" />
+                      <Bar value={tri.eif_score} label="Extended Isolation Forest" color="bg-teal-500" />
+                      <Bar value={tri.arf_score} label="Autoregressive Forest" color="bg-indigo-500" />
+                      <Bar value={tri.combined_score} label="Combined (ensemble)" color="bg-cyan-500" />
+                      <Bar value={tri.adjusted_score} label="Adjusted (final)" color="bg-amber-500" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Score Statistics</h4>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <Stat label="Std Dev" value={fmtS(tri.score_std_dev)} />
+                        <Stat label="Agreement" value={fmtS(tri.agreement)} />
+                        <Stat label="CI Lower" value={fmtS(tri.ci_lower)} />
+                        <Stat label="CI Upper" value={fmtS(tri.ci_upper)} />
+                        <Stat label="Asset Mult" value={`${tri.asset_multiplier}x`} />
+                        <Stat label="Rarity" value={fmtS(tri.template_rarity)} />
+                        <Stat label="IOC Match" value={tri.ioc_match ? `Yes (${tri.ioc_confidence}%)` : "No"} />
+                        <Stat label="Disagreement" value={tri.disagreement_flag ? "Yes" : "No"} />
+                      </div>
+                    </div>
+                  </div>
+                  {(tri.mitre_tactic || tri.mitre_technique) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {tri.mitre_tactic && <span className="rounded-md bg-red-50 px-2.5 py-1 text-xs font-mono text-red-700 ring-1 ring-red-200">Tactic: {tri.mitre_tactic}</span>}
+                      {tri.mitre_technique && <span className="rounded-md bg-orange-50 px-2.5 py-1 text-xs font-mono text-orange-700 ring-1 ring-orange-200">Technique: {tri.mitre_technique}</span>}
+                    </div>
+                  )}
+                  {tri.shap_top_features && tri.shap_top_features !== "" && (
+                    <div>
+                      <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">SHAP Top Features</h4>
+                      <pre className="rounded-md bg-gray-50 p-3 text-xs text-gray-700 font-mono whitespace-pre-wrap overflow-x-auto">
+                        {typeof tri.shap_top_features === "string" ? tri.shap_top_features : JSON.stringify(tri.shap_top_features, null, 2)}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              </Sec>
+            )}
+
+            {/* VERIFIER ANALYSIS */}
+            {ver && (
+              <Sec title="Verifier Analysis" icon={<Shield className="h-3.5 w-3.5 text-purple-600" />}
+                badge={
+                  <span className={`flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                    ver.verdict === "true_positive" ? "bg-red-100 text-red-700"
+                    : ver.verdict === "false_positive" ? "bg-green-100 text-green-700"
+                    : "bg-yellow-100 text-yellow-700"
+                  }`}>
+                    {ver.verdict === "true_positive" ? <ShieldAlert className="h-2.5 w-2.5" />
+                      : ver.verdict === "false_positive" ? <ShieldCheck className="h-2.5 w-2.5" />
+                      : <ShieldQuestion className="h-2.5 w-2.5" />}
+                    {ver.verdict?.replace(/_/g, " ").toUpperCase()}
+                  </span>
+                }
+                accent="border-purple-200">
+                <div className="mt-2 space-y-2">
+                  <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-4">
+                    <Stat label="Verdict" value={ver.verdict?.replace(/_/g, " ")} icon={<CheckCircle2 className="h-3 w-3" />} accent="text-purple-600" />
+                    <Stat label="Confidence" value={fmtP(ver.confidence)} icon={<Activity className="h-3 w-3" />} accent="text-purple-600" />
+                    <Stat label="Priority" value={ver.priority} icon={<Zap className="h-3 w-3" />} accent="text-purple-600" />
+                    <Stat label="Evidence Verified" value={ver.evidence_verified ? "Yes" : "No"} icon={<Lock className="h-3 w-3" />} accent="text-purple-600" />
+                  </div>
+                  {ver.analyst_summary && (
+                    <div className="rounded-md bg-purple-50 border border-purple-200 p-4">
+                      <div className="text-[11px] font-bold text-purple-600 uppercase tracking-wider mb-1.5">Analyst Summary</div>
+                      <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">{ver.analyst_summary}</p>
+                    </div>
+                  )}
+                  {ver.report_narrative && (
+                    <div className="rounded-md bg-purple-50 border border-purple-200 p-4">
+                      <div className="text-[11px] font-bold text-purple-600 uppercase tracking-wider mb-1.5">Report Narrative</div>
+                      <p className="text-sm text-gray-700 leading-relaxed whitespace-pre-wrap">{ver.report_narrative}</p>
+                    </div>
+                  )}
+                  {ver.recommended_action && (
+                    <div className="rounded-md border border-amber-200 bg-amber-50 p-4">
+                      <div className="flex items-center gap-1.5 mb-1.5"><AlertTriangle className="h-3.5 w-3.5 text-amber-600" /><span className="text-xs font-bold uppercase tracking-wider text-amber-600">Verifier Recommended Action</span></div>
+                      <p className="text-sm text-amber-900">{ver.recommended_action}</p>
+                    </div>
+                  )}
+                </div>
+              </Sec>
+            )}
+          </div>
+        </TabsContent>
+
+        {/* ═══════════════ EVIDENCE & MITRE TAB ═══════════════ */}
+        <TabsContent value="evidence" className="mt-8 space-y-6 pb-10">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Sec title="Merkle Proof &amp; Log Integrity" icon={<Fingerprint className="h-3.5 w-3.5 text-indigo-600" />}
+              accent="border-indigo-200">
+              <div className="mt-2">
+                <MerkleProof batchIds={apiBatchIds && apiBatchIds.length > 0 ? apiBatchIds : ver?.merkle_batch_ids || null} rawLog={raw} secEvent={sec} />
+              </div>
+            </Sec>
+
+            {((inv.mitre_tactics && inv.mitre_tactics.length > 0) || tri?.mitre_tactic || sec?.mitre_tactic) && (
+              <Sec title="MITRE ATT&CK Mapping" icon={<Target className="h-3.5 w-3.5 text-red-600" />}
+                accent="border-red-200">
+                <div className="mt-2 space-y-2">
+                  <div className="flex flex-wrap gap-1">
+                    {KILL_CHAIN.map(step => {
+                      const all = [...(inv.mitre_tactics || []),tri?.mitre_tactic||"",sec?.mitre_tactic||""].map(t=>t.toLowerCase().replace(/\s+/g,"-")).filter(Boolean);
+                      const on = all.includes(step);
+                      return (
+                        <div key={step} className={`px-2 py-1.5 text-[11px] rounded-md font-mono transition-colors ${on
+                          ? "bg-red-100 text-red-700 ring-1 ring-red-300 font-semibold"
+                          : "bg-gray-100 text-gray-400 ring-1 ring-gray-200"}`}>
+                          {step}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {((inv.mitre_techniques && inv.mitre_techniques.length > 0) || tri?.mitre_technique) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(inv.mitre_techniques||[]).map(t => <span key={t} className="rounded-md bg-cyan-50 px-2.5 py-1 text-xs font-mono text-cyan-700 ring-1 ring-cyan-200">{t}</span>)}
+                      {tri?.mitre_technique && !inv.mitre_techniques?.includes(tri.mitre_technique) && (
+                        <span className="rounded-md bg-blue-50 px-2.5 py-1 text-xs font-mono text-blue-700 ring-1 ring-blue-200">{tri.mitre_technique} (triage)</span>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </Sec>
+            )}
+          </div>
+
+          {/* IOC Correlations */}
+          {evidence.ioc_correlations && evidence.ioc_correlations.length > 0 && (
+            <Sec title={`IOC Correlations (${evidence.ioc_correlations.length})`}
+              icon={<ShieldAlert className="h-3.5 w-3.5 text-orange-600" />} accent="border-orange-200">
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead>
+                    <tr className="border-b border-gray-200 text-gray-500">
+                      <th className="pb-1 text-left font-medium">Type</th>
+                      <th className="pb-1 text-left font-medium">Value</th>
+                      <th className="pb-1 text-left font-medium">Source</th>
+                      <th className="pb-1 text-left font-medium">Confidence</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {evidence.ioc_correlations.map((ioc, i) => (
+                      <tr key={i} className="border-b border-gray-100 hover:bg-gray-50">
+                        <td className="py-1 font-mono text-gray-700">{fmt(ioc.type ?? ioc.ioc_type)}</td>
+                        <td className="py-1 font-mono text-gray-800">{fmt(ioc.value ?? ioc.indicator)}</td>
+                        <td className="py-1 text-gray-500">{fmt(ioc.source ?? ioc.feed)}</td>
+                        <td className="py-1 text-gray-700">{ioc.confidence != null ? fmtP(ioc.confidence) : "-"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Sec>
+          )}
+        </TabsContent>
+
+        {/* ═══════════════ TIMELINE TAB ═══════════════ */}
+        <TabsContent value="timeline" className="mt-8 space-y-6 pb-10">
+          {timeline && timeline.length > 0 && (
+            <TimelineSection timeline={timeline} />
+          )}
+
+          {sec && (
+            <Sec title="Security Event (enriched)" icon={<Eye className="h-3.5 w-3.5 text-yellow-600" />}
+              accent="border-yellow-200">
+              <div className="mt-2 grid gap-1 rounded-lg bg-gray-50 p-4">
+                <Row label="Event ID" value={String(sec.event_id)} mono />
+                <Row label="Timestamp" value={fmtD(sec.timestamp)} />
+                <Row label="Severity" value={String(sec.severity)} />
+                <Row label="Category" value={sec.category} />
+                <Row label="Source" value={sec.source} />
+                <Row label="Hostname" value={sec.hostname} />
+                <Row label="IP Address" value={sec.ip_address} />
+                <Row label="User ID" value={sec.user_id} />
+                <Row label="MITRE Tactic" value={sec.mitre_tactic} />
+                <Row label="MITRE Technique" value={sec.mitre_technique} />
+                <Row label="AI Confidence" value={fmtS(sec.ai_confidence)} />
+                <Row label="Anchor TX" value={sec.anchor_tx_id} mono />
+              </div>
+              {sec.description && <div className="mt-3"><div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">Description</div><p className="text-sm text-gray-700 whitespace-pre-wrap">{sec.description}</p></div>}
+              {sec.ai_explanation && <div className="mt-3"><div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">AI Explanation</div><p className="text-sm text-gray-700 whitespace-pre-wrap">{sec.ai_explanation}</p></div>}
+            </Sec>
+          )}
+        </TabsContent>
+
+        {/* ═══════════════ XAI TAB ═══════════════ */}
+        <TabsContent value="xai" className="mt-8 space-y-6 pb-10">
+          {/* Score overview */}
+          <div className="grid gap-4 lg:grid-cols-2">
+            <Sec title="Triage Model Scores" icon={<BarChart3 className="h-3.5 w-3.5 text-amber-600" />} accent="border-amber-200">
+              <div className="mt-3 space-y-2">
+                {tri ? (
+                  <>
+                    <Bar value={tri.combined_score} label="Combined Score" color="bg-amber-500" />
+                    <Bar value={tri.lgbm_score} label="LightGBM" color="bg-blue-500" />
+                    <Bar value={tri.eif_score} label="Extended Isolation Forest" color="bg-teal-500" />
+                    <Bar value={tri.arf_score} label="Autoregressive Forest" color="bg-indigo-500" />
+                    <Bar value={tri.adjusted_score} label="Adjusted (final)" color="bg-cyan-500" />
+                  </>
+                ) : (
+                  <p className="text-xs text-gray-400">Triage data not available</p>
                 )}
               </div>
-            )}
-          </div>
-        </Sec>
-      )}
+            </Sec>
 
-      {/* ───────────────── IOC CORRELATIONS ───────────────── */}
-      {evidence.ioc_correlations && evidence.ioc_correlations.length > 0 && (
-        <Sec title={`IOC Correlations (${evidence.ioc_correlations.length})`}
-          icon={<ShieldAlert className="h-4 w-4 text-orange-600 dark:text-orange-400" />} accent="border-orange-200 dark:border-orange-900/60">
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead>
-                <tr className="border-b border-gray-200 dark:border-gray-700 text-gray-500">
-                  <th className="pb-2 text-left font-medium">Type</th>
-                  <th className="pb-2 text-left font-medium">Value</th>
-                  <th className="pb-2 text-left font-medium">Source</th>
-                  <th className="pb-2 text-left font-medium">Confidence</th>
-                </tr>
-              </thead>
-              <tbody>
-                {evidence.ioc_correlations.map((ioc, i) => (
-                  <tr key={i} className="border-b border-gray-100 dark:border-gray-800/40 hover:bg-gray-50 dark:hover:bg-gray-800/30">
-                    <td className="py-2 font-mono text-gray-700 dark:text-gray-300">{fmt(ioc.type ?? ioc.ioc_type)}</td>
-                    <td className="py-2 font-mono text-gray-800 dark:text-gray-200">{fmt(ioc.value ?? ioc.indicator)}</td>
-                    <td className="py-2 text-gray-500">{fmt(ioc.source ?? ioc.feed)}</td>
-                    <td className="py-2 text-gray-700 dark:text-gray-300">{ioc.confidence != null ? fmtP(ioc.confidence) : "-"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Sec>
-      )}
-
-      {/* ───────────────── TIMELINE ───────────────── */}
-      {timeline && timeline.length > 0 && (
-        <TimelineSection timeline={timeline} />
-      )}
-
-      {/* ───────────────── SECURITY EVENT ───────────────── */}
-      {sec && (
-        <Sec title="Security Event (enriched)" icon={<Eye className="h-4 w-4 text-yellow-600 dark:text-yellow-400" />}
-          accent="border-yellow-200 dark:border-yellow-900/60" open={false}>
-          <div className="mt-3 grid gap-1 rounded-lg bg-gray-50 dark:bg-gray-950/40 p-3">
-            <Row label="Event ID" value={String(sec.event_id)} mono />
-            <Row label="Timestamp" value={fmtD(sec.timestamp)} />
-            <Row label="Severity" value={String(sec.severity)} />
-            <Row label="Category" value={sec.category} />
-            <Row label="Source" value={sec.source} />
-            <Row label="Hostname" value={sec.hostname} />
-            <Row label="IP Address" value={sec.ip_address} />
-            <Row label="User ID" value={sec.user_id} />
-            <Row label="MITRE Tactic" value={sec.mitre_tactic} />
-            <Row label="MITRE Technique" value={sec.mitre_technique} />
-            <Row label="AI Confidence" value={fmtS(sec.ai_confidence)} />
-            <Row label="Anchor TX" value={sec.anchor_tx_id} mono />
-          </div>
-          {sec.description && <div className="mt-3"><div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">Description</div><p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{sec.description}</p></div>}
-          {sec.ai_explanation && <div className="mt-3"><div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">AI Explanation</div><p className="text-sm text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{sec.ai_explanation}</p></div>}
-        </Sec>
-      )}
-
-      {/* ───────────────── RAW LOG ───────────────── */}
-      {raw && (
-        <Sec title="Raw Log Event" icon={<FileText className="h-4 w-4 text-gray-500" />}
-          accent="border-gray-200 dark:border-gray-700/60" open={false}>
-          <div className="mt-3 space-y-3">
-            <div className="grid gap-1 rounded-lg bg-gray-50 dark:bg-gray-950/40 p-3">
-              <Row label="Event ID" value={String(raw.event_id)} mono />
-              <Row label="Timestamp" value={fmtD(raw.timestamp)} />
-              <Row label="Level" value={raw.level} />
-              <Row label="Source" value={raw.source} />
-              <Row label="User ID" value={raw.user_id} />
-              <Row label="IP Address" value={raw.ip_address} />
-              <Row label="Request ID" value={raw.request_id} mono />
-              <Row label="Anchor TX" value={raw.anchor_tx_id} mono />
-              <Row label="Batch Hash" value={raw.anchor_batch_hash} mono />
-            </div>
-            {raw.message && (
-              <div>
-                <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider mb-1">Log Message</div>
-                <pre className="rounded-lg bg-gray-50 dark:bg-gray-950/60 p-4 text-xs text-gray-700 dark:text-gray-300 font-mono whitespace-pre-wrap overflow-x-auto max-h-[400px] overflow-y-auto">{raw.message}</pre>
+            <Sec title="Investigation Confidence" icon={<Activity className="h-3.5 w-3.5 text-amber-600" />} accent="border-amber-200">
+              <div className="mt-3 flex flex-wrap gap-4 justify-center py-2">
+                <Ring score={inv.trigger_score} label="Trigger" size={64} />
+                <Ring score={inv.confidence} label="Confidence" size={64} />
+                {tri && <Ring score={tri.adjusted_score} label="Adjusted" size={64} />}
+                {ver && <Ring score={ver.confidence} label="Verifier" size={64} />}
               </div>
+            </Sec>
+          </div>
+
+          {/* SHAP Feature Contributions — Per-Event (real) or Global (proxy) */}
+          {perEventShap && perEventShap.length > 0 ? (
+            <Sec title="Per-Event SHAP Feature Contributions" icon={<Fingerprint className="h-3.5 w-3.5 text-green-600" />}
+              badge={<span className="rounded bg-green-100 px-2 py-0.5 text-[10px] text-green-700">Real Per-Event SHAP</span>}
+              accent="border-green-200">
+              <div className="mt-3 space-y-2.5">
+                <p className="text-xs text-gray-500">
+                  Perturbation-based SHAP computed for this specific event.
+                  Each bar shows how much this feature pushed the anomaly score up (anomalous) or down (normal).
+                </p>
+                {(() => {
+                  const maxC = Math.max(...perEventShap.map((f) => Math.abs(f.shap_value)), 0.0001);
+                  return (
+                    <div className="space-y-2">
+                      {perEventShap.map((f) => {
+                        const pct = (Math.abs(f.shap_value) / maxC) * 100;
+                        return (
+                          <div key={f.feature} className="flex items-center gap-3">
+                            <span className="w-44 truncate font-mono text-xs text-gray-500 font-semibold">{f.display_name}</span>
+                            <div className="flex-1 h-3 rounded-full bg-gray-200 dark:bg-gray-700/50 overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all duration-500"
+                                style={{
+                                  width: `${Math.min(pct, 100)}%`,
+                                  background: f.shap_value >= 0 ? "rgba(239,68,68,0.7)" : "rgba(6,182,212,0.7)",
+                                }}
+                              />
+                            </div>
+                            <span className="text-[10px] text-gray-400 w-14 text-right font-mono">={f.feature_value.toFixed(2)}</span>
+                            <span className={`text-xs font-bold w-16 text-right ${f.shap_value >= 0 ? "text-red-500" : "text-cyan-500"}`}>
+                              {f.shap_value >= 0 ? "+" : ""}{f.shap_value.toFixed(4)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                      <div className="flex gap-6 text-[10px] text-gray-500 pt-2 border-t border-gray-200 mt-2">
+                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-red-500/70" /> Pushes towards anomalous</span>
+                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-cyan-500/70" /> Pushes towards normal</span>
+                        <span className="text-gray-400">|</span>
+                        <span className="text-gray-400">value = actual feature value for this event</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </Sec>
+          ) : xaiFeatures.length > 0 ? (
+            <Sec title="SHAP Feature Contributions" icon={<Fingerprint className="h-3.5 w-3.5 text-amber-600" />}
+              badge={<span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] text-amber-700">Global × Event Score</span>}
+              accent="border-amber-200">
+              <div className="mt-3 space-y-2.5">
+                <p className="text-xs text-gray-500">
+                  Global SHAP feature importance weighted by this event&apos;s combined score ({tri ? (tri.combined_score * 100).toFixed(0) : (inv.trigger_score * 100).toFixed(0)}%).
+                  Higher contribution = stronger push towards anomalous classification.
+                </p>
+                {(() => {
+                  const eventScore = tri?.combined_score ?? inv.trigger_score ?? 0;
+                  const features = xaiFeatures.map((f) => ({
+                    name: f.display_name ?? f.feature,
+                    importance: f.importance,
+                    contribution: f.importance * eventScore,
+                  }));
+                  const maxC = Math.max(...features.map((f) => Math.abs(f.contribution)), 0.001);
+                  return (
+                    <div className="space-y-2">
+                      {features.map((f) => {
+                        const pct = (Math.abs(f.contribution) / maxC) * 100;
+                        return (
+                          <div key={f.name} className="flex items-center gap-3">
+                            <span className="w-44 truncate font-mono text-xs text-gray-500 font-semibold">{f.name}</span>
+                            <div className="flex-1 h-3 rounded-full bg-gray-200 dark:bg-gray-700/50 overflow-hidden">
+                              <div
+                                className="h-full rounded-full transition-all duration-500"
+                                style={{
+                                  width: `${Math.min(pct, 100)}%`,
+                                  background: f.contribution >= 0 ? "rgba(239,68,68,0.6)" : "rgba(6,182,212,0.6)",
+                                }}
+                              />
+                            </div>
+                            <span className={`text-xs font-bold w-16 text-right ${f.contribution >= 0 ? "text-red-500" : "text-cyan-500"}`}>
+                              {f.contribution >= 0 ? "+" : ""}{f.contribution.toFixed(4)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                      <div className="flex gap-6 text-[10px] text-gray-500 pt-2 border-t border-gray-200 mt-2">
+                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-red-500/60" /> Pushes towards anomalous</span>
+                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-cyan-500/60" /> Pushes towards normal</span>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </Sec>
+          ) : null}
+
+          {/* Raw SHAP data from triage pipeline (collapsible) */}
+          {tri?.shap_top_features && tri.shap_top_features !== "" && (
+            <Sec title="Raw SHAP Top Features (from Triage)" icon={<Hash className="h-3.5 w-3.5 text-gray-500" />}
+              open={false} accent="border-gray-200">
+              <pre className="mt-2 rounded-md bg-gray-50 p-3 text-xs text-gray-700 font-mono whitespace-pre-wrap overflow-x-auto max-h-[200px] overflow-y-auto">
+                {typeof tri.shap_top_features === "string" ? tri.shap_top_features : JSON.stringify(tri.shap_top_features, null, 2)}
+              </pre>
+            </Sec>
+          )}
+
+          {/* XAI Method Info */}
+          <div className="grid gap-4 lg:grid-cols-3">
+            <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-5">
+              <div className="flex items-center gap-2 mb-3">
+                <BarChart3 className="h-4 w-4 text-blue-600" />
+                <span className="text-sm font-bold text-gray-900">Triage XAI</span>
+              </div>
+              <div className="space-y-1.5 text-xs text-gray-600">
+                <div className="flex justify-between"><span className="text-gray-500">Explainer</span><span className="font-semibold">Perturbation SHAP</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">Features</span><span className="font-semibold">60 (7 layers)</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">Model</span><span className="font-semibold">{tri?.model_version ?? "LightGBM"}</span></div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-cyan-200 bg-cyan-50/50 p-5">
+              <div className="flex items-center gap-2 mb-3">
+                <Crosshair className="h-4 w-4 text-cyan-600" />
+                <span className="text-sm font-bold text-gray-900">Hunter XAI</span>
+              </div>
+              <div className="space-y-1.5 text-xs text-gray-600">
+                <div className="flex justify-between"><span className="text-gray-500">Meta-model</span><span className="font-semibold">CatBoost (SHAP)</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">L1 Modules</span><span className="font-semibold">Sigma, SPC, Graph</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">Heuristic</span><span className="font-semibold">{fmtS(inv.confidence, 3)}</span></div>
+              </div>
+            </div>
+            <div className="rounded-xl border border-purple-200 bg-purple-50/50 p-5">
+              <div className="flex items-center gap-2 mb-3">
+                <Shield className="h-4 w-4 text-purple-600" />
+                <span className="text-sm font-bold text-gray-900">Verifier XAI</span>
+              </div>
+              <div className="space-y-1.5 text-xs text-gray-600">
+                <div className="flex justify-between"><span className="text-gray-500">Formula</span><span className="font-semibold">Weighted composite</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">Verdict</span><span className="font-semibold">{ver?.verdict?.replace(/_/g, " ") ?? "N/A"}</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">Evidence</span><span className="font-semibold">{ver?.evidence_verified ? "Verified" : "N/A"}</span></div>
+              </div>
+            </div>
+          </div>
+        </TabsContent>
+
+        {/* ═══════════════ RAW DATA TAB ═══════════════ */}
+        <TabsContent value="raw-data" className="mt-8 space-y-6 pb-10">
+          <div className="grid gap-4 lg:grid-cols-2">
+            {raw && (
+              <Sec title="Raw Log Event" icon={<FileText className="h-3.5 w-3.5 text-gray-500" />}
+                accent="border-gray-200">
+                <div className="mt-2 space-y-2">
+                  <div className="grid gap-1 rounded-lg bg-gray-50 p-4">
+                    <Row label="Event ID" value={String(raw.event_id)} mono />
+                    <Row label="Timestamp" value={fmtD(raw.timestamp)} />
+                    <Row label="Level" value={raw.level} />
+                    <Row label="Source" value={raw.source} />
+                    <Row label="User ID" value={raw.user_id} />
+                    <Row label="IP Address" value={raw.ip_address} />
+                    <Row label="Request ID" value={raw.request_id} mono />
+                    <Row label="Anchor TX" value={raw.anchor_tx_id} mono />
+                    <Row label="Batch Hash" value={raw.anchor_batch_hash} mono />
+                  </div>
+                  {raw.message && (
+                    <div>
+                      <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider mb-1">Log Message</div>
+                      <pre className="rounded-lg bg-gray-50 p-3 text-xs text-gray-700 font-mono whitespace-pre-wrap overflow-x-auto max-h-[240px] overflow-y-auto">{raw.message}</pre>
+                    </div>
+                  )}
+                </div>
+              </Sec>
             )}
-          </div>
-        </Sec>
-      )}
 
-      {/* ───────────────── CORRELATED EVENTS ───────────────── */}
-      {inv.correlated_events && inv.correlated_events.length > 0 && (
-        <Sec title={`Correlated Events (${inv.correlated_events.length})`}
-          icon={<Layers className="h-4 w-4 text-teal-600 dark:text-teal-400" />} open={false}
-          accent="border-teal-200 dark:border-teal-900/60">
-          <div className="mt-3 flex flex-wrap gap-1.5">
-            {inv.correlated_events.map(eid => (
-              <span key={eid} className="group rounded bg-gray-100 dark:bg-gray-800/60 px-2 py-1 text-[10px] font-mono text-gray-700 dark:text-gray-300 ring-1 ring-gray-200 dark:ring-gray-700/40">
-                {eid}<CopyBtn text={eid} />
-              </span>
-            ))}
+            <Sec title="Raw Evidence JSON" icon={<Hash className="h-3.5 w-3.5 text-gray-500" />}
+              open={false} accent="border-gray-200">
+              <pre className="mt-2 max-h-[400px] overflow-auto rounded-lg bg-gray-50 p-4 text-xs text-gray-600 font-mono whitespace-pre-wrap">
+                {JSON.stringify(effectiveData, null, 2)}
+              </pre>
+            </Sec>
           </div>
-        </Sec>
-      )}
 
-      {/* ───────────────── RAW JSON ───────────────── */}
-      <Sec title="Raw Evidence JSON" icon={<Hash className="h-4 w-4 text-gray-500" />}
-        open={false} accent="border-gray-200 dark:border-gray-800/60">
-        <pre className="mt-3 max-h-[500px] overflow-auto rounded-lg bg-gray-50 dark:bg-gray-950/60 p-4 text-xs text-gray-600 dark:text-gray-500 font-mono whitespace-pre-wrap">
-          {JSON.stringify(data, null, 2)}
-        </pre>
-      </Sec>
+          {inv.correlated_events && inv.correlated_events.length > 0 && (
+            <Sec title={`Correlated Events (${inv.correlated_events.length})`}
+              icon={<Layers className="h-3.5 w-3.5 text-teal-600" />}
+              accent="border-teal-200">
+              <div className="mt-2 flex flex-wrap gap-1">
+                {inv.correlated_events.map(eid => (
+                  <span key={eid} className="group rounded bg-gray-100 px-2 py-1 text-xs font-mono text-gray-700 ring-1 ring-gray-200">
+                    {eid}<CopyBtn text={eid} />
+                  </span>
+                ))}
+              </div>
+            </Sec>
+          )}
+        </TabsContent>
+      </Tabs>
+      </div>
     </div>
   );
 }

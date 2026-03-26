@@ -112,7 +112,7 @@ export default function AttackGraphPage() {
       if (res.ok) {
         const data = await res.json();
         // Build graph from investigation data
-        const investigations = data.investigations || [];
+        const investigations = Array.isArray(data.investigations) ? data.investigations : [];
         const graphNodes: GraphData["nodes"] = [];
         const graphEdges: GraphData["edges"] = [];
         const seen = new Set<string>();

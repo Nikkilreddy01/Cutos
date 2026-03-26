@@ -23,6 +23,15 @@ export interface DashboardMetrics {
   prevTotalEvents?: number;
   prevActiveAlerts?: number;
   prevIngestRate?: number;
+  /** AI pipeline processing stats */
+  aiPipeline?: {
+    triageTotal: number;
+    triageActions: Array<{ action: string; count: number; avgScore: number }>;
+    hunterTotal: number;
+    hunterTypes: Array<{ type: string; count: number }>;
+    verifierTotal: number;
+    verifierVerdicts: Array<{ verdict: string; count: number; avgConfidence: number }>;
+  };
 }
 
 /* ── Generic event row ── */
@@ -49,6 +58,14 @@ export interface Investigation {
   tags: string[];
   hosts: string[];
   users: string[];
+  xai?: {
+    score: number;
+    confidence: number;
+    lgbm_score: number;
+    eif_score: number;
+    source_type: string;
+    features: Array<{ feature: string; importance: number; contribution: number }>;
+  };
 }
 
 /* ── Full investigation detail (from /api/investigations/[id]) ── */
@@ -168,15 +185,12 @@ export interface InvestigationDetail {
 
 /* ── AI Agent ── */
 export interface Agent {
-  id: string;
   name: string;
+  role: string;
   status: string;
-  description: string;
-  casesProcessed: number;
-  accuracy: number;
-  avgResponseTime: string;
-  lastAction: string;
-  lastActionTime: string;
+  cases_handled: number;
+  avg_response_time: number;
+  error_count: number;
 }
 
 export interface AgentActivity {

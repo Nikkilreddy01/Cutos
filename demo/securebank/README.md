@@ -1,33 +1,165 @@
 # CLIF SecureBank — Live Attack Demo
 
-**A realistic vulnerable banking portal for demonstrating the full CLIF SIEM pipeline catching a multi-stage cyber attack in real-time.**
+**A realistic vulnerable banking portal for demonstrating the full CLIF v8 SIEM pipeline catching a 7-phase cyber attack in real-time.**
 
 ---
 
+## Architecture
+
+```
+┌──────────────────┐         ┌──────────────────┐
+│  SecureBank Web  │──TCP──▶│  Vector (:9514)  │
+│   Flask (:5000)  │  NDJSON │  Parse + Route   │
+└──────────────────┘         └────────┬─────────┘
+       ▲                              │
+       │  HTTP                        ▼
+┌──────┴──────────┐         ┌──────────────────┐
+│ Attack Script   │         │ Redpanda (3-node)│
+│  7-Phase Kill   │         │ 4 topics         │
+│  Chain          │         └────────┬─────────┘
+└─────────────────┘                  │
+                                     ▼
+                           ┌───────────────────┐
+                           │  CLIF AI Agents   │
+                           │  Triage → Hunter  │
+                           │  → Verifier → XAI │
+                           └────────┬──────────┘
+                                    │
+                                    ▼
+                           ┌───────────────────┐
+                           │  SOC Dashboard    │
+                           │  (:3001)          │
+                           │  + Live Feed      │
+                           │  (:5000/live-feed)│
+                           └───────────────────┘
+```
+
 ## Quick Start
 
-### Option A: Run with Docker (recommended — integrated with CLIF)
+### Step 1: Start CLIF Pipeline (already running)
+
+The full CLIF pipeline should be running on PC1 + PC2:
+- PC1: Vector, Redpanda, ClickHouse, Consumer, Dashboard
+- PC2: Triage, Hunter, Verifier, XAI, LanceDB, Merkle
+
+### Step 2: Launch SecureBank
 
 ```bash
-# From the CLIF root directory
-docker compose -f docker-compose.pc1.yml up -d clif-securebank
+# From CLIF root directory
+docker compose -f demo/docker-compose.demo.yml up -d --build
 
-# Verify
+# Verify it's running
 curl http://localhost:5000/health
 ```
 
-### Option B: Run Standalone (for development/testing)
+### Step 3: Open Two Browser Windows Side-by-Side
+
+| Window | URL | Purpose |
+|--------|-----|---------|
+| **Left** | `http://localhost:5000` | SecureBank (victim website) |
+| **Right** | `http://localhost:5000/live-feed` | CLIF Live Detection Feed |
+
+Or use the full SOC Dashboard:
+| **Right** | `http://localhost:3001` | CLIF SOC Dashboard |
+
+### Step 4: Run the Attack
 
 ```bash
-cd demo/securebank
-pip install -r requirements.txt
+# Interactive mode (pause between phases for narration)
+python demo/securebank/attack.py --interactive
 
-# Set Vector target (default: localhost:9514)
-set VECTOR_HOST=localhost
-set VECTOR_PORT=9514
+# Fast mode (speed run, no delays)
+python demo/securebank/attack.py --fast
 
-python app.py
+# Specific phase only
+python demo/securebank/attack.py --phase 2
 ```
+
+---
+
+## 7 Attack Phases
+
+| Phase | Attack | MITRE Tactic | Technique | What CLIF Detects |
+|-------|--------|-------------|-----------|-------------------|
+| **1** | Directory Enumeration | TA0043 Reconnaissance | T1046, T1595 | Rapid 404 bursts, unusual path probing |
+| **2** | Credential Stuffing | TA0006 Credential Access | T1110 | Auth failure spike (50+), brute force pattern |
+| **3** | Stolen Credential Login | TA0001 Initial Access | T1078 | Login success after N failures (suspicious!) |
+| **4** | SQL Injection | TA0001 Initial Access | T1190 | SQLi patterns in URL parameters |
+| **5** | XSS (Cross-Site Scripting) | TA0002 Execution | T1059 | Script injection in profile fields |
+| **6** | Path Traversal | TA0007 Discovery | T1083 | `../` patterns in document API |
+| **7** | Data Exfiltration | TA0010 Exfiltration | T1041 | Bulk downloads, large transfers, structuring |
+
+## Demo Credentials
+
+| Username | Password | Role |
+|----------|----------|------|
+| `admin` | `Admin@2026!` | Admin |
+| `john.doe` | `Welcome123` | User |
+| `jane.smith` | `Password1!` | User |
+| `mike.ops` | `Ops$ecure99` | Operator |
+
+## API Endpoints (Attack Surfaces)
+
+| Endpoint | Vulnerability | Attack Phase |
+|----------|--------------|--------------|
+| `POST /login` | Brute force | Phase 2 |
+| `GET /admin` | Privilege escalation | Phase 4 |
+| `GET /api/search?q=` | SQL injection | Phase 4 |
+| `POST /api/profile` | XSS injection | Phase 5 |
+| `GET /api/documents/<path>` | Path traversal | Phase 6 |
+| `GET /api/users?per_page=200` | Bulk data leak | Phase 7 |
+| `GET /api/export` | Full data export | Phase 7 |
+| `POST /api/transfer` | Fraudulent transfers | Phase 7 |
+
+## Live CLIF Detection Feed
+
+The `/live-feed` page shows real-time triage scores from the CLIF pipeline:
+- Auto-refreshes every 3 seconds
+- Color-coded by severity (red = escalated, yellow = monitored, green = discarded)
+- Shows MITRE ATT&CK tactics and techniques per event
+- Displays LightGBM scores, actions, and pipeline stats
+- Filter by action type (escalated / monitored / discarded)
+
+## Demo Narration Script
+
+**For Jury Presentation:**
+
+1. **"This is SecureBank — a realistic banking portal connected to CLIF."**
+   - Show the banking website (login page, dashboard)
+   - Point to "CLIF Pipeline Connected" indicator
+
+2. **"Let's see what happens when an attacker targets this bank."**
+   - Open the Live Feed in the right panel
+   - Run `python demo/securebank/attack.py --interactive`
+
+3. **Phase 1: "The attacker starts with reconnaissance..."**
+   - Watch 404 events appear in the feed
+   - Point out CLIF scoring them as discovery attempts
+
+4. **Phase 2: "Now they try to brute force the admin credentials..."**
+   - Watch failed login events stack up
+   - Point out escalation scores rising (>0.8)
+
+5. **Phase 3: "The attacker found a valid password..."**
+   - Show the suspicious "login after N failures" detection
+
+6. **Phase 4: "Now they're probing for SQL injection..."**
+   - Watch SQLi attempts get caught and scored
+
+7. **Phase 5: "They try XSS attacks on the profile page..."**
+   - Watch script injection attempts flagged
+
+8. **Phase 6: "Directory traversal to access system files..."**
+   - Watch path traversal attempts detected
+
+9. **Phase 7: "Finally, the attacker tries to steal data..."**
+   - Watch exfiltration alerts fire
+   - Show the $250K suspicious transfer detection
+
+10. **"CLIF caught every single phase of this attack in real-time."**
+    - Switch to the SOC Dashboard (localhost:3001)
+    - Show triage scores, hunter investigations, verifier results
+    - Show XAI explanations with SHAP values
 
 ### Run the Attack
 

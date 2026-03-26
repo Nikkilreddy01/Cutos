@@ -78,21 +78,36 @@ RAW_TEMPLATES = [
 
 # ── SECURITY EVENT templates (~25% of traffic) ──────────────────────────
 SECURITY_TEMPLATES = [
-    {"msg": "Failed password for {user} from {ip} port {port} ssh2", "sev": "WARNING"},
-    {"msg": "Accepted publickey for {user} from {ip} port {port} ssh2", "sev": "INFO"},
-    {"msg": "Invalid user {user} from {ip} port {port}", "sev": "WARNING"},
-    {"msg": "pam_unix(sshd:auth): authentication failure; logname= uid=0 user={user} rhost={ip}", "sev": "WARNING"},
-    {"msg": "session opened for user {user} by (uid=0)", "sev": "INFO"},
-    {"msg": "session closed for user {user}", "sev": "INFO"},
-    {"msg": "Firewall DENY: SRC={ip} DST={dst_ip} PROTO=TCP DPT={port}", "sev": "WARNING"},
-    {"msg": "Firewall ALLOW: SRC={ip} DST={dst_ip} PROTO=TCP DPT={port}", "sev": "INFO"},
-    {"msg": "sudo: {user} : TTY=pts/0 ; PWD=/root ; COMMAND=/bin/{cmd}", "sev": "WARNING"},
-    {"msg": "Multiple failed login attempts detected from {ip}: {count} attempts in 60s", "sev": "CRITICAL"},
-    {"msg": "New SSH key added for user {user} from {ip}", "sev": "WARNING"},
-    {"msg": "Account locked after {count} failed attempts: {user}", "sev": "ERROR"},
-    {"msg": "Privilege escalation detected: {user} executed {cmd} as root", "sev": "CRITICAL"},
-    {"msg": "Anomalous login: user={user} src_ip={ip} geo=unexpected_country", "sev": "ERROR"},
-    {"msg": "TLS certificate mismatch on {host}: expected CN={domain}", "sev": "ERROR"},
+    {"msg": "Failed password for {user} from {ip} port {port} ssh2", "sev": "WARNING",
+     "log_type": "syslog", "status": "fail", "auth_type": "password"},
+    {"msg": "Accepted publickey for {user} from {ip} port {port} ssh2", "sev": "INFO",
+     "log_type": "syslog", "status": "success", "auth_type": "password"},
+    {"msg": "Invalid user {user} from {ip} port {port}", "sev": "WARNING",
+     "log_type": "syslog", "status": "fail", "auth_type": "password"},
+    {"msg": "pam_unix(sshd:auth): authentication failure; logname= uid=0 user={user} rhost={ip}", "sev": "WARNING",
+     "log_type": "syslog", "status": "fail", "auth_type": "password"},
+    {"msg": "session opened for user {user} by (uid=0)", "sev": "INFO",
+     "log_type": "syslog", "status": "success"},
+    {"msg": "session closed for user {user}", "sev": "INFO",
+     "log_type": "syslog", "status": "success"},
+    {"msg": "Firewall DENY: SRC={ip} DST={dst_ip} PROTO=TCP DPT={port}", "sev": "WARNING",
+     "log_type": "firewall", "status": "deny"},
+    {"msg": "Firewall ALLOW: SRC={ip} DST={dst_ip} PROTO=TCP DPT={port}", "sev": "INFO",
+     "log_type": "firewall", "status": "allow"},
+    {"msg": "sudo: {user} : TTY=pts/0 ; PWD=/root ; COMMAND=/bin/{cmd}", "sev": "WARNING",
+     "log_type": "syslog"},
+    {"msg": "Multiple failed login attempts detected from {ip}: {count} attempts in 60s", "sev": "CRITICAL",
+     "log_type": "syslog", "status": "fail", "auth_type": "password"},
+    {"msg": "New SSH key added for user {user} from {ip}", "sev": "WARNING",
+     "log_type": "syslog"},
+    {"msg": "Account locked after {count} failed attempts: {user}", "sev": "ERROR",
+     "log_type": "syslog", "status": "fail", "auth_type": "password"},
+    {"msg": "Privilege escalation detected: {user} executed {cmd} as root", "sev": "CRITICAL",
+     "log_type": "syslog"},
+    {"msg": "Anomalous login: user={user} src_ip={ip} geo=unexpected_country", "sev": "ERROR",
+     "log_type": "syslog", "status": "success", "auth_type": "password"},
+    {"msg": "TLS certificate mismatch on {host}: expected CN={domain}", "sev": "ERROR",
+     "log_type": "syslog"},
 ]
 
 # ── PROCESS EVENT templates (~15% of traffic) ───────────────────────────
@@ -126,39 +141,49 @@ def make_raw_event(ts):
         "source": random.choice(["myapp", "nginx", "redis", "jvm", "systemd", "cron"]),
         "level": random.choice(["INFO", "INFO", "INFO", "DEBUG", "WARNING"]),
         "hostname": random.choice(HOSTNAMES),
+        "log_type": "syslog",
     }
 
 def make_security_event(ts):
     tmpl = random.choice(SECURITY_TEMPLATES)
     ip = random.choice(IPS)
+    user = random.choice(USERS)
     msg = tmpl["msg"].format(
-        user=random.choice(USERS), ip=ip,
+        user=user, ip=ip,
         dst_ip=random.choice(IPS), port=random.randint(1024, 65535),
         count=random.randint(3, 50), cmd=random.choice(["bash", "su", "rm", "chmod", "systemctl"]),
         host=random.choice(HOSTNAMES), domain=random.choice(DNS_QUERIES[:6]),
     )
-    return {
+    event = {
         "timestamp": ts,
         "message": msg,
         "source": random.choice(["sshd", "pam", "iptables", "sudo", "auth"]),
         "level": tmpl["sev"],
         "hostname": random.choice(HOSTNAMES),
         "ip_address": ip,
-        "user_id": random.choice(USERS),
+        "user_id": user,
+        "log_type": tmpl["log_type"],
     }
+    if "status" in tmpl:
+        event["status"] = tmpl["status"]
+    if "auth_type" in tmpl:
+        event["auth_type"] = tmpl["auth_type"]
+    return event
 
 def make_process_event(ts):
     binary = random.choice(PROCESS_BINARIES)
     pid = random.randint(100, 65535)
+    action = random.choice(["Process started", "Process exited", "Process exec"])
     return {
         "timestamp": ts,
-        "message": random.choice(["Process started", "Process exited", "Process exec"]),
+        "message": f"{action}: {binary} (pid={pid})",
         "pid": pid,
         "ppid": random.randint(1, pid),
         "uid": random.choice([0, 1000, 1001, 65534]),
         "binary_path": binary,
         "hostname": random.choice(HOSTNAMES),
         "source": "tetragon",
+        "log_type": "syslog",
         "exit_code": random.choice([0, 0, 0, 1, 127, 137]),
     }
 
@@ -179,6 +204,7 @@ def make_network_event(ts):
         "protocol": proto,
         "hostname": random.choice(HOSTNAMES),
         "source": "netflow",
+        "log_type": "netflow",
         "bytes_sent": random.randint(0, 1000000),
         "bytes_recv": random.randint(0, 5000000),
         "dns_query": random.choice(DNS_QUERIES) if dst_port == 53 else None,

@@ -24,7 +24,7 @@ from __future__ import annotations
 import logging
 import math
 import re
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -178,6 +178,16 @@ SEVERITY_MAP = {
     "emergency": 4, "emerg": 4,
 }
 
+# Admin-like usernames (training: SSH severity = admin-account targeting)
+_ADMIN_USERNAMES = {"root", "admin", "administrator", "test", "guest"}
+
+# Security-relevant daemons (training: CREMEv2 syslog severity)
+_SEC_COMPONENTS = {"sshd", "sudo", "su", "pam", "login", "systemd-logind"}
+
+# Windows EventID risk tiers (training: 0/1/2)
+_HIGH_RISK_EIDS = {4625, 4697, 4720, 4728, 4732, 1102, 7045}
+_MED_RISK_EIDS = {4624, 4672, 4688, 4768, 4769}
+
 TOPIC_LOG_TYPE_MAP = {
     "raw-logs": "syslog",
     "security-events": "windows",
@@ -283,15 +293,83 @@ def _map_severity(raw) -> int:
     return SEVERITY_MAP.get(str(raw).lower().strip(), 1)
 
 
+def _compute_severity(log_type_str: str, event: Dict[str, Any]) -> float:
+    """Compute severity_numeric matching training per-log-type semantics.
+
+    Training uses domain-specific binary indicators (0/1), NOT text log levels:
+      syslog:  admin-account targeting (username in admin set) → 0/1
+      windows: EventID risk tier → 0/1/2
+      cloud:   has error code → 0/1
+      web:     URL has suspicious patterns → 0/1
+      email:   urgency/financial keywords → 0/1
+      ad:      security-relevant component → 0/1
+      dns/firewall/netflow/ids: always 0
+    """
+    if log_type_str == "syslog":
+        user = str(event.get("user", event.get("username", ""))).lower()
+        return 1.0 if user in _ADMIN_USERNAMES else 0.0
+
+    if log_type_str == "windows":
+        eid = event.get("windows_event_id") or event.get("EventID")
+        if eid is not None:
+            try:
+                eid_int = int(eid)
+                if eid_int in _HIGH_RISK_EIDS:
+                    return 2.0
+                if eid_int in _MED_RISK_EIDS:
+                    return 1.0
+            except (ValueError, TypeError):
+                pass
+        return 0.0
+
+    if log_type_str == "cloud":
+        error = event.get("errorCode", event.get("errorMessage", ""))
+        return 1.0 if error else 0.0
+
+    if log_type_str == "web":
+        url = str(event.get("url", event.get("request_uri", event.get("path", ""))))
+        if SQL_KEYWORDS.search(url) or XSS_PATTERNS.search(url) or TRAVERSAL_PATTERNS.search(url):
+            return 1.0
+        return 0.0
+
+    if log_type_str == "email":
+        subject = str(event.get("subject", ""))
+        body = str(event.get("body", event.get("email_body", "")))
+        combined = subject + " " + body
+        if URGENCY_KEYWORDS.search(combined) or FINANCIAL_KEYWORDS.search(combined):
+            return 1.0
+        return 0.0
+
+    if log_type_str == "ad":
+        comp = str(event.get("Component", event.get("component", ""))).lower().strip()
+        return 1.0 if comp in _SEC_COMPONENTS else 0.0
+
+    # dns, firewall, netflow, ids → 0
+    return 0.0
+
+
+SOURCE_TYPE_ALIAS = {
+    "windows_event": "windows",
+    "cloudtrail": "cloud",
+}
+
+
 def _detect_log_type(event: Dict[str, Any], topic: str) -> str:
     """Detect the log type from event fields and topic."""
     lt = event.get("log_type", "")
     if lt and str(lt).lower() in LOG_TYPE_MAP:
         return str(lt).lower()
 
+    # Trust explicit source_type from the producer
+    st = str(event.get("source_type", "")).lower()
+    if st in LOG_TYPE_MAP:
+        return st
+    if st in SOURCE_TYPE_ALIAS:
+        return SOURCE_TYPE_ALIAS[st]
+
     if event.get("eventSource") or event.get("eventName") or event.get("awsRegion"):
         return "cloud"
-    if event.get("dns_query_name") or event.get("query_name") or event.get("domain"):
+    if event.get("dns_query_name") or event.get("query_name") or event.get("domain") or event.get("dns_query"):
         return "dns"
     if event.get("subject") or event.get("email_from") or event.get("email_to"):
         return "email"
@@ -323,6 +401,51 @@ def _detect_log_type(event: Dict[str, Any], topic: str) -> str:
     return TOPIC_LOG_TYPE_MAP.get(topic, "syslog")
 
 
+# ── Per-entity aggregate tracker ─────────────────────────────────────────────
+
+class _EntityTracker:
+    """In-memory per-entity aggregate statistics for auth features.
+
+    Tracks fail_count, total_events, and unique targets per entity (src_ip or
+    user). Computes fail_rate, unique_targets, event_frequency to match
+    training's compute_auth_aggregates() output.
+    """
+
+    __slots__ = ("_entities", "_max_entities")
+
+    def __init__(self, max_entities: int = 50000):
+        self._entities: Dict[str, List] = {}  # key -> [total, fails, targets_set]
+        self._max_entities = max_entities
+
+    def update(self, entity_key: str, is_fail: float, target: str):
+        """Record one event for entity_key."""
+        rec = self._entities.get(entity_key)
+        if rec is None:
+            if len(self._entities) >= self._max_entities:
+                # Evict oldest half to prevent unbounded memory growth
+                keys = list(self._entities.keys())
+                for k in keys[: len(keys) // 2]:
+                    del self._entities[k]
+            rec = [0, 0, set()]
+            self._entities[entity_key] = rec
+        rec[0] += 1
+        if is_fail > 0.5:
+            rec[1] += 1
+        if target:
+            rec[2].add(target)
+
+    def get_aggregates(self, entity_key: str):
+        """Return (fail_rate, unique_targets, event_frequency)."""
+        rec = self._entities.get(entity_key)
+        if rec is None or rec[0] == 0:
+            return 0.0, 0.0, 0.0
+        total, fails, targets = rec
+        fail_rate = fails / total
+        unique_targets = math.log10(1 + len(targets))
+        event_frequency = math.log10(1 + total)
+        return fail_rate, unique_targets, event_frequency
+
+
 # ── Main Feature Extractor ──────────────────────────────────────────────────
 
 class FeatureExtractor:
@@ -334,7 +457,7 @@ class FeatureExtractor:
     """
 
     def __init__(self):
-        pass
+        self._entity_tracker = _EntityTracker()
 
     @property
     def feature_names(self) -> List[str]:
@@ -359,11 +482,7 @@ class FeatureExtractor:
         hour = float(ts.hour)
         dow = float(ts.weekday())
 
-        severity_raw = event.get(
-            "original_log_level",
-            event.get("level", event.get("severity", "info")),
-        )
-        severity_numeric = float(_map_severity(severity_raw))
+        severity_numeric = _compute_severity(log_type_str, event)
 
         message_body = str(
             event.get("message_body", event.get("message", event.get("description", "")))
@@ -424,7 +543,19 @@ class FeatureExtractor:
             status_raw = event.get("status", event.get("Status", ""))
             is_fail = 1.0 if str(status_raw).lower() in (
                 "fail", "failure", "failed", "0xc000006d", "0xc0000064",
+                "error", "denied",
             ) else 0.0
+            # Fallback: parse failure indicators from message if status field missing
+            if is_fail == 0.0 and not status_raw:
+                msg_lower = str(event.get("message_body",
+                                event.get("message",
+                                event.get("description", "")))).lower()
+                if any(kw in msg_lower for kw in (
+                    "failed password", "authentication failure",
+                    "invalid user", "failed login", "break-in attempt",
+                    "access denied", "permission denied",
+                )):
+                    is_fail = 1.0
 
             is_admin = 0.0
             eid = event.get("windows_event_id") or event.get("EventID")
@@ -434,11 +565,12 @@ class FeatureExtractor:
                         is_admin = 1.0
                 except (ValueError, TypeError):
                     pass
-            user = str(event.get("user", event.get("windows_target_user", ""))).lower()
+            user = str(event.get("user", event.get("username",
+                       event.get("windows_target_user", "")))).lower()
             if "admin" in user or "root" in user:
                 is_admin = 1.0
 
-            src = event.get("src_ip", event.get("src_computer", ""))
+            src = event.get("src_ip", event.get("src_computer", event.get("ip_address", event.get("sourceIPAddress", ""))))
             dst = event.get("dst_ip", event.get("dst_computer", event.get("hostname", "")))
             src_dst_match = 1.0 if (src and dst and str(src) == str(dst)) else 0.0
 
@@ -450,6 +582,15 @@ class FeatureExtractor:
                         is_remote = 1.0
                 except (ValueError, TypeError):
                     pass
+            elif src and dst and str(src) != str(dst):
+                is_remote = 1.0
+
+            # Aggregate features via entity tracker
+            entity_src = str(src) if src else user
+            target_dst = str(dst) if dst else ""
+            self._entity_tracker.update(entity_src, is_fail, target_dst)
+            fail_rate, unique_targets, event_frequency = \
+                self._entity_tracker.get_aggregates(entity_src)
 
             features.update({
                 "auth_type_encoded": auth_encoded,
@@ -457,9 +598,9 @@ class FeatureExtractor:
                 "is_admin": is_admin,
                 "src_dst_match": src_dst_match,
                 "is_remote": is_remote,
-                "fail_rate": is_fail,
-                "unique_targets": 0.0,
-                "event_frequency": 0.0,
+                "fail_rate": fail_rate,
+                "unique_targets": unique_targets,
+                "event_frequency": event_frequency,
             })
         else:
             for name in FEATURE_NAMES[24:32]:
@@ -467,20 +608,20 @@ class FeatureExtractor:
 
         # ── Layer 4: DNS (8 features) ───────────────────────────────
         if log_type_str == "dns":
-            domain = str(event.get("dns_query_name", event.get("query_name", event.get("domain", ""))))
+            domain = str(event.get("dns_query_name", event.get("query_name", event.get("domain", event.get("dns_query", "")))))
             if domain:
                 parts = domain.split(".")
                 tld = parts[-1].lower() if parts else ""
-                name_part = parts[0] if parts else domain
-                digit_count = sum(1 for c in name_part if c.isdigit())
+                total_chars = max(len(domain), 1)
+                digit_count = sum(1 for c in domain if c.isdigit())
                 features.update({
                     "domain_length": float(len(domain)),
                     "domain_entropy": _shannon_entropy(domain),
-                    "subdomain_depth": float(max(0, len(parts) - 2)),
-                    "digit_ratio": digit_count / max(len(name_part), 1),
-                    "max_consonant_run": float(_max_consonant_run(name_part)),
+                    "subdomain_depth": float(domain.count(".")),
+                    "digit_ratio": digit_count / total_chars,
+                    "max_consonant_run": float(_max_consonant_run(domain)),
                     "bigram_frequency": _bigram_frequency_score(domain),
-                    "has_hex_pattern": 1.0 if _HEX_RE.search(name_part) else 0.0,
+                    "has_hex_pattern": 1.0 if _HEX_RE.search(domain) else 0.0,
                     "tld_risk": TLD_RISK.get(tld, 0.3),
                 })
             else:
@@ -542,18 +683,20 @@ class FeatureExtractor:
                 else event.get("identity_type", "")
             )
 
-            evt_idx = CT_EVENT_NAME_TO_IDX.get(event_name, -1.0)
+            evt_idx = CT_EVENT_NAME_TO_IDX.get(event_name, float(len(CT_EVENT_NAMES)))
 
             id_type_map = {
                 "Root": 0, "IAMUser": 1, "AssumedRole": 2,
-                "AWSService": 3, "FederatedUser": 4,
+                "FederatedUser": 3, "AWSAccount": 4, "AWSService": 5,
             }
             id_encoded = float(id_type_map.get(identity_type, -1))
+
+            is_ro = 1.0 if event_name.startswith(("Describe", "Get", "List")) else 0.0
 
             features.update({
                 "event_name_encoded": evt_idx,
                 "is_sensitive_service": 1.0 if event_source in SENSITIVE_SERVICES else 0.0,
-                "is_read_only": 1.0 if str(read_only).lower() == "true" else 0.0,
+                "is_read_only": is_ro,
                 "has_error": 1.0 if error_code else 0.0,
                 "identity_type_encoded": id_encoded,
                 "is_root": 1.0 if identity_type == "Root" else 0.0,
@@ -574,6 +717,11 @@ class FeatureExtractor:
         features["_entity_key"] = entity_key
         features["_topic"] = topic
         features["_source_type"] = str(event.get("source_type", event.get("source", log_type_str)))
+
+        # Pass through raw event metadata for rule-based detection
+        eid_raw = event.get("windows_event_id") or event.get("EventID")
+        features["_event_id"] = str(eid_raw) if eid_raw is not None else ""
+        features["_message_body"] = message_body[:1000] if message_body else ""
 
         return features
 

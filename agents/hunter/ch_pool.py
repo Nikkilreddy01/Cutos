@@ -27,8 +27,11 @@ from contextlib import contextmanager
 from typing import Any, Optional
 
 import clickhouse_connect  # type: ignore
+import urllib3
 
 log = logging.getLogger("hunter.ch_pool")
+
+_urllib3_pool = urllib3.PoolManager(num_pools=4, maxsize=120)
 
 
 class CHPool:
@@ -70,7 +73,9 @@ class CHPool:
     def _create_client(self) -> Any:
         with self._lock:
             self._created += 1
-        return clickhouse_connect.get_client(**self._conn_kwargs)
+        return clickhouse_connect.get_client(
+            **self._conn_kwargs, pool_mgr=_urllib3_pool
+        )
 
     def borrow(self, timeout: float = 0.0) -> Any:
         """

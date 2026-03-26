@@ -171,6 +171,56 @@ class DriftMonitor:
         return float(np.sum((current - reference) * np.log(current / reference)))
 
 
+# ── Message-based attack pattern detector ───────────────────────────────────
+# When events arrive without structured fields (e.g., raw syslog over TCP),
+# the LGBM model has insufficient signal.  This detector scans message text
+# for known attack indicators and returns a score floor + reason.
+
+_MSG_CRITICAL_PATTERNS = [
+    ("privilege escalation", "priv_esc"),
+    ("account locked after", "account_lockout"),
+    ("multiple failed login attempts", "multi_fail_login"),
+]
+
+_MSG_HIGH_PATTERNS = [
+    ("failed password for", "ssh_fail_pwd"),
+    ("invalid user", "ssh_invalid_user"),
+    ("authentication failure", "auth_failure"),
+    ("break-in attempt", "breakin_attempt"),
+    ("firewall deny", "fw_deny"),
+    ("access denied", "access_denied"),
+    ("permission denied", "perm_denied"),
+]
+
+_MSG_MEDIUM_PATTERNS = [
+    ("anomalous login", "anomalous_login"),
+    ("tls certificate mismatch", "tls_mismatch"),
+    ("geo=unexpected", "geo_anomaly"),
+    ("/tmp/suspicious", "suspicious_path"),
+    ("/dev/shm/.", "hidden_shm_proc"),
+    ("reverse shell", "reverse_shell"),
+    ("new ssh key added", "ssh_key_added"),
+]
+
+
+def _check_message_attack(msg_lower: str) -> tuple:
+    """Check message text for attack patterns.
+
+    Returns (score_floor, reason) or (0.0, "") if no match.
+    Three tiers: critical (0.92), high (0.88), medium (0.55).
+    """
+    for pattern, label in _MSG_CRITICAL_PATTERNS:
+        if pattern in msg_lower:
+            return 0.92, label
+    for pattern, label in _MSG_HIGH_PATTERNS:
+        if pattern in msg_lower:
+            return 0.88, label
+    for pattern, label in _MSG_MEDIUM_PATTERNS:
+        if pattern in msg_lower:
+            return 0.55, label
+    return 0.0, ""
+
+
 # ── Sysmon attack-content detector ──────────────────────────────────────────
 
 # Sysmon EventIDs that record attack-relevant activity
@@ -369,12 +419,11 @@ class ScoreFusion:
     Applies post-model adjustments and routes scored events.
 
     Process:
-      1. Start with combined score = lgbm * 0.85 + ae * 0.15
+      1. Start with combined score = lgbm score
       2. Apply kill-chain boost (up to 1.5×)
       3. Apply cross-host correlation boost (1.2×)
       4. Apply IOC context-aware boost (+0.05 to +0.20)
-      5. Apply disagreement escalation (force to 0.95)
-      6. Route to appropriate topic/action
+      5. Route to appropriate topic/action
 
     All operations are vectorized over the batch.
     """
@@ -408,16 +457,15 @@ class ScoreFusion:
 
         Args:
             features_list: list of N feature dicts (from FeatureExtractor)
-            model_scores: dict with "lgbm_scores", "ae_scores", "combined"
+            model_scores: dict with "lgbm_scores", "combined"
 
         Returns:
             list of N result dicts, each with:
-                "final_score", "label", "lgbm_score", "ae_score",
+                "final_score", "label", "lgbm_score",
                 "adjustments" (dict of applied boosts), metadata
         """
         n = len(features_list)
         lgbm = model_scores["lgbm_scores"]
-        ae = model_scores["ae_scores"]
         combined = model_scores["combined"].copy()
 
         # ── Vectorized boost extraction ─────────────────────────────────
@@ -457,31 +505,7 @@ class ScoreFusion:
         for i in np.where(ioc_mask)[0]:
             adjustments_log[i].append(f"ioc_boost:{ioc_boost[i]:.3f}")
 
-        # ── 4. Disagreement escalation (vectorized) ─────────────────────
-        # Guard: skip disagreement boost when AE is at its score cap.
-        # A capped AE (constant 0.50) provides no real signal — any
-        # "disagreement" is just |lgbm - 0.50| which is meaningless.
-        # Only apply when AE produces calibrated scores above the cap.
-        ae_cap = config.AE_SCORE_CAP
-        ae_is_meaningful = np.abs(ae - ae_cap) > 0.01  # AE not at cap
-
-        disagreement = np.abs(lgbm.astype(np.float64) - ae.astype(np.float64))
-        min_score = np.minimum(lgbm, ae)
-        max_score = np.maximum(lgbm, ae)
-        disagree_mask = (
-            ae_is_meaningful
-            & (disagreement > config.DISAGREEMENT_THRESHOLD)
-            & (max_score > config.DISAGREEMENT_ESCALATION_FLOOR)
-            & (min_score > 0.30)
-        )
-        escalation_target = 0.90 + 0.05 * np.minimum(disagreement, 1.0)
-        combined = np.where(
-            disagree_mask, np.maximum(combined, escalation_target), combined
-        )
-        for i in np.where(disagree_mask)[0]:
-            adjustments_log[i].append(
-                f"disagree_escalate(Δ={disagreement[i]:.2f},target={escalation_target[i]:.2f})"
-            )
+        # ── 4. (Disagreement escalation removed in v8.3 — AE removed) ───
 
         # ── 5. SSH brute force rule-based detection ─────────────────────
         # The LightGBM model was trained exclusively on SSH "invalid_user"
@@ -500,7 +524,9 @@ class ScoreFusion:
 
             for i in range(n):
                 feat = features_list[i]
-                if feat.get("_source_type", "") != "syslog":
+                src_type = feat.get("_source_type", "")
+                log_type = feat.get("_log_type", "")
+                if src_type != "syslog" and log_type != "syslog":
                     continue
                 fail_rate = feat.get("fail_rate", 0.0)
                 status_fail = feat.get("status_is_fail", 0.0)
@@ -666,7 +692,95 @@ class ScoreFusion:
                     )
                     combined[i] = dns_floor
 
-        # ── 8. Lateral movement detection ──────────────────────────────
+        # ── 8. Email spam/phishing detection ───────────────────────────
+        # The LGBM model gives many benign emails scores in the 0.40-0.55
+        # range, causing FPs. Combined with per-type threshold (0.75), the
+        # FP rate drops. This rule boosts emails that show clear spam/phish
+        # indicators beyond what the model catches:
+        #   - High URL count (>= 3) + urgency keywords
+        #   - Subject ALL CAPS (caps_ratio > 0.70) + financial keywords
+        #   - Very high subject entropy (> 4.5) + multiple URLs
+        # Requires >= 2 indicators to trigger.
+        if config.EMAIL_SPAM_RULE_ENABLED:
+            email_floor = config.EMAIL_SPAM_RULE_SCORE_FLOOR
+
+            for i in range(n):
+                feat = features_list[i]
+                if feat.get("_log_type", "") != "email":
+                    continue
+                if combined[i] >= email_floor:
+                    continue
+
+                url_count = feat.get("url_count", 0)
+                caps_ratio = feat.get("caps_ratio", 0)
+                has_urgency = feat.get("has_urgency", 0)
+                has_financial = feat.get("has_financial", 0)
+                subj_entropy = feat.get("subject_entropy", 0)
+                subj_length = feat.get("subject_length", 0)
+
+                indicators = 0
+                if url_count >= 3:
+                    indicators += 1
+                if has_urgency > 0.5 and has_financial > 0.5:
+                    indicators += 1
+                if caps_ratio > 0.70:
+                    indicators += 1
+                if subj_entropy > 4.5 and url_count >= 2:
+                    indicators += 1
+                if subj_length > 80 and has_urgency > 0.5:
+                    indicators += 1
+
+                if indicators >= 2:
+                    adjustments_log[i].append(
+                        f"email_spam_rule(floor={email_floor:.2f},"
+                        f"urls={url_count:.0f},caps={caps_ratio:.2f},"
+                        f"urg={has_urgency:.0f},fin={has_financial:.0f})"
+                    )
+                    combined[i] = email_floor
+
+        # ── 9. Web attack pattern detection ────────────────────────────
+        # Boost web requests that show clear SQLi, XSS, or traversal
+        # patterns in the URL. The LGBM model handles some of these but
+        # misses many at the 0.60 per-type threshold. This rule catches
+        # requests with multiple attack indicators.
+        if config.WEB_ATTACK_RULE_ENABLED:
+            web_floor = config.WEB_ATTACK_RULE_SCORE_FLOOR
+
+            for i in range(n):
+                feat = features_list[i]
+                if feat.get("_log_type", "") != "web":
+                    continue
+                if combined[i] >= web_floor:
+                    continue
+
+                has_sql = feat.get("has_sql_pattern", 0)
+                has_xss = feat.get("has_xss_pattern", 0)
+                has_traversal = feat.get("has_traversal", 0)
+                url_length = feat.get("url_length", 0)
+                url_entropy = feat.get("url_entropy", 0)
+                query_params = feat.get("query_param_count", 0)
+
+                indicators = 0
+                if has_sql > 0.5:
+                    indicators += 1
+                if has_xss > 0.5:
+                    indicators += 1
+                if has_traversal > 0.5:
+                    indicators += 1
+                if url_length > 100 and url_entropy > 4.0:
+                    indicators += 1
+                if query_params >= 5:
+                    indicators += 1
+
+                if indicators >= 1:
+                    adjustments_log[i].append(
+                        f"web_attack_rule(floor={web_floor:.2f},"
+                        f"sql={has_sql:.0f},xss={has_xss:.0f},"
+                        f"trav={has_traversal:.0f},len={url_length:.0f})"
+                    )
+                    combined[i] = web_floor
+
+        # ── 10. Lateral movement detection ─────────────────────────────
         # Credential-based lateral movement: successful remote auth from
         # one entity to many distinct targets.  Requires high unique_targets
         # count (10+ machines) to avoid false positives on normal admins
@@ -705,6 +819,29 @@ class ScoreFusion:
                     )
                     combined[i] = lat_floor
 
+        # ── 11. Message-based attack pattern detection ────────────────
+        # When events lack structured fields (log_type, auth_type, status),
+        # the LGBM model has insufficient signal.  This rule scans the raw
+        # message text for known attack indicators (SSH brute force,
+        # firewall blocks, privilege escalation, anomalous logins, etc.)
+        # and boosts the score when clear patterns are found.
+        # Three tiers: critical (0.92), high (0.88), medium (0.55).
+        if config.MESSAGE_PATTERN_RULE_ENABLED:
+            for i in range(n):
+                feat = features_list[i]
+                if combined[i] >= 0.90:
+                    continue
+                msg = feat.get("_message_body", "")
+                if not msg:
+                    continue
+                msg_lower = msg.lower()
+                floor, reason = _check_message_attack(msg_lower)
+                if floor > 0 and combined[i] < floor:
+                    adjustments_log[i].append(
+                        f"msg_pattern_rule({reason},floor={floor:.2f})"
+                    )
+                    combined[i] = floor
+
         # Clamp to [0, 1]
         combined = np.clip(combined, 0.0, 1.0)
 
@@ -722,11 +859,14 @@ class ScoreFusion:
             host_z = self._host_baseline.update_and_get_z(hostname, score, now)
             user_z = self._user_baseline.update_and_get_z(user, score, now) if user else 0.0
 
-            # Route
-            if score >= config.DEFAULT_ANOMALOUS_THRESHOLD:
+            # Route — per-log-type thresholds
+            log_type = feat.get("_log_type", "")
+            sus_t, anom_t = config.get_thresholds(log_type)
+
+            if score >= anom_t:
                 label = LABEL_ESCALATE
                 self._total_escalated += 1
-            elif score >= config.DEFAULT_SUSPICIOUS_THRESHOLD:
+            elif score >= sus_t:
                 label = LABEL_MONITOR
                 self._total_monitored += 1
             else:
@@ -739,7 +879,7 @@ class ScoreFusion:
                 "final_score": score,
                 "label": label,
                 "lgbm_score": float(lgbm[i]),
-                "ae_score": float(ae[i]),
+                "ae_score": 0.0,
                 "host_baseline_z": host_z,
                 "user_baseline_z": user_z,
                 "adjustments": "; ".join(adjustments_log[i]) if adjustments_log[i] else "none",

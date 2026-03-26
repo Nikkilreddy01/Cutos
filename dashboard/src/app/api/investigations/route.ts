@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   const cacheKey = `investigations:${status}:${severity}:${q}:${limit}:${offset}`;
 
   try {
-    const data = await cached(cacheKey, 8_000, async () => {
+    const data = await cached(cacheKey, 30_000, async () => {
       // Build WHERE clauses
       const conditions: string[] = [];
 

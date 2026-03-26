@@ -1,0 +1,9 @@
+triage_scores: 2812926
+hunter_investigations: 2159
+verifier_results: 776
+evidence_anchors: 60
+raw_logs: 30270
+security_events: 175807
+network_events: 303467
+events_per_10s: 1065
+events_per_minute: 384

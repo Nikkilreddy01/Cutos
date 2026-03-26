@@ -7,41 +7,39 @@ import { log } from "@/lib/logger";
 export const dynamic = "force-dynamic";
 
 /** Explicit columns — never SELECT * in production */
-const ALERT_COLUMNS = [
-  "toString(se.event_id) AS event_id",
-  "se.timestamp",
-  "se.severity",
-  "se.category",
-  "se.source AS log_source",
-  "se.description",
-  "se.hostname",
-  "se.user_id",
-  "se.mitre_tactic",
-  "se.mitre_technique",
-  "coalesce(ts.adjusted_score, 0) AS confidence",
+const ALERT_BASE_COLUMNS = [
+  "toString(event_id) AS event_id",
+  "timestamp",
+  "severity",
+  "category",
+  "source AS log_source",
+  "description AS event_type",
+  "hostname",
+  "user_id",
+  "mitre_tactic",
+  "mitre_technique",
 ].join(", ");
-
-interface CHAlertRow {
-  event_id: string;
-  timestamp: string;
-  severity: number;
-  category: string;
-  log_source: string;
-  description: string;
-  hostname: string;
-  user_id: string;
-  mitre_tactic: string;
-  mitre_technique: string;
-  confidence: number;
-}
 
 export async function GET(request: Request) {
   const rateLimited = checkRateLimit(getClientId(request), { maxTokens: 30, refillRate: 2 }, "/api/alerts");
   if (rateLimited) return rateLimited;
 
+  const { searchParams } = new URL(request.url);
+  const severityFilter = searchParams.get("severity") || "all";
+
+  // Map severity filter to WHERE condition
+  const severityConditions: Record<string, string> = {
+    critical: "AND severity >= 4",
+    high: "AND severity = 3",
+    medium: "AND severity = 2",
+  };
+  const extraWhere = severityConditions[severityFilter] || "";
+  const orderBy = extraWhere ? "severity DESC, timestamp DESC" : "timestamp DESC";
+
   try {
-    const data = await cached("alerts:recent", 8_000, async () => {
-      const [result, alertsResult] = await Promise.allSettled([
+    const data = await cached(`alerts:recent:${severityFilter}`, 30_000, async () => {
+      // Step 1: Get top 100 alerts + severity summary in parallel (fast, no triage join)
+      const [result, baseAlerts] = await Promise.allSettled([
         queryClickHouse<{ severity: number; cnt: string }>(
           `SELECT severity, count() AS cnt
            FROM clif_logs.security_events
@@ -50,56 +48,83 @@ export async function GET(request: Request) {
            GROUP BY severity
            ORDER BY severity DESC`
         ),
-        queryClickHouse<CHAlertRow>(
-          `SELECT ${ALERT_COLUMNS}
-           FROM clif_logs.security_events AS se
-           LEFT JOIN (
-             SELECT event_id, argMax(adjusted_score, timestamp) AS adjusted_score
-             FROM clif_logs.triage_scores
-             WHERE timestamp >= now() - INTERVAL 30 DAY
-             GROUP BY event_id
-           ) AS ts ON ts.event_id = se.event_id
-           WHERE se.severity >= 2
-             AND se.timestamp >= now() - INTERVAL 30 DAY
-           ORDER BY se.timestamp DESC
-           LIMIT 100`
+        queryClickHouse<Record<string, unknown>>(
+          `SELECT ${ALERT_BASE_COLUMNS}
+           FROM clif_logs.security_events
+           WHERE severity >= 2
+             ${extraWhere}
+             AND timestamp >= now() - INTERVAL 30 DAY
+           ORDER BY ${orderBy}
+           LIMIT 100
+           SETTINGS optimize_read_in_order = 1`
         ),
       ]);
 
-      /* Build summary counts keyed by severity level */
-      const summaryRows =
-        result.status === "fulfilled" ? result.value.data : [];
-      let critical = 0, high = 0, medium = 0, low = 0, total = 0;
-      for (const r of summaryRows) {
-        const cnt = Number(r.cnt);
-        total += cnt;
-        if (r.severity >= 4) critical += cnt;
-        else if (r.severity === 3) high += cnt;
-        else if (r.severity === 2) medium += cnt;
-        else if (r.severity === 1) low += cnt;
+      // Step 2: Batch-lookup triage scores only for the 100 events we need
+      const alertRows = baseAlerts.status === "fulfilled" ? baseAlerts.value.data : [];
+      const scoreMap = new Map<string, number>();
+      if (alertRows.length > 0) {
+        try {
+          const ids = alertRows.map((r) => String(r.event_id)).filter(Boolean);
+          const idList = ids.map((id) => `'${id}'`).join(",");
+          const scores = await queryClickHouse<{ event_id: string; score: string }>(
+            `SELECT toString(event_id) AS event_id, max(adjusted_score) AS score
+             FROM clif_logs.triage_scores
+             WHERE event_id IN (${idList})
+             GROUP BY event_id`
+          );
+          for (const s of scores.data) {
+            scoreMap.set(s.event_id, Number(s.score));
+          }
+        } catch { /* triage scores unavailable — continue without confidence */ }
       }
 
-      /* Transform ClickHouse rows to frontend Alert shape */
-      const rawAlerts =
-        alertsResult.status === "fulfilled" ? alertsResult.value.data : [];
-      const alerts = rawAlerts.map((row) => ({
-        id: row.event_id,
-        title: row.description || `${row.category} event on ${row.hostname}`,
-        severity: row.severity,
-        status: "open",
-        source: row.log_source || row.category || "unknown",
-        timestamp: row.timestamp,
-        count: 1,
-        mitre: row.mitre_technique || row.mitre_tactic || undefined,
-        assignee: row.user_id || undefined,
-        ai_classified: true,
-        confidence: Number(row.confidence) || 0,
-        hostname: row.hostname,
-        category: row.category,
-      }));
+      // Combine into the alerts result, merging as before
 
-      return { alerts, total, critical, high, medium, low };
-    });
+      // Return empty data when ClickHouse is unavailable
+      if (result.status === "rejected" && baseAlerts.status === "rejected") {
+        return { alerts: [], total: 0, critical: 0, high: 0, medium: 0, low: 0 };
+      }
+
+      const summaryArr =
+          result.status === "fulfilled"
+            ? result.value.data.map((r) => ({
+                severity: r.severity,
+                count: Number(r.cnt),
+              }))
+            : [];
+
+      const mappedAlerts = alertRows.map((r) => {
+            const eid = String(r.event_id ?? "");
+            const confidence = scoreMap.get(eid) ?? 0;
+            return {
+              id: eid,
+              title: String(r.event_type ?? r.category ?? "Alert"),
+              severity: Number(r.severity ?? 0),
+              status: "open",
+              source: String(r.log_source ?? "unknown"),
+              timestamp: String(r.timestamp ?? ""),
+              count: 1,
+              mitre: r.mitre_technique ? String(r.mitre_technique) : undefined,
+              confidence,
+              ai_classified: confidence > 0,
+            };
+          });
+
+      const critical = summaryArr.find((s) => s.severity >= 4)?.count ?? 0;
+      const high = summaryArr.find((s) => s.severity === 3)?.count ?? 0;
+      const medium = summaryArr.find((s) => s.severity === 2)?.count ?? 0;
+      const low = summaryArr.filter((s) => s.severity < 2).reduce((a, b) => a + b.count, 0);
+
+      return {
+        alerts: mappedAlerts,
+        total: mappedAlerts.length,
+        critical,
+        high,
+        medium,
+        low,
+      };
+    }, 120_000);
 
     return NextResponse.json(data);
   } catch (err) {
@@ -107,8 +132,9 @@ export async function GET(request: Request) {
       component: "api/alerts",
       error: err instanceof Error ? err.message : "unknown",
     });
+
     return NextResponse.json(
-      { error: "Failed to fetch alerts" },
+      { alerts: [], total: 0, critical: 0, high: 0, medium: 0, low: 0 },
       { status: 500 }
     );
   }

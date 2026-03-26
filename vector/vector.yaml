@@ -14,16 +14,16 @@
 #   6. Consumer batch-inserts to ClickHouse (native TCP, columnar)
 #   7. event_id generated in VRL (UUID v4) for CH ↔ AI linkage
 #
-# Delivery guarantees (tuned for reliability, v2.2):
-#   • acks=-1 (all replicas confirm — zero data loss)
-#   • enable.idempotence=true (exactly-once Kafka produce)
-#   • acknowledgements=true (end-to-end ack tracking in Vector)
-#   • linger.ms=100 (batch for throughput)
+# Delivery guarantees (tuned for throughput, v2.3):
+#   • acks=-1 (all replicas confirm — durable produce, RF=3)
+#   • enable.idempotence=true (exactly-once produce semantics)
+#   • acknowledgements=true (end-to-end ack tracking)
+#   • linger.ms=100 (batch window for large batches)
 #   • when_full=block (backpressure, never silently drop events)
 #   • 10 retries with exponential backoff (200ms → 10s cap)
 #   • Consumer: manual offset commit only after successful CH flush
 #   • Consumer: 5 retries on CH insert with reconnect + DLQ fallback
-#   NOTE: Currently set to exactly-once (acks=-1, idempotence=true).
+#   NOTE: Exactly-once semantics via idempotent produce + consumer offset commit.
 #
 # Transform chain (2 hops):
 #   Sources → mega_transform → route_by_type → Kafka sinks
@@ -39,7 +39,7 @@ log_schema:
   source_type_key: "source_type"
   timestamp_key: "timestamp"
 
-# End-to-end ack tracking enabled — ensures every event is confirmed by sinks.
+# End-to-end ack tracking ensures events are committed before advancing.
 acknowledgements:
   enabled: true
 
@@ -544,7 +544,7 @@ transforms:
         .pid, err = to_int(_p_v)
         if err != null { .pid = 0 }
 
-        .dns_query = if exists(.dns_query) { to_string!(.dns_query) } else if exists(.query) { to_string!(.query) } else { "" }
+        .dns_query = if exists(.dns_query) { to_string!(.dns_query) } else if exists(.query) { to_string!(.query) } else if exists(.dns_query_name) { to_string!(.dns_query_name) } else if exists(.domain) { to_string!(.domain) } else { "" }
         .geo_country = if exists(.geo_country) { to_string!(.geo_country) } else if exists(.country) { to_string!(.country) } else { "" }
       }
 
@@ -594,6 +594,15 @@ transforms:
         _hn = if exists(.hostname) { to_string!(.hostname) } else { "" }
         _mt = if exists(.mitre_tactic) { to_string!(.mitre_tactic) } else { "" }
         _mte = if exists(.mitre_technique) { to_string!(.mitre_technique) } else { "" }
+        _uname = if exists(.username) { to_string!(.username) } else if exists(.user) { to_string!(.user) } else { "" }
+        _etype = if exists(.event_type) { to_string!(.event_type) } else { "" }
+        _src_ip = if exists(.source_ip) { to_string!(.source_ip) } else if exists(.src_ip) { to_string!(.src_ip) } else { "" }
+        _host = if exists(.host) { to_string!(.host) } else { "" }
+        _status = if exists(.status) { to_string!(.status) } else { "" }
+        _auth_type = if exists(.auth_type) { to_string!(.auth_type) } else if exists(.authentication_type) { to_string!(.authentication_type) } else { "" }
+        _log_type = if exists(.log_type) { to_string!(.log_type) } else { "" }
+        _url_val = if exists(.url) { to_string!(.url) } else if exists(.request_uri) { to_string!(.request_uri) } else { "" }
+        _http_method_val = if exists(.http_method) { to_string!(.http_method) } else if exists(.method) { to_string!(.method) } else { "" }
         . = {
           "clif_event_type": "security",
           "timestamp": _ts,
@@ -609,6 +618,15 @@ transforms:
           "message_body": _msg_body,
           "source_type": _src_type,
           "original_log_level": .original_log_level,
+          "username": _uname,
+          "event_type": _etype,
+          "source_ip": _src_ip,
+          "host": _host,
+          "status": _status,
+          "auth_type": _auth_type,
+          "log_type": _log_type,
+          "url": _url_val,
+          "http_method": _http_method_val,
           "metadata": _metadata
         }
 
@@ -644,6 +662,7 @@ transforms:
         _net_cid = if exists(.container_id) { to_string!(.container_id) } else { "" }
         _net_pn = if exists(.pod_name) { to_string!(.pod_name) } else { "" }
         _net_ns = if exists(.namespace) { to_string!(.namespace) } else { "" }
+        _net_lt = if exists(.log_type) { to_string!(.log_type) } else { "" }
         . = {
           "clif_event_type": "network",
           "timestamp": _ts,
@@ -669,6 +688,7 @@ transforms:
           "message_body": _msg_body,
           "source_type": _src_type,
           "original_log_level": .original_log_level,
+          "log_type": _net_lt,
           "metadata": _metadata
         }
 
@@ -687,6 +707,22 @@ transforms:
           }
         }
 
+        # Preserve cloud (CloudTrail) fields before object rebuild
+        _eventName = if exists(.eventName) { to_string!(.eventName) } else { "" }
+        _eventSource = if exists(.eventSource) { to_string!(.eventSource) } else { "" }
+        _errorCode = if exists(.errorCode) { to_string!(.errorCode) } else { "" }
+        _readOnly = if exists(.readOnly) { to_string!(.readOnly) } else { "" }
+        _awsRegion = if exists(.awsRegion) { to_string!(.awsRegion) } else { "" }
+        _identityType = if exists(.userIdentity.type) { to_string!(.userIdentity.type) } else if exists(.identity_type) { to_string!(.identity_type) } else { "" }
+        _sourceIPAddress = if exists(.sourceIPAddress) { to_string!(.sourceIPAddress) } else { "" }
+        # Preserve SSH/syslog fields
+        _uname_raw = if exists(.username) { to_string!(.username) } else if exists(.user) { to_string!(.user) } else { "" }
+        _etype_raw = if exists(.event_type) { to_string!(.event_type) } else { "" }
+        _host_raw = if exists(.host) { to_string!(.host) } else { "" }
+        _src_ip_raw = if exists(.source_ip) { to_string!(.source_ip) } else if exists(.src_ip) { to_string!(.src_ip) } else { "" }
+        _status_raw = if exists(.status) { to_string!(.status) } else { "" }
+        _auth_type_raw = if exists(.auth_type) { to_string!(.auth_type) } else if exists(.authentication_type) { to_string!(.authentication_type) } else { "" }
+
         . = {
           "clif_event_type": "raw",
           "timestamp": _ts,
@@ -698,6 +734,19 @@ transforms:
           "message_body": _msg_body,
           "source_type": _src_type,
           "original_log_level": .original_log_level,
+          "eventName": _eventName,
+          "eventSource": _eventSource,
+          "errorCode": _errorCode,
+          "readOnly": _readOnly,
+          "awsRegion": _awsRegion,
+          "identity_type": _identityType,
+          "sourceIPAddress": _sourceIPAddress,
+          "username": _uname_raw,
+          "event_type": _etype_raw,
+          "host": _host_raw,
+          "source_ip": _src_ip_raw,
+          "status": _status_raw,
+          "auth_type": _auth_type_raw,
           "metadata": _metadata
         }
       }

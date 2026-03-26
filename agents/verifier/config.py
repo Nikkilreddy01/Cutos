@@ -44,8 +44,9 @@ TOPIC_INPUT: str = _env("TOPIC_INPUT", "hunter-results")
 TOPIC_OUTPUT: str = _env("TOPIC_OUTPUT", "verifier-results")
 TOPIC_DEAD_LETTER: str = _env("TOPIC_DEAD_LETTER", "dead-letter")
 KAFKA_AUTO_OFFSET_RESET: str = _env("KAFKA_AUTO_OFFSET_RESET", "earliest")
-KAFKA_MAX_POLL_RECORDS: int = _int("KAFKA_MAX_POLL_RECORDS", 50)
-VERIFIER_CONCURRENCY: int = _int("VERIFIER_CONCURRENCY", 8)
+KAFKA_MAX_POLL_RECORDS: int = _int("KAFKA_MAX_POLL_RECORDS", 200)
+VERIFIER_CONCURRENCY: int = _int("VERIFIER_CONCURRENCY", 20)
+DEDUP_WINDOW_SEC: int = _int("DEDUP_WINDOW_SEC", 30)
 
 # ---------------------------------------------------------------------------
 # ClickHouse  (clickhouse-connect uses HTTP port 8123)

@@ -381,7 +381,13 @@ async def explain_event(request: Request):
             {"error": "XAI service not ready"}, status_code=503,
         )
 
-    body = await request.json()
+    try:
+        raw_body = await request.body()
+        body = json.loads(raw_body)
+    except (json.JSONDecodeError, UnicodeDecodeError) as e:
+        return JSONResponse(
+            {"error": f"Invalid JSON in request body: {e}"}, status_code=400,
+        )
 
     # Build feature vector from request body
     vals = []
@@ -408,6 +414,41 @@ async def explain_event(request: Request):
 @app.get("/health")
 async def health():
     return {"status": "healthy", "ready": _ready}
+
+
+# ── Cluster Health (aggregated agent health for dashboard) ───────────────────
+
+import httpx  # noqa: E402 — late import, only used by cluster endpoint
+
+CLUSTER_AGENTS = [
+    {"name": "triage",   "url": "http://clif-triage-agent:8300/health"},
+    {"name": "hunter",   "url": "http://clif-hunter-agent:8400/health"},
+    {"name": "verifier", "url": "http://clif-verifier-agent:8500/health"},
+    {"name": "xai",      "url": "http://localhost:8200/health"},
+]
+
+
+@app.get("/cluster/health")
+async def cluster_health():
+    """Check health of all AI agents from within the Docker network."""
+    results = []
+    async with httpx.AsyncClient(timeout=3.0) as client:
+        for agent in CLUSTER_AGENTS:
+            try:
+                resp = await client.get(agent["url"])
+                data = resp.json()
+                results.append({
+                    "name": agent["name"],
+                    "status": "active" if data.get("status") in ("healthy", "ok") else data.get("status", "unknown"),
+                    "health": data,
+                })
+            except Exception:
+                results.append({
+                    "name": agent["name"],
+                    "status": "unreachable",
+                    "health": {},
+                })
+    return {"agents": results}
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────

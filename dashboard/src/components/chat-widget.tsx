@@ -134,9 +134,9 @@ export function ChatWidget() {
 
       {/* Chat panel */}
       {open && (
-        <div className="fixed bottom-6 right-6 z-50 flex w-[400px] flex-col rounded-2xl border border-border bg-card shadow-2xl overflow-hidden" style={{ height: 520 }}>
+        <div className="fixed bottom-6 right-6 z-50 flex w-[400px] flex-col rounded-2xl border border-border bg-white shadow-2xl overflow-hidden" style={{ height: 520 }}>
           {/* Header */}
-          <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-card">
+          <div className="flex items-center justify-between px-5 py-3 border-b border-border bg-white">
             <div className="flex items-center gap-3">
               <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10">
                 <Bot className="h-4 w-4 text-primary" />
@@ -210,7 +210,7 @@ export function ChatWidget() {
           </div>
 
           {/* Input */}
-          <div className="border-t border-border bg-card px-4 py-3">
+          <div className="border-t border-border bg-white px-4 py-3">
             <form onSubmit={handleSubmit} className="flex items-end gap-2">
               <textarea
                 ref={inputRef}

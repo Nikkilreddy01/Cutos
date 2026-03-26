@@ -103,49 +103,88 @@ export async function GET(request: Request) {
         ),
       ]);
 
-      return {
-        iocs:
+      // Return empty data when ClickHouse is unavailable
+      if ([mitreStats, topIOCs, recentAttacks, iocTable].every((r) => r.status === "rejected")) {
+        return {
+          iocs: [], patterns: [],
+          stats: { totalIOCs: 0, activeThreats: 0, mitreTechniques: 0, lastUpdated: new Date().toISOString() },
+          mitreStats: [], topIOCs: [], recentAttacks: [], iocTable: [],
+        };
+      }
+
+      const mitreArr =
+          mitreStats.status === "fulfilled"
+            ? mitreStats.value.data.map((r) => ({
+                technique: r.technique,
+                tactic: r.tactic,
+                count: Number(r.cnt),
+                maxSeverity: r.max_sev,
+              }))
+            : [];
+
+      const iocArr =
           iocTable.status === "fulfilled"
             ? iocTable.value.data.map((r) => ({
                 type: r.ioc_type,
                 value: r.indicator,
-                source: r.source_type || "security_events",
-                confidence: Math.min(100, Math.round(50 + r.max_sev * 12.5)),
+                source: r.source_type,
+                confidence: Math.min(100, Math.round((r.max_sev / 4) * 100)),
                 firstSeen: r.first_seen,
                 lastSeen: r.last_seen,
-                mitre: r.technique || r.tactic || "",
-                tags: [r.tactic, r.technique].filter(Boolean),
+                mitre: r.technique || "",
+                tags: [r.tactic, r.ioc_type].filter(Boolean),
                 matchedEvents: Number(r.cnt),
               }))
-            : [],
-        patterns:
-          mitreStats.status === "fulfilled"
-            ? mitreStats.value.data.map((r) => ({
-                name: r.technique,
-                description: `${r.tactic} technique observed across security events`,
-                mitre: r.technique,
-                iocCount: topIOCs.status === "fulfilled"
-                  ? topIOCs.value.data.filter((i) => Number(i.max_sev) >= r.max_sev).length
-                  : 0,
-                matchedEvents: Number(r.cnt),
-                severity: r.max_sev,
-              }))
-            : [],
+            : [];
+
+      const patternArr = mitreArr.map((m) => ({
+              name: m.technique,
+              description: `MITRE technique ${m.technique} under tactic ${m.tactic}`,
+              mitre: m.technique,
+              iocCount: iocArr.filter((i) => i.mitre === m.technique).length,
+              matchedEvents: m.count,
+              severity: m.maxSeverity,
+            }));
+
+      return {
+        iocs: iocArr,
+        patterns: patternArr,
         stats: {
-          totalIOCs: iocTable.status === "fulfilled" ? iocTable.value.data.length : 0,
-          activeThreats: mitreStats.status === "fulfilled" ? mitreStats.value.data.filter((r) => r.max_sev >= 3).length : 0,
-          mitreTechniques: mitreStats.status === "fulfilled" ? mitreStats.value.data.length : 0,
+          totalIOCs: iocArr.length,
+          activeThreats: mitreArr.filter((m) => m.maxSeverity >= 3).length,
+          mitreTechniques: mitreArr.length,
           lastUpdated: new Date().toISOString(),
         },
+        mitreStats: mitreArr,
+        topIOCs:
+          topIOCs.status === "fulfilled"
+            ? topIOCs.value.data.map((r) => ({
+                value: r.value,
+                type: r.type,
+                hits: Number(r.cnt),
+                maxSeverity: r.max_sev,
+              }))
+            : [],
+        recentAttacks:
+          recentAttacks.status === "fulfilled"
+            ? recentAttacks.value.data.map((r) => ({
+                hour: r.hour,
+                technique: r.technique,
+                count: Number(r.cnt),
+              }))
+            : [],
+        iocTable: iocArr,
       };
     });
 
     return NextResponse.json(data);
   } catch (err) {
     log.error("Threat intel fetch failed", { error: err instanceof Error ? err.message : "unknown", component: "api/threat-intel" });
-    return NextResponse.json(
-      { error: "Failed to fetch threat intel" },
-      { status: 500 }
-    );
+
+    return NextResponse.json({
+      iocs: [], patterns: [],
+      stats: { totalIOCs: 0, activeThreats: 0, mitreTechniques: 0, lastUpdated: new Date().toISOString() },
+      mitreStats: [], topIOCs: [], recentAttacks: [], iocTable: [],
+    }, { status: 500 });
   }
 }

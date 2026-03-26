@@ -55,8 +55,14 @@
                         {% if session.get('role') == 'admin' %}
                             <a href="/admin" class="text-yellow-300 hover:text-white text-sm px-3 py-1 rounded hover:bg-bank-800 transition">Admin</a>
                         {% endif %}
+                        <a href="/live-feed" class="text-red-300 hover:text-white text-sm px-3 py-1 rounded hover:bg-red-900/50 transition flex items-center gap-1">
+                            <span class="w-2 h-2 bg-red-500 rounded-full pulse-dot"></span>CLIF Feed
+                        </a>
                         <a href="/logout" class="text-red-300 hover:text-white text-sm px-3 py-1 rounded hover:bg-red-900/50 transition">Logout</a>
                     {% else %}
+                        <a href="/live-feed" class="text-red-300 hover:text-white text-sm px-3 py-1 rounded hover:bg-red-900/50 transition flex items-center gap-1">
+                            <span class="w-2 h-2 bg-red-500 rounded-full pulse-dot"></span>CLIF Feed
+                        </a>
                         <a href="/login" class="bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition">Sign In</a>
                     {% endif %}
                 </div>

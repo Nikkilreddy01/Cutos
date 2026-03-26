@@ -72,6 +72,8 @@ CH_DB = os.getenv("CLICKHOUSE_DB", "clif_logs")
 
 SYNC_INTERVAL = int(os.getenv("SYNC_INTERVAL_SEC", "30"))
 SYNC_BATCH_SIZE = int(os.getenv("SYNC_BATCH_SIZE", "1000"))
+INDEX_THRESHOLD = int(os.getenv("INDEX_THRESHOLD", "10000"))  # auto-index tables above this row count
+SEARCH_NPROBES = int(os.getenv("SEARCH_NPROBES", "20"))
 
 API_HOST = os.getenv("API_HOST", "0.0.0.0")
 API_PORT = int(os.getenv("API_PORT", "8100"))
@@ -166,6 +168,10 @@ ATTACK_EMBEDDING_SCHEMA = pa.schema([
 class EmbeddingEngine:
     """Thread-safe sentence-transformers wrapper with batched encoding."""
 
+    # Chunk size for releasing the lock between sync batches.
+    # Smaller = shorter lock holds = less search starvation.
+    _SYNC_CHUNK = 64
+
     def __init__(self, model_name: str = EMBEDDING_MODEL):
         log.info("Loading embedding model: %s", model_name)
         t0 = time.monotonic()
@@ -180,19 +186,35 @@ class EmbeddingEngine:
         return self.model.get_sentence_embedding_dimension()
 
     def encode(self, texts: list[str], batch_size: int = EMBEDDING_BATCH_SIZE) -> np.ndarray:
-        """Encode texts to float32 numpy array. Thread-safe."""
-        with self._lock:
-            return self.model.encode(
-                texts,
-                batch_size=batch_size,
-                show_progress_bar=False,
-                normalize_embeddings=True,
-                convert_to_numpy=True,
-            ).astype(np.float32)
+        """Encode texts to float32 numpy array. Thread-safe.
+        Releases the lock between small chunks so search queries can interleave."""
+        chunk_size = self._SYNC_CHUNK
+        chunks = []
+        for i in range(0, len(texts), chunk_size):
+            batch = texts[i : i + chunk_size]
+            with self._lock:
+                chunk = self.model.encode(
+                    batch,
+                    batch_size=batch_size,
+                    show_progress_bar=False,
+                    normalize_embeddings=True,
+                    convert_to_numpy=True,
+                ).astype(np.float32)
+            chunks.append(chunk)
+        if len(chunks) == 1:
+            return chunks[0]
+        return np.vstack(chunks)
 
     def encode_single(self, text: str) -> list[float]:
-        """Encode a single text, returns list[float]."""
-        vec = self.encode([text])
+        """Encode a single text for search queries — lock-free.
+        SentenceTransformer.encode() is safe for concurrent read-only inference
+        (stateless tokenizer + PyTorch CPU forward pass with no grad)."""
+        vec = self.model.encode(
+            [text],
+            show_progress_bar=False,
+            normalize_embeddings=True,
+            convert_to_numpy=True,
+        ).astype(np.float32)
         return vec[0].tolist()
 
 
@@ -232,6 +254,52 @@ class LanceDBManager:
         if "attack_embeddings" not in existing:
             self.db.create_table("attack_embeddings", schema=ATTACK_EMBEDDING_SCHEMA)
             log.info("Created table: attack_embeddings (confirmed attacks only)")
+
+        self._ensure_indexes()
+
+    def _ensure_indexes(self):
+        """Create IVF_PQ indexes on tables that exceed INDEX_THRESHOLD rows."""
+        for name in self.db.table_names():
+            try:
+                tbl = self.db.open_table(name)
+                row_count = tbl.count_rows()
+                if row_count < INDEX_THRESHOLD:
+                    continue
+                # Check if index already exists
+                indices = tbl.list_indices()
+                if indices:
+                    log.info("Table %s already has %d index(es), skipping", name, len(indices))
+                    continue
+                self._create_index_for_table(name, row_count)
+            except Exception as e:
+                log.warning("Index check failed for %s: %s", name, e)
+
+    def _create_index_for_table(self, table_name: str, row_count: int) -> dict:
+        """Create an IVF_PQ index on a table. Returns status dict."""
+        tbl = self.db.open_table(table_name)
+        # Scale partitions with data size: sqrt(N) clamped to [4, 512]
+        num_partitions = max(4, min(512, int(row_count ** 0.5)))
+        # sub_vectors must divide EMBEDDING_DIM evenly; 384/48=8 bytes per subvector
+        num_sub_vectors = 48 if EMBEDDING_DIM == 384 else max(1, EMBEDDING_DIM // 8)
+        log.info(
+            "Creating IVF_PQ index on %s (%d rows, %d partitions, %d sub-vectors)...",
+            table_name, row_count, num_partitions, num_sub_vectors,
+        )
+        t0 = time.monotonic()
+        tbl.create_index(
+            metric="cosine",
+            num_partitions=num_partitions,
+            num_sub_vectors=num_sub_vectors,
+        )
+        elapsed = time.monotonic() - t0
+        log.info("Index created on %s in %.1fs", table_name, elapsed)
+        return {
+            "table": table_name,
+            "rows": row_count,
+            "num_partitions": num_partitions,
+            "num_sub_vectors": num_sub_vectors,
+            "elapsed_sec": round(elapsed, 1),
+        }
 
     def ingest_logs(self, rows: list[dict]) -> int:
         """Embed and store log events. Returns count ingested."""
@@ -378,7 +446,7 @@ class LanceDBManager:
         query_vec = self.engine.encode_single(query)
 
         tbl = self.db.open_table(table_name)
-        search_builder = tbl.search(query_vec).limit(limit)
+        search_builder = tbl.search(query_vec).limit(limit).nprobes(SEARCH_NPROBES)
         if filter_sql:
             validated = self._validate_filter_sql(filter_sql)
             if validated:
@@ -908,8 +976,45 @@ async def list_tables():
     tables = {}
     for name in _manager.db.table_names():
         tbl = _manager.db.open_table(name)
-        tables[name] = {"rows": tbl.count_rows()}
+        indices = tbl.list_indices()
+        tables[name] = {"rows": tbl.count_rows(), "indexes": len(indices)}
     return {"tables": tables}
+
+
+@app.post("/reindex")
+async def reindex(table: str | None = Query(None, description="Table to reindex, or all if omitted")):
+    """Rebuild IVF_PQ indexes on large tables. Runs in background thread."""
+    if not _manager:
+        raise HTTPException(503, "Service not initialized")
+
+    loop = asyncio.get_event_loop()
+    valid_tables = set(_manager.db.table_names())
+
+    if table:
+        if table not in valid_tables:
+            raise HTTPException(400, f"Invalid table. Valid: {sorted(valid_tables)}")
+        tables_to_index = [table]
+    else:
+        tables_to_index = list(valid_tables)
+
+    results = []
+    for tname in tables_to_index:
+        try:
+            tbl = _manager.db.open_table(tname)
+            row_count = tbl.count_rows()
+            if row_count < 256:
+                results.append({"table": tname, "status": "skipped", "reason": f"too few rows ({row_count})"})
+                continue
+            result = await loop.run_in_executor(
+                _embedding_executor,
+                lambda t=tname, rc=row_count: _manager._create_index_for_table(t, rc),
+            )
+            result["status"] = "created"
+            results.append(result)
+        except Exception as e:
+            results.append({"table": tname, "status": "error", "error": str(e)})
+
+    return {"results": results}
 
 
 class TableSearchRequest(BaseModel):

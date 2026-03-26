@@ -129,11 +129,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.3'
-          memory: 512M
+          cpus: '1.0'
+          memory: 1G
         reservations:
-          cpus: '0.15'
-          memory: 256M
+          cpus: '0.25'
+          memory: 512M
 
   # =========================================================================
   # ClickHouse Node 1 (shard_01 / replica_01) — Primary writes
@@ -613,9 +613,9 @@ services:
       CH_USER: ${CLICKHOUSE_USER:-clif_admin}
       CH_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
       REDPANDA_ADMIN_URL: http://redpanda01:9644
-      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://10.52.166.71:9090}
-      LANCEDB_URL: ${LANCEDB_URL:-http://10.52.166.71:8100}
-      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://10.52.166.71:8200}
+      PROMETHEUS_URL: ${PROMETHEUS_URL:-http://10.29.111.71:9090}
+      LANCEDB_URL: ${LANCEDB_URL:-http://10.29.111.71:8100}
+      AI_SERVICE_URL: ${AI_SERVICE_URL:-http://10.29.111.71:8200}
     depends_on:
       clickhouse01:
         condition: service_healthy

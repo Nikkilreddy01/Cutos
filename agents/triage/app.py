@@ -1,27 +1,22 @@
 """
-CLIF Triage Agent v8 — Main Service
+CLIF Triage Agent v8.3 — Main Service
 ========================================
 High-throughput Kafka consumer that batches events, extracts 60 features
-in parallel, runs the 2-model ONNX ensemble, fuses scores with kill-chain
+in parallel, runs LightGBM ONNX inference, fuses scores with kill-chain
 and cross-host context, and publishes routing decisions.
 
 Architecture:
     Kafka (4 topics) → Batch Collector (2000 events)
       → Feature Extraction (ThreadPoolExecutor, 4 workers)
-      → Model Inference (batched ONNX: LGBM + AE)
+      → Model Inference (batched ONNX: LightGBM)
       → Score Fusion (vectorized numpy + kill-chain + cross-host)
       → Kafka Producer (triage-scores, anomaly-alerts, hunter-tasks)
       → Async SHAP (background thread, escalated only)
 
-v8 changes:
+v8.3 changes:
+  - LightGBM-only (autoencoder removed)
   - 60-feature vector (Shared Core 9, Network 15, Auth 8, DNS 8, Web 7, Email 7, Cloud 6)
-  - Stateless per-event features (no Drain3, no EWMA in feature vector)
-  - 2-model ensemble (LightGBM 0.85 + Autoencoder 0.15)
-  - LightGBM: 742 trees, F1=0.9447, AUC=0.9957, ONNX=4.32MB
-  - Autoencoder: 60→192→128→16→128→192→60, 77,004 params
-  - No AE feature masking (all features stateless)
-  - Parallel feature extraction (4 threads)
-  - Async SHAP (background thread)
+  - LightGBM: 742 trees, F1=0.9492, AUC=0.9957, ONNX=4.32MB
   - Kill-chain state machine per host
   - Cross-host correlation for campaign detection
   - EWMA entity rate tracking (score fusion only)
@@ -63,7 +58,7 @@ from feature_extractor import FeatureExtractor, FEATURE_NAMES, NUM_FEATURES
 from kill_chain import KillChainTracker
 from model_ensemble import ModelEnsemble
 from score_fusion import ScoreFusion
-from shap_explainer import AsyncSHAPWorker
+from shap_explainer import AsyncSHAPWorker, FeatureAttributor
 
 # ── Deterministic event_id ──────────────────────────────────────────────────
 
@@ -265,12 +260,14 @@ class TriageProcessor:
             thread_name_prefix="feat-worker",
         )
 
-        # ── Async SHAP ─────────────────────────────────────────────────
+        # ── SHAP (synchronous for escalated events) ──────────────────
+        self._shap_attributor: Optional[FeatureAttributor] = None
         self._shap_worker: Optional[AsyncSHAPWorker] = None
         self._shap_results: Dict[str, tuple] = {}  # event_id → (json, summary)
         self._shap_lock = threading.Lock()
 
         if config.SHAP_ENABLED:
+            self._shap_attributor = FeatureAttributor(self._ensemble._lgbm)
             self._shap_worker = AsyncSHAPWorker(
                 lgbm_model=self._ensemble._lgbm,
                 result_callback=self._shap_callback,
@@ -321,12 +318,12 @@ class TriageProcessor:
         try:
             feat = self._extractor.extract(synthetic_event, "raw-logs")
             X = self._extractor.batch_to_numpy([feat])
-            scores = self._ensemble.predict_batch(X)
+            log_types = [feat.get("_log_type", "syslog")]
+            scores = self._ensemble.predict_batch(X, log_types=log_types)
 
             logger.info(
-                "Self-test: lgbm=%.4f, ae=%.4f, combined=%.4f",
+                "Self-test: lgbm=%.4f, combined=%.4f",
                 float(scores["lgbm_scores"][0]),
-                float(scores["ae_scores"][0]),
                 float(scores["combined"][0]),
             )
 
@@ -404,9 +401,10 @@ class TriageProcessor:
         # ── Step 2: Batched model inference ────────────────────────────
         X = self._extractor.batch_to_numpy(valid_features)
         source_types = [f.get("_source_type", "unknown") for f in valid_features]
+        log_types = [f.get("_log_type", "syslog") for f in valid_features]
 
         try:
-            model_scores = self._ensemble.predict_batch(X, source_types)
+            model_scores = self._ensemble.predict_batch(X, source_types, log_types=log_types)
         except Exception as e:
             logger.error("Batch inference failed: %s", e)
             self._errors += len(valid_features)
@@ -484,13 +482,17 @@ class TriageProcessor:
                 event.get("description", "")))
             )[:4000]
 
-            # Async SHAP for escalated events
-            if (
-                result["label"] == "escalate"
-                and self._shap_worker is not None
-            ):
+            # Synchronous SHAP for escalated events — computed BEFORE Kafka produce
+            if result["label"] == "escalate" and self._shap_attributor is not None:
                 x_single = X[i:i+1].copy()
-                self._shap_worker.enqueue(result["event_id"], x_single)
+                try:
+                    shap_json, shap_summary = self._shap_attributor.explain(x_single)
+                    result["shap_top_features"] = shap_json
+                    result["shap_summary"] = shap_summary
+                except Exception as e:
+                    logger.warning("Sync SHAP failed for %s: %s", result.get("event_id"), e)
+                    result["shap_top_features"] = ""
+                    result["shap_summary"] = ""
 
         t_enrich = time.monotonic()
 
@@ -829,7 +831,7 @@ class TriageAgent:
             "trigger_score": final_score,
             "combined_score": final_score,
             "lgbm_score": result.get("lgbm_score", 0.0),
-            "ae_score": result.get("ae_score", 0.0),
+            "ae_score": 0.0,
             # ── Triage context for Hunter fusion vector ───────────────
             "asset_multiplier": 1.0,
             "ioc_match": int(result.get("has_known_ioc", 0)),
@@ -923,14 +925,14 @@ def ready():
 def main():
     global _processor_ref
 
-    logger.info("CLIF Triage Agent v8.0.0")
+    logger.info("CLIF Triage Agent v8.3.0")
     logger.info(
         "Config: batch=%d, workers=%d, port=%d",
         config.BATCH_SIZE, config.INFERENCE_WORKERS, config.HEALTH_PORT,
     )
     logger.info(
-        "Weights: lgbm=%.2f, ae=%.2f",
-        config.LGBM_WEIGHT, config.AUTOENCODER_WEIGHT,
+        "Weights: lgbm=%.2f",
+        config.LGBM_WEIGHT,
     )
     logger.info(
         "Thresholds: suspicious=%.2f, anomalous=%.2f",

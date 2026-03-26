@@ -1,14 +1,12 @@
 """
-CLIF Triage Agent v8 — Configuration
+CLIF Triage Agent v8.3 — Configuration
 ========================================
 All configuration via environment variables with production defaults.
 
-v8 changes:
+v8.3 changes:
+  - LightGBM-only (autoencoder removed, weight was already 0.0)
   - 60-feature vector (7 layers: Shared Core, Network, Auth, DNS, Web, Email, Cloud)
-  - 2-model ensemble (LightGBM 0.85 + Autoencoder 0.15)
-  - LightGBM: 742 trees, F1=0.9447, AUC=0.9957
-  - Autoencoder: 60→192→128→16→128→192→60, AUC=0.8052, 444.71x separation
-  - No masked AE indices (v8 removed all stateful EWMA features)
+  - LightGBM: 742 trees, F1=0.9492, AUC=0.9957
 """
 
 import os
@@ -39,26 +37,40 @@ CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "clif_admin")
 CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "clif_secure_password_change_me")
 CLICKHOUSE_DB = os.getenv("CLICKHOUSE_DB", "clif_logs")
 
-# ── Models (v8: 2-model ensemble) ──────────────────────────────────────────
+# ── Models (v8.3: LightGBM only) ───────────────────────────────────────────
 
 MODEL_DIR = os.getenv("MODEL_DIR", "/models")
 MODEL_LGBM_PATH = os.getenv("MODEL_LGBM_PATH", "/models/lgbm_v8.onnx")
-MODEL_AUTOENCODER_PATH = os.getenv("MODEL_AUTOENCODER_PATH", "/models/autoencoder_v8.onnx")
-MODEL_AE_CALIBRATION_PATH = os.getenv(
-    "MODEL_AE_CALIBRATION_PATH", "/models/ae_calibration_v8.json"
-)
 FEATURE_SCALER_PATH = os.getenv("FEATURE_SCALER_PATH", "/models/feature_scaler_v8.json")
 MANIFEST_PATH = os.getenv("MANIFEST_PATH", "/models/manifest_v8.json")
 
-# ── Score Weights (v8: 2-model) ─────────────────────────────────────────────
+# ── Per-Type Models (v8.1: 6 separate LightGBM models) ─────────────────────
+# When enabled, events are routed to a type-specific LGBM model instead of
+# Per-type models disabled in v8.2 — global model outperforms on both
+# accuracy (F1=0.9492 vs 0.9486) and latency (~10µs vs 10-140µs/event).
+# Config retained for potential future use.
 
-LGBM_WEIGHT = float(os.getenv("LGBM_WEIGHT", "0.85"))
-AUTOENCODER_WEIGHT = float(os.getenv("AUTOENCODER_WEIGHT", "0.15"))
-AE_SCORE_CAP = float(os.getenv("AE_SCORE_CAP", "0.50"))
+PER_TYPE_MODELS_ENABLED = os.getenv("PER_TYPE_MODELS_ENABLED", "false").lower() == "true"
+PER_TYPE_MANIFEST_PATH = os.getenv(
+    "PER_TYPE_MANIFEST_PATH", "/models/manifest_per_type.json"
+)
 
-# v8: No masked AE indices — all 60 features are directly computed,
-# no stateful EWMA features that diverge between training and inference.
-AE_MASKED_INDICES = ()
+# Log type → per-type model name mapping
+# Types not listed here fall back to the global lgbm_v8.onnx model.
+LOG_TYPE_TO_MODEL = {
+    "ids": "ids",
+    "firewall": "netflow",  # firewall is trained in netflow group
+    "netflow": "netflow",
+    "syslog": "auth",
+    "ad": "auth",
+    "dns": "dns",
+    "email": "email",
+    "windows": "windows",
+}
+
+# ── Score Weights (v8.3: LightGBM only) ─────────────────────────────────────
+
+LGBM_WEIGHT = float(os.getenv("LGBM_WEIGHT", "1.00"))
 
 # ── Thresholds (v8) ────────────────────────────────────────────────────────
 
@@ -68,10 +80,50 @@ DEFAULT_SUSPICIOUS_THRESHOLD = float(
 DEFAULT_ANOMALOUS_THRESHOLD = float(
     os.getenv("DEFAULT_ANOMALOUS_THRESHOLD", "0.90")
 )
-DISAGREEMENT_THRESHOLD = float(os.getenv("DISAGREEMENT_THRESHOLD", "0.40"))
-DISAGREEMENT_ESCALATION_FLOOR = float(
-    os.getenv("DISAGREEMENT_ESCALATION_FLOOR", "0.70")
-)
+
+# ── Per-Log-Type Thresholds ─────────────────────────────────────────────────
+# Override the global thresholds for specific log types.
+# Root cause analysis showed the global 0.40/0.90 is wrong for most types:
+#   - IDS/Netflow: 0.40 is optimal (strong LGBM separation)
+#   - Email: 0.40 catches too many FPs → raise suspicious to 0.75
+#   - SSH/Auth: attacks score 0.10–0.25 → lower suspicious to 0.20
+#   - Windows: attacks score 0.02–0.15 → lower suspicious to 0.15
+#   - CloudTrail: attacks score 0.08–0.25 → lower suspicious to 0.20
+#   - DNS: model inverted → handled by rules, lower to 0.20
+#   - Web: similar to email → raise suspicious to 0.60
+
+PER_TYPE_THRESHOLDS = {
+    # log_type: (suspicious_threshold, anomalous_threshold)
+    "ids":        (float(os.getenv("THRESHOLD_IDS_SUSPICIOUS", "0.40")),
+                   float(os.getenv("THRESHOLD_IDS_ANOMALOUS", "0.90"))),
+    "firewall":   (float(os.getenv("THRESHOLD_FIREWALL_SUSPICIOUS", "0.40")),
+                   float(os.getenv("THRESHOLD_FIREWALL_ANOMALOUS", "0.90"))),
+    "netflow":    (float(os.getenv("THRESHOLD_NETFLOW_SUSPICIOUS", "0.40")),
+                   float(os.getenv("THRESHOLD_NETFLOW_ANOMALOUS", "0.90"))),
+    "email":      (float(os.getenv("THRESHOLD_EMAIL_SUSPICIOUS", "0.75")),
+                   float(os.getenv("THRESHOLD_EMAIL_ANOMALOUS", "0.92"))),
+    "syslog":     (float(os.getenv("THRESHOLD_SYSLOG_SUSPICIOUS", "0.20")),
+                   float(os.getenv("THRESHOLD_SYSLOG_ANOMALOUS", "0.85"))),
+    "windows":    (float(os.getenv("THRESHOLD_WINDOWS_SUSPICIOUS", "0.15")),
+                   float(os.getenv("THRESHOLD_WINDOWS_ANOMALOUS", "0.80"))),
+    "ad":         (float(os.getenv("THRESHOLD_AD_SUSPICIOUS", "0.20")),
+                   float(os.getenv("THRESHOLD_AD_ANOMALOUS", "0.85"))),
+    "cloudtrail": (float(os.getenv("THRESHOLD_CT_SUSPICIOUS", "0.20")),
+                   float(os.getenv("THRESHOLD_CT_ANOMALOUS", "0.85"))),
+    "cloud":      (float(os.getenv("THRESHOLD_CT_SUSPICIOUS", "0.20")),
+                   float(os.getenv("THRESHOLD_CT_ANOMALOUS", "0.85"))),
+    "dns":        (float(os.getenv("THRESHOLD_DNS_SUSPICIOUS", "0.20")),
+                   float(os.getenv("THRESHOLD_DNS_ANOMALOUS", "0.85"))),
+    "web":        (float(os.getenv("THRESHOLD_WEB_SUSPICIOUS", "0.60")),
+                   float(os.getenv("THRESHOLD_WEB_ANOMALOUS", "0.90"))),
+}
+
+def get_thresholds(log_type: str) -> tuple:
+    """Return (suspicious, anomalous) thresholds for a given log type."""
+    return PER_TYPE_THRESHOLDS.get(
+        log_type,
+        (DEFAULT_SUSPICIOUS_THRESHOLD, DEFAULT_ANOMALOUS_THRESHOLD),
+    )
 
 # ── SSH Brute Force Rule ────────────────────────────────────────────────────
 # The LightGBM model was trained on SSH attacks that only targeted non-admin
@@ -112,6 +164,21 @@ DNS_EXFIL_MIN_SUBDOMAIN_DEPTH = float(os.getenv("DNS_EXFIL_MIN_SUBDOMAIN_DEPTH",
 DNS_EXFIL_MAX_BIGRAM_FREQ = float(os.getenv("DNS_EXFIL_MAX_BIGRAM_FREQ", "0.20"))
 DNS_EXFIL_SCORE_FLOOR = float(os.getenv("DNS_EXFIL_SCORE_FLOOR", "0.88"))
 
+# ── Email Spam/Phishing Rule ────────────────────────────────────────────────
+# With per-type email threshold at 0.75, the model alone handles high-
+# confidence spam.  This rule catches emails that show multiple phishing/
+# spam indicators (high URL count + urgency, ALL CAPS + financial keywords).
+
+EMAIL_SPAM_RULE_ENABLED = os.getenv("EMAIL_SPAM_RULE_ENABLED", "true").lower() == "true"
+EMAIL_SPAM_RULE_SCORE_FLOOR = float(os.getenv("EMAIL_SPAM_RULE_SCORE_FLOOR", "0.88"))
+
+# ── Web Attack Pattern Rule ─────────────────────────────────────────────────
+# Boosts web requests with clear SQLi, XSS, or directory traversal patterns.
+# Works alongside the per-type web threshold (0.60).
+
+WEB_ATTACK_RULE_ENABLED = os.getenv("WEB_ATTACK_RULE_ENABLED", "true").lower() == "true"
+WEB_ATTACK_RULE_SCORE_FLOOR = float(os.getenv("WEB_ATTACK_RULE_SCORE_FLOOR", "0.85"))
+
 # ── Lateral Movement Rule ───────────────────────────────────────────────────
 # Credential-based lateral movement: successful remote auth to many distinct
 # targets.  High threshold (10+ machines) avoids false positives on normal
@@ -122,6 +189,13 @@ LATERAL_MOVEMENT_RULE_ENABLED = os.getenv("LATERAL_MOVEMENT_RULE_ENABLED", "fals
 LATERAL_MOVEMENT_MIN_UNIQUE_TARGETS = float(os.getenv("LATERAL_MOVEMENT_MIN_UNIQUE_TARGETS", "1.04"))
 LATERAL_MOVEMENT_SCORE_FLOOR = float(os.getenv("LATERAL_MOVEMENT_SCORE_FLOOR", "0.85"))
 LATERAL_MOVEMENT_MIN_EVENT_FREQ = float(os.getenv("LATERAL_MOVEMENT_MIN_EVENT_FREQ", "1.30"))
+
+# ── Message Pattern Rule ────────────────────────────────────────────────────
+# Universal fallback: scans raw message text for attack indicators when
+# structured fields are absent and the LGBM model scores events low.
+# Three severity tiers: critical (0.92), high (0.88), medium (0.55).
+
+MESSAGE_PATTERN_RULE_ENABLED = os.getenv("MESSAGE_PATTERN_RULE_ENABLED", "true").lower() == "true"
 
 # ── Operational ─────────────────────────────────────────────────────────────
 

@@ -25,8 +25,10 @@ Verification flow per message:
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import json
 import logging
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -34,10 +36,12 @@ from typing import Any, AsyncGenerator, Dict
 
 import clickhouse_connect  # type: ignore
 import httpx
+import orjson  # type: ignore
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer  # type: ignore
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
+from ch_pool import CHPool
 from config import (
     CLICKHOUSE_DATABASE,
     CLICKHOUSE_HOST,
@@ -45,6 +49,7 @@ from config import (
     CLICKHOUSE_PORT,
     CLICKHOUSE_USER,
     CONSUMER_GROUP_ID,
+    DEDUP_WINDOW_SEC,
     EVIDENCE_LOOKBACK_HOURS,
     FP_SIMILARITY_THRESHOLD,
     IOC_LOOKBACK_HOURS,
@@ -91,6 +96,7 @@ _stats: Dict[str, Any] = {
     "messages_received": 0,
     "messages_processed": 0,
     "messages_skipped_negative": 0,
+    "messages_skipped_dedup": 0,
     "verdicts_true_positive": 0,
     "verdicts_false_positive": 0,
     "verdicts_inconclusive": 0,
@@ -98,9 +104,12 @@ _stats: Dict[str, Any] = {
     "started_at": None,
 }
 
+# Dedup cache: (alert_id) → last_verification_epoch
+_dedup_cache: Dict[str, float] = {}
+
 
 def _new_ch_client():
-    """Create a fresh ClickHouse client (each coroutine needs its own)."""
+    """Create a fresh ClickHouse client (fallback, prefer ch_pool)."""
     return clickhouse_connect.get_client(
         host=CLICKHOUSE_HOST,
         port=CLICKHOUSE_PORT,
@@ -155,7 +164,33 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await _wait_for_clickhouse()
     await _wait_for_lancedb()
 
-    # ClickHouse client (for health endpoint)
+    # Thread pool for blocking CH queries inside verification threads
+    executor = concurrent.futures.ThreadPoolExecutor(
+        max_workers=64, thread_name_prefix="verifier-ch"
+    )
+    _state["executor"] = executor
+
+    # Shared httpx client for LanceDB / external HTTP
+    http_client = httpx.AsyncClient(
+        timeout=httpx.Timeout(10.0, connect=5.0),
+        limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+    )
+    _state["http"] = http_client
+
+    # ClickHouse connection pool (thread-safe, sized for CONCURRENCY * 5)
+    pool_size = VERIFIER_CONCURRENCY * 5
+    ch_pool = CHPool(
+        host=CLICKHOUSE_HOST,
+        port=CLICKHOUSE_PORT,
+        username=CLICKHOUSE_USER,
+        password=CLICKHOUSE_PASSWORD,
+        database=CLICKHOUSE_DATABASE,
+        size=pool_size,
+    )
+    _state["ch_pool"] = ch_pool
+    log.info("CHPool initialised with %d connections", pool_size)
+
+    # ClickHouse client (for health endpoint only)
     _state["ch"] = _new_ch_client()
 
     # Kafka producer
@@ -189,7 +224,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     yield
 
     # Shutdown
-    log.info("Verifier Agent shutting down \u2026")
+    log.info("Verifier Agent shutting down …")
     try:
         await consumer.commit()
         log.info("Final offset commit succeeded")
@@ -197,6 +232,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         log.warning("Final offset commit failed: %s", e)
     await consumer.stop()
     await producer.stop()
+    executor.shutdown(wait=False)
+    await http_client.aclose()
+    ch_pool.close_all()
     log.info("Verifier Agent stopped.")
 
 
@@ -237,9 +275,28 @@ async def ready() -> JSONResponse:
 # Kafka consume loop
 # ---------------------------------------------------------------------------
 
+def _is_duplicate(alert_id: str) -> bool:
+    """Check if this alert_id was verified recently."""
+    if DEDUP_WINDOW_SEC <= 0:
+        return False
+    now = time.monotonic()
+    last = _dedup_cache.get(alert_id)
+    if last is not None and (now - last) < DEDUP_WINDOW_SEC:
+        return True
+    _dedup_cache[alert_id] = now
+    # Evict stale entries periodically
+    if len(_dedup_cache) > 50_000:
+        cutoff = now - DEDUP_WINDOW_SEC
+        stale = [k for k, v in _dedup_cache.items() if v < cutoff]
+        for k in stale:
+            del _dedup_cache[k]
+    return False
+
+
 async def _consume_loop() -> None:
     consumer: AIOKafkaConsumer = _state["consumer"]
     sem = asyncio.Semaphore(VERIFIER_CONCURRENCY)
+    pending: list = []
 
     async def _handle(msg) -> None:
         async with sem:
@@ -249,11 +306,18 @@ async def _consume_loop() -> None:
                 log.warning("HMAC verification failed for message offset=%s", msg.offset)
                 return
             try:
-                payload = json.loads(msg.value.decode("utf-8"))
-            except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+                payload = orjson.loads(msg.value)
+            except (orjson.JSONDecodeError, UnicodeDecodeError) as exc:
                 _stats["errors"] += 1
                 log.warning("Skipping malformed message offset=%s: %s", msg.offset, exc)
                 return
+
+            # Dedup check
+            alert_id = str(payload.get("alert_id", ""))
+            if alert_id and _is_duplicate(alert_id):
+                _stats["messages_skipped_dedup"] += 1
+                return
+
             try:
                 await _process_message(payload)
                 _stats["messages_processed"] += 1
@@ -264,7 +328,10 @@ async def _consume_loop() -> None:
     while True:
         try:
             async for msg in consumer:
-                asyncio.create_task(_handle(msg))
+                task = asyncio.create_task(_handle(msg))
+                pending.append(task)
+                # Reap finished tasks to avoid unbounded growth
+                pending[:] = [t for t in pending if not t.done()]
         except Exception as exc:  # noqa: BLE001
             _stats["errors"] += 1
             log.error("Consume loop error (restarting in 2s): %s", exc, exc_info=True)
@@ -301,23 +368,38 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     entity = hostname or source_ip or user_id
 
     # -------------------------------------------------------------------
-    # Parallel verification (async — each gets its own CH client)
+    # Borrow CH clients from pool (returned in finally block)
     # -------------------------------------------------------------------
-    evidence_result, ioc_result, timeline_result, fp_result = await asyncio.gather(
-        verify(
-            _new_ch_client(), payload, EVIDENCE_LOOKBACK_HOURS
-        ),
-        correlate(
-            _new_ch_client(), payload, IOC_LOOKBACK_HOURS
-        ),
-        build(
-            _new_ch_client(), payload, TIMELINE_WINDOW_HOURS
-        ),
-        analyze(
-            _new_ch_client(), payload, LANCEDB_URL,
-            LANCEDB_TIMEOUT_SEC, FP_SIMILARITY_THRESHOLD,
-        ),
-    )
+    pool: CHPool = _state["ch_pool"]
+    ch_evidence = pool.borrow()
+    ch_ioc = pool.borrow()
+    ch_timeline = pool.borrow()
+    ch_fp = pool.borrow()
+
+    try:
+        # -------------------------------------------------------------------
+        # Parallel verification (async — pooled CH clients)
+        # -------------------------------------------------------------------
+        evidence_result, ioc_result, timeline_result, fp_result = await asyncio.gather(
+            verify(
+                ch_evidence, payload, EVIDENCE_LOOKBACK_HOURS
+            ),
+            correlate(
+                ch_ioc, payload, IOC_LOOKBACK_HOURS
+            ),
+            build(
+                ch_timeline, payload, TIMELINE_WINDOW_HOURS
+            ),
+            analyze(
+                ch_fp, payload, LANCEDB_URL,
+                LANCEDB_TIMEOUT_SEC, FP_SIMILARITY_THRESHOLD,
+            ),
+        )
+    finally:
+        pool.release(ch_evidence)
+        pool.release(ch_ioc)
+        pool.release(ch_timeline)
+        pool.release(ch_fp)
 
     # -------------------------------------------------------------------
     # Verdict engine

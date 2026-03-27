@@ -83,10 +83,58 @@ CUSTOMERS = [
 # Track failed login attempts per IP
 _failed_logins = {}
 
+# Blocked users — set by Chrontinal SIEM dashboard (SOAR response)
+_blocked_users = {}  # { username: { reason, blocked_at, blocked_by, investigation_id } }
+
+# Blocked IPs — set by Chrontinal SIEM dashboard (SOAR response)
+_blocked_ips = {}  # { ip: { reason, blocked_at, blocked_by, investigation_id } }
+
 
 # =============================================================================
 # Per-request network telemetry — feeds KDD aggregation features
 # =============================================================================
+
+@app.before_request
+def _check_blocked():
+    """If the logged-in user is blocked, force logout them immediately."""
+    user = session.get("user")
+    if user and user in _blocked_users:
+        block_info = _blocked_users[user]
+        session.clear()
+        log_security(
+            "auth", 4,
+            f"Active session terminated: user '{user}' is blocked — {block_info.get('reason', '')}",
+            user_id=user, ip=request.remote_addr,
+            log_type="syslog", status="blocked", auth_type="soar", username=user,
+        )
+        flash("Your account has been suspended by the security team.", "danger")
+        return redirect(url_for("login"))
+
+
+@app.before_request
+def _check_blocked_ip():
+    """Block requests from IPs that have been flagged by SIEM SOAR actions."""
+    if request.path.startswith("/api/block-ip") or request.path.startswith("/api/unblock-ip") or request.path.startswith("/api/blocked-ip"):
+        return  # Allow SOAR API calls through
+    client_ip = request.headers.get("X-Forwarded-For", request.remote_addr)
+    if client_ip and "," in client_ip:
+        client_ip = client_ip.split(",")[0].strip()
+    if client_ip in _blocked_ips:
+        block_info = _blocked_ips[client_ip]
+        log_security(
+            "firewall", 5,
+            f"BLOCKED IP: request from {client_ip} denied — {block_info.get('reason', '')}",
+            ip=client_ip,
+            log_type="syslog", status="blocked", auth_type="soar",
+            mitre_tactic="command-and-control",
+            mitre_technique="T1071",
+        )
+        return jsonify({
+            "error": "Access Denied",
+            "message": f"Your IP address ({client_ip}) has been blocked by the security team.",
+            "blocked_at": block_info.get("blocked_at", ""),
+        }), 403
+
 
 @app.before_request
 def _start_timer():
@@ -280,6 +328,21 @@ def login():
 
         # Log network event for the connection
         log_network(ip, "10.0.1.50", 443, bytes_sent=len(password) + len(username), bytes_received=256, log_type="netflow")
+
+        # ── Check if user is blocked by SIEM ──
+        if username in _blocked_users:
+            block_info = _blocked_users[username]
+            log_security(
+                "auth", 4,
+                f"BLOCKED user '{username}' attempted login from ip={ip} — "
+                f"account suspended by SIEM. Reason: {block_info.get('reason', 'N/A')}",
+                user_id=username, ip=ip,
+                log_type="syslog", status="blocked", auth_type="password", username=username,
+                mitre_tactic="credential-access",
+                mitre_technique="T1110",
+            )
+            flash("Account suspended. Contact your administrator.", "danger")
+            return render_template("login.html", error=True, blocked=True)
 
         user = USERS_DB.get(username)
         if user and user["password"] == pw_hash:
@@ -731,6 +794,154 @@ def api_live_stats():
 @app.route("/health")
 def health():
     return jsonify({"status": "ok", "service": "securebank", "version": "2.0.0"})
+
+
+# =============================================================================
+# SOAR Response — Block/Unblock users from Chrontinal SIEM
+# =============================================================================
+
+@app.route("/api/block", methods=["POST"])
+def api_block_user():
+    """Block a user account — called by Chrontinal SIEM dashboard."""
+    data = request.get_json(force=True) if request.is_json else {}
+    username = data.get("username", "").strip()
+    reason = data.get("reason", "Blocked by SIEM investigation")
+    investigation_id = data.get("investigation_id", "")
+    blocked_by = data.get("blocked_by", "siem-analyst")
+
+    if not username:
+        return jsonify({"error": "username required"}), 400
+
+    _blocked_users[username] = {
+        "reason": reason,
+        "blocked_at": datetime.now(timezone.utc).isoformat(),
+        "blocked_by": blocked_by,
+        "investigation_id": investigation_id,
+    }
+
+    # Force-logout the user if they have an active session
+    # (Flask sessions are client-side, so we can't invalidate server-side,
+    #  but the before_request check will catch them on next request)
+
+    log_security(
+        "auth", 4,
+        f"USER BLOCKED: '{username}' account suspended by SIEM — "
+        f"reason: {reason} — investigation: {investigation_id}",
+        user_id=username, ip=request.remote_addr,
+        log_type="syslog", status="blocked", auth_type="soar",
+        username=username,
+        mitre_tactic="defense-evasion",
+        mitre_technique="T1531",
+    )
+
+    return jsonify({
+        "status": "blocked",
+        "username": username,
+        "reason": reason,
+        "blocked_at": _blocked_users[username]["blocked_at"],
+    })
+
+
+@app.route("/api/unblock", methods=["POST"])
+def api_unblock_user():
+    """Unblock a user account."""
+    data = request.get_json(force=True) if request.is_json else {}
+    username = data.get("username", "").strip()
+
+    if not username:
+        return jsonify({"error": "username required"}), 400
+
+    if username not in _blocked_users:
+        return jsonify({"status": "not_blocked", "username": username})
+
+    del _blocked_users[username]
+
+    log_security(
+        "auth", 2,
+        f"USER UNBLOCKED: '{username}' account re-enabled by SIEM analyst",
+        user_id=username, ip=request.remote_addr,
+        log_type="syslog", status="unblocked", auth_type="soar",
+        username=username,
+    )
+
+    return jsonify({"status": "unblocked", "username": username})
+
+
+@app.route("/api/blocked-users")
+def api_blocked_users():
+    """List all currently blocked users."""
+    return jsonify({"blocked": _blocked_users})
+
+
+# =============================================================================
+# SOAR Response — Block/Unblock IPs from Chrontinal SIEM
+# =============================================================================
+
+@app.route("/api/block-ip", methods=["POST"])
+def api_block_ip():
+    """Block an IP address — called by Chrontinal SIEM dashboard."""
+    data = request.get_json(force=True) if request.is_json else {}
+    ip = data.get("ip", "").strip()
+    reason = data.get("reason", "Blocked by SIEM investigation")
+    investigation_id = data.get("investigation_id", "")
+    blocked_by = data.get("blocked_by", "siem-analyst")
+
+    if not ip:
+        return jsonify({"error": "ip required"}), 400
+
+    _blocked_ips[ip] = {
+        "reason": reason,
+        "blocked_at": datetime.now(timezone.utc).isoformat(),
+        "blocked_by": blocked_by,
+        "investigation_id": investigation_id,
+    }
+
+    log_security(
+        "firewall", 5,
+        f"IP BLOCKED: {ip} blocked by SIEM — "
+        f"reason: {reason} — investigation: {investigation_id}",
+        ip=ip,
+        log_type="syslog", status="blocked", auth_type="soar",
+        mitre_tactic="command-and-control",
+        mitre_technique="T1071",
+    )
+
+    return jsonify({
+        "status": "blocked",
+        "ip": ip,
+        "reason": reason,
+        "blocked_at": _blocked_ips[ip]["blocked_at"],
+    })
+
+
+@app.route("/api/unblock-ip", methods=["POST"])
+def api_unblock_ip():
+    """Unblock an IP address."""
+    data = request.get_json(force=True) if request.is_json else {}
+    ip = data.get("ip", "").strip()
+
+    if not ip:
+        return jsonify({"error": "ip required"}), 400
+
+    if ip not in _blocked_ips:
+        return jsonify({"status": "not_blocked", "ip": ip})
+
+    del _blocked_ips[ip]
+
+    log_security(
+        "firewall", 3,
+        f"IP UNBLOCKED: {ip} re-enabled by SIEM analyst",
+        ip=ip,
+        log_type="syslog", status="unblocked", auth_type="soar",
+    )
+
+    return jsonify({"status": "unblocked", "ip": ip})
+
+
+@app.route("/api/blocked-ips")
+def api_blocked_ips():
+    """List all currently blocked IPs."""
+    return jsonify({"blocked": _blocked_ips})
 
 
 # =============================================================================

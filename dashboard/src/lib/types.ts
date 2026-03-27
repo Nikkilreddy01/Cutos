@@ -117,6 +117,7 @@ export interface InvestigationDetail {
     lgbm_score: number;
     eif_score: number;
     arf_score: number;
+    autoencoder_score: number;
     score_std_dev: number;
     agreement: number;
     ci_lower: number;

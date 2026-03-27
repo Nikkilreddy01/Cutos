@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-CLIF SecureBank — Multi-Stage Attack Simulator
-===============================================
+Chrontinal SecureBank — Multi-Stage Attack Simulator
+=====================================================
 Automates a realistic 7-phase cyber attack against the SecureBank
 demo app. Each phase maps to MITRE ATT&CK tactics and generates
-logs that the CLIF pipeline detects in real-time.
+logs that the Chrontinal pipeline detects in real-time.
 
 Usage:
     python attack.py                          # Full 7-phase attack
     python attack.py --phase 2                # Run specific phase only
-    python attack.py --target http://host:5000  # Custom target URL
+    python attack.py --target http://host/bank   # Custom target URL
     python attack.py --fast                   # No delays (speed run)
     python attack.py --interactive            # Pause between phases
 
@@ -35,8 +35,9 @@ import requests
 # Configuration
 # =============================================================================
 
-TARGET = "http://localhost:5000"
+TARGET = "http://chrontinal.com/bank"
 ATTACK_IP = "192.168.1.{}".format(random.randint(100, 250))
+ATTACK_HEADERS = {"X-Forwarded-For": ATTACK_IP}
 
 # Common brute-force password list
 PASSWORDS = [
@@ -203,7 +204,7 @@ C = Colors
 def banner():
     print(f"""
 {C.RED}{C.BOLD}╔══════════════════════════════════════════════════════════════╗
-║              CLIF SecureBank — Attack Simulator              ║
+║          Chrontinal SecureBank — Attack Simulator            ║
 ║              7-Phase Kill Chain Intrusion Demo               ║
 ╚══════════════════════════════════════════════════════════════╝{C.RESET}
 {C.DIM}Target: {TARGET}    Attacker IP: {ATTACK_IP}{C.RESET}
@@ -238,7 +239,7 @@ def phase_1_recon(target, fast=False):
     for path in RECON_PATHS:
         url = f"{target}{path}"
         try:
-            r = requests.get(url, timeout=3, allow_redirects=False)
+            r = requests.get(url, timeout=3, allow_redirects=False, headers=ATTACK_HEADERS)
             code = r.status_code
             marker = f"{C.GREEN}FOUND{C.RESET}" if code < 400 else f"{C.DIM}{code}{C.RESET}"
             status("  →", f"GET {path:30s} [{marker}]")
@@ -264,6 +265,7 @@ def phase_2_brute_force(target, fast=False):
     delay(1, fast)
 
     sess = requests.Session()
+    sess.headers.update(ATTACK_HEADERS)
     attempts = 0
     success = None
 
@@ -336,6 +338,7 @@ def phase_3_initial_access(target, creds, fast=False):
     delay(1, fast)
 
     sess = requests.Session()
+    sess.headers.update(ATTACK_HEADERS)
     r = sess.post(f"{target}/login", data={
         "username": username,
         "password": password,
@@ -560,7 +563,7 @@ def phase_7_exfiltration(target, sess, fast=False):
         delay(0.1, fast)
 
     print()
-    status("📦", f"{C.RED}Exfiltration complete — all activities logged and sent to CLIF{C.RESET}")
+    status("📦", f"{C.RED}Exfiltration complete — all activities logged and sent to Chrontinal{C.RESET}")
 
 
 # =============================================================================
@@ -591,8 +594,9 @@ def summary(recon_count, brute_attempts, creds):
     TA0007 Discovery          T1083 Path Traversal
     TA0010 Exfiltration       T1041 Data Transfer
 
-  {C.CYAN}{C.BOLD}>>> Now switch to the CLIF SOC Dashboard (localhost:3001)
-  >>> or the Live Feed (localhost:5000/live-feed)
+  {C.CYAN}{C.BOLD}>>> Now switch to the Chrontinal SOC Dashboard (http://chrontinal.com)
+  >>> or the Live Feed (http://chrontinal.com/live-feed)
+  >>> or the SecureBank Live Feed (http://chrontinal.com/bank/live-feed)
   >>> to see how the pipeline detected every phase! <<<{C.RESET}
 """)
 
@@ -602,8 +606,8 @@ def summary(recon_count, brute_attempts, creds):
 # =============================================================================
 
 def main():
-    parser = argparse.ArgumentParser(description="CLIF SecureBank Attack Simulator")
-    parser.add_argument("--target", default="http://localhost:5000", help="Target URL")
+    parser = argparse.ArgumentParser(description="Chrontinal SecureBank Attack Simulator")
+    parser.add_argument("--target", default="http://chrontinal.com/bank", help="Target URL")
     parser.add_argument("--phase", type=int, choices=[1,2,3,4,5,6,7], help="Run specific phase only")
     parser.add_argument("--fast", action="store_true", help="No delays between actions")
     parser.add_argument("--interactive", action="store_true", help="Pause between phases")

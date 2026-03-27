@@ -32,6 +32,7 @@ import type { Investigation } from "@/lib/types";
 const STATUS_VARIANTS: Record<string, "default" | "success" | "warning" | "destructive" | "info" | "cyan" | "purple"> = {
   open: "warning",
   "in-progress": "cyan",
+  "in progress": "cyan",
   closed: "success",
   escalated: "destructive",
 };
@@ -85,9 +86,9 @@ export default function InvestigationsPage() {
     <div className="space-y-4">
       {/* Summary Stats Bar */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-        <div className="rounded-lg border border-border bg-card/50 p-3 text-center">
+        <div className="rounded-lg border border-blue-500/20 bg-white dark:bg-white/10 p-3 text-center">
           <p className="text-2xs font-medium text-muted-foreground uppercase tracking-wider">Total Cases</p>
-          <p className="text-xl font-bold text-foreground">{investigations.length}</p>
+          <p className="text-xl font-bold text-blue-600 dark:text-blue-400">{investigations.length}</p>
         </div>
         <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-center">
           <p className="text-2xs font-medium text-muted-foreground uppercase tracking-wider">Critical</p>
@@ -97,13 +98,13 @@ export default function InvestigationsPage() {
           <p className="text-2xs font-medium text-muted-foreground uppercase tracking-wider">Open</p>
           <p className="text-xl font-bold text-amber-400">{openCount}</p>
         </div>
-        <div className="rounded-lg border border-cyan-500/20 bg-cyan-500/5 p-3 text-center">
+        <div className="rounded-lg border border-cyan-500/20 bg-white dark:bg-white/10 p-3 text-center">
           <p className="text-2xs font-medium text-muted-foreground uppercase tracking-wider">In Progress</p>
-          <p className="text-xl font-bold text-primary">{inProgressCount}</p>
+          <p className="text-xl font-bold text-cyan-500">{inProgressCount}</p>
         </div>
-        <div className="rounded-lg border border-border bg-card/50 p-3 text-center">
+        <div className="rounded-lg border border-emerald-500/20 bg-white dark:bg-white/10 p-3 text-center">
           <p className="text-2xs font-medium text-muted-foreground uppercase tracking-wider">Total Events</p>
-          <p className="text-xl font-bold text-foreground">{formatNumber(totalEvents)}</p>
+          <p className="text-xl font-bold text-emerald-500">{formatNumber(totalEvents)}</p>
         </div>
       </div>
 

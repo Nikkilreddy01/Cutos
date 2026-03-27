@@ -8,7 +8,7 @@ import {
   Activity, CheckCircle2, XCircle, AlertTriangle, ChevronDown, ChevronRight,
   FileText, Target, Crosshair, Cpu, Database, Hash, Zap, BarChart3, Lock,
   Eye, Layers, GitBranch, Copy, Check, Download, ShieldQuestion, Fingerprint,
-  Loader2, ZoomIn,
+  Loader2, ZoomIn, Ban, ShieldOff,
 } from "lucide-react";
 import {
   useState, useCallback, useMemo, useRef, useEffect,
@@ -489,7 +489,7 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
     const hr = "=".repeat(80);
     const sr = "-".repeat(80);
     lines.push(hr);
-    lines.push("  CLIF SIEM - INVESTIGATION REPORT");
+    lines.push("  Chrontinal SIEM - INVESTIGATION REPORT");
     lines.push(`  Generated: ${new Date().toISOString()}`);
     lines.push(hr);
     lines.push("");
@@ -527,8 +527,7 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
       lines.push(""); lines.push(sr); lines.push("  TRIAGE AGENT SCORING"); lines.push(sr);
       lines.push(`Combined Score  : ${tri.combined_score}`);
       lines.push(`LightGBM Score  : ${tri.lgbm_score}`);
-      lines.push(`EIF Score       : ${tri.eif_score}`);
-      lines.push(`ARF Score       : ${tri.arf_score}`);
+      lines.push(`Auto Encoder    : ${tri.autoencoder_score ?? 0}`);
       lines.push(`Adjusted Score  : ${tri.adjusted_score}`);
       lines.push(`Action          : ${tri.action}`);
       lines.push(`Agreement       : ${tri.agreement}`);
@@ -594,7 +593,7 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `CLIF_Report_${inv.investigation_id.slice(0, 8)}_${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `Chrontinal_Report_${inv.investigation_id.slice(0, 8)}_${new Date().toISOString().slice(0, 10)}.txt`;
     a.click();
     URL.revokeObjectURL(url);
     setGenerating(false);
@@ -605,6 +604,127 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
       className="flex items-center gap-2 rounded-lg bg-gray-800 dark:bg-gray-200 hover:bg-gray-700 dark:hover:bg-gray-300 px-4 py-2 text-sm font-semibold text-white dark:text-gray-900 transition-colors shadow-sm disabled:opacity-50">
       {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
       Download Report
+    </button>
+  );
+}
+
+/* ================================================================ */
+/*  Block IP Button (SOAR Response)                                 */
+/* ================================================================ */
+
+function BlockIPButton({ ip, investigationId }: { ip: string; investigationId: string }) {
+  const [state, setState] = useState<"idle" | "confirming" | "blocking" | "blocked" | "unblocking" | "error">("idle");
+  const [error, setError] = useState("");
+
+  const doBlock = useCallback(async () => {
+    setState("blocking");
+    setError("");
+    try {
+      const resp = await fetch("/api/block-ip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ip,
+          reason: `Blocked from investigation ${investigationId}`,
+          investigation_id: investigationId,
+          action: "block",
+        }),
+      });
+      const data = await resp.json();
+      if (resp.ok && data.status === "blocked") {
+        setState("blocked");
+      } else {
+        setError(data.error || "Block failed");
+        setState("error");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Network error");
+      setState("error");
+    }
+  }, [ip, investigationId]);
+
+  const doUnblock = useCallback(async () => {
+    setState("unblocking");
+    setError("");
+    try {
+      const resp = await fetch("/api/block-ip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ip, action: "unblock" }),
+      });
+      const data = await resp.json();
+      if (resp.ok && (data.status === "unblocked" || data.status === "not_blocked")) {
+        setState("idle");
+      } else {
+        setError(data.error || "Unblock failed");
+        setState("error");
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Network error");
+      setState("error");
+    }
+  }, [ip]);
+
+  if (!ip || ip === "0.0.0.0") return null;
+
+  if (state === "blocked") {
+    return (
+      <div className="flex flex-col items-center gap-1">
+        <div className="flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white shadow-sm">
+          <Ban className="h-4 w-4" /> IP Blocked
+        </div>
+        <button onClick={doUnblock}
+          className="text-[10px] text-gray-400 hover:text-blue-500 underline transition-colors">
+          Unblock
+        </button>
+      </div>
+    );
+  }
+
+  if (state === "confirming") {
+    return (
+      <div className="flex flex-col items-center gap-1.5">
+        <span className="text-[11px] font-semibold text-red-600">Block IP {ip}?</span>
+        <div className="flex items-center gap-2">
+          <button onClick={doBlock}
+            className="flex items-center gap-1.5 rounded-lg bg-red-600 hover:bg-red-700 px-3 py-1.5 text-xs font-semibold text-white transition-colors shadow-sm">
+            <Ban className="h-3.5 w-3.5" /> Confirm
+          </button>
+          <button onClick={() => setState("idle")}
+            className="rounded-lg bg-gray-200 hover:bg-gray-300 px-3 py-1.5 text-xs font-semibold text-gray-700 transition-colors">
+            Cancel
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (state === "blocking" || state === "unblocking") {
+    return (
+      <button disabled
+        className="flex items-center gap-2 rounded-lg bg-red-500 px-4 py-2 text-sm font-semibold text-white shadow-sm opacity-70">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        {state === "blocking" ? "Blocking..." : "Unblocking..."}
+      </button>
+    );
+  }
+
+  if (state === "error") {
+    return (
+      <div className="flex flex-col items-center gap-1">
+        <button onClick={() => setState("confirming")}
+          className="flex items-center gap-2 rounded-lg bg-red-600 hover:bg-red-700 px-4 py-2 text-sm font-semibold text-white transition-colors shadow-sm">
+          <Ban className="h-4 w-4" /> Retry Block
+        </button>
+        <span className="text-[10px] text-red-500">{error}</span>
+      </div>
+    );
+  }
+
+  return (
+    <button onClick={() => setState("confirming")}
+      className="flex items-center gap-2 rounded-lg bg-red-600 hover:bg-red-700 px-4 py-2 text-sm font-semibold text-white transition-colors shadow-sm">
+      <Ban className="h-4 w-4" /> Block IP
     </button>
   );
 }
@@ -751,6 +871,7 @@ export default function InvestigationDetailPage() {
               <Ring score={inv.trigger_score} label="Trigger" size={72} />
               <Ring score={inv.confidence} label="Confidence" size={72} />
               <ReportGenerator data={effectiveData} />
+              <BlockIPButton ip={inv.source_ip} investigationId={inv.investigation_id} />
             </div>
           </div>
         </div>
@@ -814,7 +935,7 @@ export default function InvestigationDetailPage() {
                     <span className="text-xs text-gray-500">adjusted</span>
                   </div>
                   <div className="text-xs text-gray-600">
-                    LGB: {fmtS(tri.lgbm_score,3)} &middot; EIF: {fmtS(tri.eif_score,3)} &middot; ARF: {fmtS(tri.arf_score,3)}
+                    LGB: {fmtS(tri.lgbm_score,3)} &middot; Auto Encoder: {fmtS(tri.autoencoder_score,3)}
                   </div>
                   <div className={`text-xs font-bold uppercase ${tri.action === "escalate" ? "text-red-600" : tri.action === "investigate" ? "text-orange-600" : "text-green-600"}`}>
                     Action: {tri.action}
@@ -949,16 +1070,14 @@ export default function InvestigationDetailPage() {
                   <div className="flex flex-wrap gap-3 justify-center py-1">
                     <Ring score={tri.combined_score} label="Combined" size={56} />
                     <Ring score={tri.lgbm_score} label="LightGBM" size={56} />
-                    <Ring score={tri.eif_score} label="EIF" size={56} />
-                    <Ring score={tri.arf_score} label="ARF" size={56} />
+                    <Ring score={tri.autoencoder_score ?? 0} label="Auto Encoder" size={56} />
                     <Ring score={tri.adjusted_score} label="Adjusted" size={56} />
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Model Scores</h4>
                       <Bar value={tri.lgbm_score} label="LightGBM" color="bg-blue-500" />
-                      <Bar value={tri.eif_score} label="Extended Isolation Forest" color="bg-teal-500" />
-                      <Bar value={tri.arf_score} label="Autoregressive Forest" color="bg-indigo-500" />
+                      <Bar value={tri.autoencoder_score ?? 0} label="Auto Encoder" color="bg-teal-500" />
                       <Bar value={tri.combined_score} label="Combined (ensemble)" color="bg-cyan-500" />
                       <Bar value={tri.adjusted_score} label="Adjusted (final)" color="bg-amber-500" />
                     </div>
@@ -1150,8 +1269,7 @@ export default function InvestigationDetailPage() {
                   <>
                     <Bar value={tri.combined_score} label="Combined Score" color="bg-amber-500" />
                     <Bar value={tri.lgbm_score} label="LightGBM" color="bg-blue-500" />
-                    <Bar value={tri.eif_score} label="Extended Isolation Forest" color="bg-teal-500" />
-                    <Bar value={tri.arf_score} label="Autoregressive Forest" color="bg-indigo-500" />
+                    <Bar value={tri.autoencoder_score ?? 0} label="Auto Encoder" color="bg-teal-500" />
                     <Bar value={tri.adjusted_score} label="Adjusted (final)" color="bg-cyan-500" />
                   </>
                 ) : (

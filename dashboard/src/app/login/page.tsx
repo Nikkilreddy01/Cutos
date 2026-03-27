@@ -89,7 +89,7 @@ export default function LoginPage() {
               letterSpacing: "-0.02em",
             }}
           >
-            CLIF NEXUS
+            Chrontinal NEXUS
           </h1>
           <p
             style={{

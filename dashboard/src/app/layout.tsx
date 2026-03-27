@@ -11,7 +11,7 @@ import { cookies } from "next/headers";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 export const metadata: Metadata = {
-  title: "CLIF NEXUS — Security Operations",
+  title: "Chrontinal NEXUS — Security Operations",
   description: "Enterprise AI-powered Security Operations Center",
 };
 

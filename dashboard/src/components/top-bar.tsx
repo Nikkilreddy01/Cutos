@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/tooltip";
 
 const PAGE_TITLES: Record<string, string> = {
-  "/dashboard": "CLIF Dashboard",
+  "/dashboard": "Chrontinal Dashboard",
   "/live-feed": "Live Event Feed",
   "/alerts": "Alert Management",
   "/investigations": "Investigations",
@@ -30,7 +30,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/threat-intel": "Threat Intelligence",
   "/ai-agents": "AI Systems",
   "/explainability": "Explainability & XAI",
-  "/chat": "CLIF AI Chat",
+  "/chat": "Chrontinal AI Chat",
   "/evidence": "Chain of Custody",
   "/reports": "Reports",
   "/system": "System Health",
@@ -53,7 +53,7 @@ export function TopBar() {
   const pageTitle =
     Object.entries(PAGE_TITLES).find(([path]) =>
       pathname.startsWith(path)
-    )?.[1] ?? "CLIF NEXUS";
+    )?.[1] ?? "Chrontinal NEXUS";
 
   return (
     <TooltipProvider delayDuration={0}>

@@ -111,7 +111,7 @@ export default function EvidencePage() {
 
   const doExport = () => {
     const lines = [
-      "CLIF \u2014 Chain of Custody Audit Log",
+      "Chrontinal \u2014 Chain of Custody Audit Log",
       "Exported: " + new Date().toISOString(),
       "",
       "=== SUMMARY ===",
@@ -131,7 +131,7 @@ export default function EvidencePage() {
     ];
     const blob = new Blob([lines.join("\n")], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = "clif_audit_log_" + new Date().toISOString().slice(0, 10) + ".txt"; a.click(); URL.revokeObjectURL(url);
+    const a = document.createElement("a"); a.href = url; a.download = "chrontinal_audit_log_" + new Date().toISOString().slice(0, 10) + ".txt"; a.click(); URL.revokeObjectURL(url);
   };
 
   return (

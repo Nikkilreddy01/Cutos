@@ -113,7 +113,7 @@ export function Sidebar() {
               <div className="flex items-center gap-2">
                 <Crosshair className="h-5 w-5 text-primary" />
                 <span className="text-sm font-bold tracking-wider text-foreground">
-                  CLIF<span className="text-primary"> NEXUS</span>
+                  Chrontinal<span className="text-primary"> NEXUS</span>
                 </span>
               </div>
             ) : (

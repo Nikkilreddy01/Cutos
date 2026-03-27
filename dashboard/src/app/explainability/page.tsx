@@ -336,12 +336,12 @@ export default function ExplainabilityPage() {
                   <div className="flex items-center gap-3">
                     <span className={cn(
                       "px-3 py-1.5 text-[10px] font-black uppercase rounded-lg",
-                      explanation.score > 0.75 ? "bg-red-50 text-red-600" : explanation.score > 0.4 ? "bg-amber-50 text-amber-600" : "bg-emerald-50 text-emerald-600"
+                      (explanation.score ?? 0) > 0.75 ? "bg-red-50 text-red-600" : (explanation.score ?? 0) > 0.4 ? "bg-amber-50 text-amber-600" : "bg-emerald-50 text-emerald-600"
                     )}>
-                      {explanation.label}
+                      {explanation.label || "Unknown"}
                     </span>
                     <span className="text-lg font-mono font-extrabold text-foreground">
-                      Score: {explanation.score.toFixed(2)}
+                      Score: {(explanation.score ?? 0).toFixed(2)}
                     </span>
                   </div>
                   <span className="px-3 py-1 bg-muted/50 text-muted-foreground text-[9px] font-black rounded uppercase flex items-center gap-1">
@@ -349,7 +349,7 @@ export default function ExplainabilityPage() {
                   </span>
                 </div>
                 <div className="space-y-2">
-                  {explanation.shap.map((s) => {
+                  {(explanation.shap || []).map((s) => {
                     const pct = (Math.abs(s.value) / 0.4) * 100;
                     return (
                       <div key={s.feature} className="flex items-center gap-3">

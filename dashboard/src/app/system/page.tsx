@@ -199,7 +199,7 @@ export default function SystemPage() {
               <h1 className="text-4xl lg:text-5xl font-extrabold text-foreground tracking-tight leading-[1.1]">
                 System <span className="text-primary inline-block">Health</span>
               </h1>
-              <p className="text-sm text-muted-foreground max-w-xl">Infrastructure status, resource utilization, and data pipeline health across the CLIF platform.</p>
+              <p className="text-sm text-muted-foreground max-w-xl">Infrastructure status, resource utilization, and data pipeline health across the Chrontinal platform.</p>
             </div>
             <div className="flex items-center gap-4 shrink-0">
               <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -412,7 +412,7 @@ export default function SystemPage() {
                 </div>
                 <div>
                   <h3 className="text-2xl font-extrabold text-foreground">Service Status</h3>
-                  <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">All CLIF platform services</p>
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">All Chrontinal platform services</p>
                 </div>
               </div>
               <div className="flex items-center gap-4 text-[10px] font-bold">

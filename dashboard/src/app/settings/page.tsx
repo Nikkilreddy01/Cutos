@@ -116,7 +116,7 @@ export default function SettingsPage() {
 
   const [settings, setSettings] = useState<SettingsState>({
     general: {
-      orgName: "CLIF Security Operations",
+      orgName: "Chrontinal Security Operations",
       timezone: "UTC",
       language: "en-US",
       dateFormat: "YYYY-MM-DD HH:mm:ss",
@@ -208,7 +208,7 @@ export default function SettingsPage() {
             Settings
           </h2>
           <p className="text-sm text-muted-foreground">
-            Configure CLIF platform preferences and security policies
+            Configure Chrontinal platform preferences and security policies
           </p>
         </div>
         <div className="flex items-center gap-2">

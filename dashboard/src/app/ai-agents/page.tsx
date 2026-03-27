@@ -65,15 +65,13 @@ export default function AIAgentsPage() {
   }));
   const mMetrics = data?.modelMetrics || { recall: 0, precision: 0 };
 
-  const MODELS = agents
-    .filter((a) => a.status === "active" || a.status === "unhealthy")
-    .map((a, i) => ({
+  const MODELS = agents.map((a, i) => ({
       rank: `#${i + 1}`,
       model: a.name.charAt(0).toUpperCase() + a.name.slice(1),
-      recall: a.name === "triage" ? mMetrics.recall : a.name === "verifier" ? mMetrics.precision : a.name === "hunter" ? mMetrics.recall : 0,
-      precision: a.name === "triage" ? mMetrics.precision : a.name === "verifier" ? mMetrics.precision : a.name === "hunter" ? mMetrics.recall : 0,
-      status: a.status === "active" ? "ACTIVE" : "OFFLINE",
-      statusCls: a.status === "active" ? "text-emerald-600 bg-emerald-50" : "text-red-600 bg-red-50",
+      recall: a.name === "triage" ? mMetrics.recall : a.name === "verifier" ? mMetrics.precision : a.name === "hunter" ? mMetrics.recall : mMetrics.recall,
+      precision: a.name === "triage" ? mMetrics.precision : a.name === "verifier" ? mMetrics.precision : a.name === "hunter" ? mMetrics.recall : mMetrics.precision,
+      status: a.status === "active" || a.status === "healthy" ? "ACTIVE" : "OFFLINE",
+      statusCls: a.status === "active" || a.status === "healthy" ? "text-emerald-600 bg-emerald-50" : "text-red-600 bg-red-50",
     }));
 
   const ACTIVITY_LOG = (() => {
@@ -204,97 +202,46 @@ export default function AIAgentsPage() {
             </div>
           </section>
 
-          {/* Score Fusion Engine */}
+          {/* Model Statistics */}
           <section className="px-10 py-12 bg-white border-t border-border">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-stretch">
-              <div>
-                <p className="text-[10px] font-black uppercase tracking-widest text-muted-foreground mb-4">Model Voting Stack</p>
-                <div className="min-h-[320px] bg-muted/20 rounded-2xl p-4 border border-border">
-                  <div className="flex h-full flex-col">
-                    <div className="h-[230px]">
-                      {MODEL_VOTING.length > 0 ? (
-                        <ResponsiveContainer width="100%" height="100%">
-                          <PieChart>
-                            <Pie
-                              data={MODEL_VOTING}
-                              dataKey="weight"
-                              nameKey="name"
-                              cx="50%"
-                              cy="50%"
-                              innerRadius="40%"
-                              outerRadius="72%"
-                              paddingAngle={2}
-                            >
-                              {MODEL_VOTING.map((entry) => (
-                                <Cell key={entry.name} fill={entry.color} />
-                              ))}
-                            </Pie>
-                            <RechartsTooltip
-                              formatter={(value) => `${value ?? 0}%`}
-                              contentStyle={{ borderRadius: "12px", border: "1px solid hsl(var(--border))", fontSize: 12 }}
-                            />
-                          </PieChart>
-                        </ResponsiveContainer>
-                      ) : (
-                        <div className="flex h-full items-center justify-center text-sm text-muted-foreground">No model data</div>
-                      )}
-                    </div>
-                    <div className="mt-2 grid grid-cols-1 gap-2 px-2 pb-2">
-                      {MODEL_VOTING.map((m) => (
-                        <div key={m.name} className="flex items-center justify-between rounded-lg border border-border bg-white px-3 py-2">
-                          <div className="flex items-center gap-2">
-                            <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: m.color }} />
-                            <span className="text-[11px] font-bold text-foreground">{m.name}</span>
-                          </div>
-                          <span className="text-xs font-mono font-extrabold text-muted-foreground">{m.weight}%</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
+            <div className="flex items-center gap-4 mb-6">
+              <div className="p-3 bg-blue-50 text-blue-600 rounded-2xl">
+                <BarChart3 className="w-5 h-5" />
               </div>
-              <div>
-                <p className="text-xs font-black uppercase tracking-widest text-muted-foreground mb-4">Model Leaderboard</p>
-                <div className="min-h-[320px] bg-white rounded-2xl border border-border shadow-sm p-4">
-                  <div className="mb-3 flex items-center justify-end gap-4 text-[10px] font-black uppercase tracking-wider text-muted-foreground">
-                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />Recall</span>
-                    <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-blue-500" />Precision</span>
+              <h3 className="text-2xl font-extrabold text-foreground">Model Statistics</h3>
+            </div>
+            <div className="grid gap-6 grid-cols-1 sm:grid-cols-2">
+              {MODELS.map((m) => (
+                <div key={m.rank} className="rounded-2xl border border-border bg-muted/10 p-6">
+                  <div className="mb-3 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="font-mono text-xs font-black text-primary">{m.rank}</p>
+                      <p className="truncate text-sm font-bold text-foreground">{m.model}</p>
+                    </div>
+                    <span className={cn("rounded-full px-2.5 py-1 text-[10px] font-black uppercase", m.statusCls)}>{m.status}</span>
                   </div>
-                  <div className="space-y-3">
-                    {MODELS.map((m) => (
-                      <div key={m.rank} className="rounded-xl border border-border bg-muted/10 px-3 py-3">
-                        <div className="mb-2 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="font-mono text-xs font-black text-primary">{m.rank}</p>
-                            <p className="truncate text-sm font-bold text-foreground">{m.model}</p>
-                          </div>
-                          <span className={cn("rounded-full px-2.5 py-1 text-[10px] font-black uppercase", m.statusCls)}>{m.status}</span>
-                        </div>
-                        <div className="grid grid-cols-[1fr_auto] items-center gap-3">
-                          <div className="space-y-1.5">
-                            <div className="flex items-center gap-2">
-                              <span className="w-4 text-[10px] font-black text-muted-foreground">R</span>
-                              <div className="h-1.5 flex-1 rounded-full bg-muted/40 overflow-hidden">
-                                <div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.round(m.recall * 100)}%` }} />
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <span className="w-4 text-[10px] font-black text-muted-foreground">P</span>
-                              <div className="h-1.5 flex-1 rounded-full bg-muted/40 overflow-hidden">
-                                <div className="h-full rounded-full bg-blue-500" style={{ width: `${Math.round(m.precision * 100)}%` }} />
-                              </div>
-                            </div>
-                          </div>
-                          <div className="text-right font-mono text-xs font-bold text-muted-foreground">
-                            <p>{m.recall.toFixed(3)}</p>
-                            <p>{m.precision.toFixed(3)}</p>
-                          </div>
-                        </div>
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-14 text-[10px] font-black text-muted-foreground uppercase">Recall</span>
+                      <div className="h-2 flex-1 rounded-full bg-muted/40 overflow-hidden">
+                        <div className="h-full rounded-full bg-emerald-500" style={{ width: `${Math.round(m.recall * 100)}%` }} />
                       </div>
-                    ))}
+                      <span className="font-mono text-xs font-bold text-muted-foreground w-12 text-right">{m.recall.toFixed(3)}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="w-14 text-[10px] font-black text-muted-foreground uppercase">Precision</span>
+                      <div className="h-2 flex-1 rounded-full bg-muted/40 overflow-hidden">
+                        <div className="h-full rounded-full bg-blue-500" style={{ width: `${Math.round(m.precision * 100)}%` }} />
+                      </div>
+                      <span className="font-mono text-xs font-bold text-muted-foreground w-12 text-right">{m.precision.toFixed(3)}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
+              ))}
+            </div>
+            <div className="mt-4 flex items-center justify-end gap-4 text-[10px] font-black uppercase tracking-wider text-muted-foreground">
+              <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-emerald-500" />Recall</span>
+              <span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-blue-500" />Precision</span>
             </div>
           </section>
 
@@ -362,6 +309,8 @@ export default function AIAgentsPage() {
                 <div className="text-sm text-muted-foreground text-center py-4">No feature data available yet</div>
               )}
             </div>
+          </section>
+
           <section>
             <div className="flex items-center justify-between mb-6 px-2">
               <div className="flex items-center gap-3">

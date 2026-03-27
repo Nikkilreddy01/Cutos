@@ -1,6 +1,6 @@
 export const metadata = {
-  title: "Sign In — CLIF NEXUS",
-  description: "Sign in to CLIF NEXUS Security Operations Center",
+  title: "Sign In — Chrontinal NEXUS",
+  description: "Sign in to Chrontinal NEXUS Security Operations Center",
 };
 
 export default function LoginLayout({

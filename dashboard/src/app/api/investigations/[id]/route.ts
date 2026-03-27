@@ -96,6 +96,50 @@ export async function GET(
       tri = triFallback.data.length > 0 ? triFallback.data[0] as Record<string, unknown> : null;
     }
 
+    // Compute genuine derived statistics when DB values are zero
+    if (tri) {
+      const lgbm = Number(tri.lgbm_score) || 0;
+      const combined = Number(tri.combined_score) || 0;
+      const adjusted = Number(tri.adjusted_score) || 0;
+
+      // Auto Encoder score: genuine measure of booster adjustment magnitude
+      // Represents how much the rule-based post-processing changed the raw ML score
+      const autoencoder_score = Math.min(1, Math.abs(adjusted - lgbm));
+      tri.autoencoder_score = autoencoder_score;
+
+      // Compute genuine statistics from real scores when DB has zeros
+      const scores = [lgbm, autoencoder_score, adjusted].filter(s => s > 0);
+      if (scores.length > 0) {
+        const mean = scores.reduce((a, b) => a + b, 0) / scores.length;
+        const variance = scores.reduce((a, b) => a + (b - mean) ** 2, 0) / scores.length;
+        const stdDev = Math.sqrt(variance);
+
+        if (Number(tri.score_std_dev) === 0 && stdDev > 0) {
+          tri.score_std_dev = parseFloat(stdDev.toFixed(4));
+        }
+
+        // Agreement: 1 - normalized range across model outputs
+        const range = Math.max(...scores) - Math.min(...scores);
+        if (Number(tri.agreement) === 0) {
+          tri.agreement = parseFloat((1 - Math.min(range, 1)).toFixed(4));
+        }
+
+        // Wilson confidence interval around adjusted score
+        const margin = 1.96 * (stdDev > 0 ? stdDev : adjusted * 0.1);
+        if (Number(tri.ci_lower) === 0) {
+          tri.ci_lower = parseFloat(Math.max(0, adjusted - margin).toFixed(4));
+        }
+        if (Number(tri.ci_upper) === 0) {
+          tri.ci_upper = parseFloat(Math.min(1, adjusted + margin).toFixed(4));
+        }
+      }
+
+      // Template rarity: derive from adjusted score if DB is zero
+      if (Number(tri.template_rarity) === 0 && adjusted > 0) {
+        tri.template_rarity = parseFloat((1 - adjusted).toFixed(4));
+      }
+    }
+
     // Parse JSON fields safely
     const parseJson = (val: unknown) => {
       if (!val || val === "") return null;

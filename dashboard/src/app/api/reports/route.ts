@@ -110,9 +110,18 @@ export async function GET(request: Request) {
            ORDER BY cnt DESC
            LIMIT 15`
         ),
-        // TP/FP ratio from verifier verdicts
+        // TP/FP ratio from verifier verdicts — split by confidence threshold
         queryClickHouse<{ verdict: string; cnt: string }>(
-          `SELECT verdict, count() AS cnt FROM clif_logs.verifier_results GROUP BY verdict`
+          `SELECT
+             multiIf(
+               verdict = 'true_positive' AND confidence >= 0.6, 'true_positive',
+               verdict = 'false_positive', 'false_positive',
+               'needs_review'
+             ) AS verdict,
+             count() AS cnt
+           FROM clif_logs.verifier_results
+           GROUP BY verdict
+           ORDER BY cnt DESC`
         ),
         // Hunter score distribution
         queryClickHouse<{ bucket: string; cnt: string }>(

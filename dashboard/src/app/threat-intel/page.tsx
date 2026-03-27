@@ -289,6 +289,126 @@ export default function ThreatIntelPage() {
             </div>
           </section>
 
+          {/* MITRE ATT&CK Tactic Bubbles — Main Content */}
+          <section className="px-10 py-12 bg-white border-t border-border">
+            <div className="flex items-center justify-between mb-8">
+              <div className="flex items-center gap-4">
+                <div className="p-3 bg-indigo-50 text-indigo-600 rounded-2xl">
+                  <Target className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-2xl font-extrabold text-foreground">MITRE ATT&CK Tactics</h3>
+                  <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest mt-1">{MITRE_BUBBLE_DATA.filter(t => t.active).length} Active · {MITRE_BUBBLE_DATA.filter(t => !t.active).length} Inactive</p>
+                </div>
+              </div>
+            </div>
+            <div className="bg-muted/10 rounded-2xl p-8 border border-border shadow-sm">
+              {/* Packed bubble cluster */}
+              {(() => {
+                if (MITRE_BUBBLE_DATA.length === 0) return <p className="text-sm text-muted-foreground text-center py-8">No MITRE data available</p>;
+                const sorted = [...MITRE_BUBBLE_DATA].sort((a, b) => b.z - a.z);
+                const radii = sorted.map(t => Math.max(36, Math.round(t.z / 3.5)));
+                const positions: { x: number; y: number; r: number; data: typeof MITRE_BUBBLE_DATA[0] }[] = [];
+                sorted.forEach((t, i) => {
+                  const r = radii[i];
+                  if (i === 0) {
+                    positions.push({ x: 0, y: 0, r, data: t });
+                  } else {
+                    let bestX = 0, bestY = 0, bestDist = Infinity;
+                    for (const p of positions) {
+                      for (let a = 0; a < 360; a += 10) {
+                        const rad = (a * Math.PI) / 180;
+                        const dist = p.r + r + 3;
+                        const cx = p.x + Math.cos(rad) * dist;
+                        const cy = p.y + Math.sin(rad) * dist;
+                        let valid = true;
+                        for (const q of positions) {
+                          const dx = cx - q.x, dy = cy - q.y;
+                          if (Math.sqrt(dx * dx + dy * dy) < q.r + r + 2) { valid = false; break; }
+                        }
+                        if (valid) {
+                          const d = Math.sqrt(cx * cx + cy * cy);
+                          if (d < bestDist) { bestDist = d; bestX = cx; bestY = cy; }
+                        }
+                      }
+                    }
+                    positions.push({ x: bestX, y: bestY, r, data: t });
+                  }
+                });
+                const minX = Math.min(...positions.map(p => p.x - p.r));
+                const maxX = Math.max(...positions.map(p => p.x + p.r));
+                const minY = Math.min(...positions.map(p => p.y - p.r));
+                const maxY = Math.max(...positions.map(p => p.y + p.r));
+                const w = maxX - minX;
+                const h = maxY - minY;
+                const cx = (minX + maxX) / 2;
+                const cy = (minY + maxY) / 2;
+
+                return (
+                  <div className="relative mx-auto" style={{ width: Math.max(w + 40, 500), height: Math.max(h + 40, 350) }}>
+                    {positions.map((p) => {
+                      const t = p.data;
+                      const size = p.r * 2;
+                      const isSelected = selectedBubble === t.id;
+                      return (
+                        <div
+                          key={t.id}
+                          onClick={() => setSelectedBubble(isSelected ? null : t.id)}
+                          className={cn(
+                            "absolute rounded-full flex flex-col items-center justify-center cursor-pointer transition-all duration-300 select-none",
+                            t.active
+                              ? isSelected
+                                ? "bg-primary text-white shadow-lg shadow-primary/30 z-10 scale-110"
+                                : "bg-primary/10 text-primary hover:bg-primary/20 hover:scale-105 hover:z-10"
+                              : isSelected
+                                ? "bg-muted text-foreground shadow-md z-10 scale-110"
+                                : "bg-muted/40 text-muted-foreground hover:bg-muted/60 hover:scale-105 hover:z-10 border border-border/50"
+                          )}
+                          style={{
+                            width: size,
+                            height: size,
+                            left: p.x - cx + (Math.max(w + 40, 500)) / 2 - p.r,
+                            top: p.y - cy + (Math.max(h + 40, 350)) / 2 - p.r,
+                          }}
+                        >
+                          <span className="font-extrabold leading-none" style={{ fontSize: Math.max(12, size / 4) }}>{t.y}</span>
+                          <span className={cn("font-black uppercase leading-tight text-center px-1 mt-0.5", size >= 80 ? "text-[9px]" : "text-[7px]")}>{t.name}</span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+
+              {/* Detail panel for selected bubble */}
+              {selectedBubble && (() => {
+                const t = MITRE_BUBBLE_DATA.find(b => b.id === selectedBubble);
+                if (!t) return null;
+                return (
+                  <div className="mt-6 pt-6 border-t border-border animate-in fade-in slide-in-from-top-2 duration-200">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="text-sm font-bold text-foreground">{t.name}</p>
+                        <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">{t.id}</p>
+                      </div>
+                      <div className="text-right">
+                        <div className="text-3xl font-extrabold text-primary">{t.y}</div>
+                        <div className="text-[9px] font-black text-muted-foreground uppercase">Detections</div>
+                      </div>
+                    </div>
+                    <div className="mt-3 h-2 w-full bg-muted/30 rounded-full overflow-hidden">
+                      <div className={cn("h-full rounded-full transition-all duration-500", t.active ? "bg-primary" : "bg-muted-foreground/40")} style={{ width: `${Math.min(100, t.y)}%` }} />
+                    </div>
+                    <div className="flex items-center gap-2 mt-3">
+                      <span className={cn("px-2.5 py-1 text-[10px] font-black rounded uppercase", t.active ? "bg-emerald-50 text-emerald-600" : "bg-muted text-muted-foreground")}>{t.active ? "Active" : "Inactive"}</span>
+                      <span className="text-[10px] text-muted-foreground">{t.z} total events</span>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+          </section>
+
           {/* Threat Feed Status — Data Sources */}
           <section className="px-10 py-12 bg-white border-t border-border">
             <div className="flex items-center justify-between mb-8">
@@ -613,127 +733,6 @@ export default function ThreatIntelPage() {
                   </div>
                 </div>
               ))}
-            </div>
-          </section>
-
-          {/* MITRE ATT&CK Tactic Bubbles */}
-          <section>
-            <div className="flex items-center gap-3 mb-6 px-2">
-              <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-xl">
-                <Target className="w-5 h-5" />
-              </div>
-              <div>
-                <h3 className="text-lg font-extrabold text-foreground">MITRE ATT&CK Tactics</h3>
-                <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">{MITRE_BUBBLE_DATA.filter(t => t.active).length} Active · {MITRE_BUBBLE_DATA.filter(t => !t.active).length} Inactive</p>
-              </div>
-            </div>
-            <div className="bg-white rounded-2xl p-6 border border-border shadow-sm">
-              {/* Packed bubble cluster */}
-              {(() => {
-                const sorted = [...MITRE_BUBBLE_DATA].sort((a, b) => b.z - a.z);
-                const radii = sorted.map(t => Math.max(26, Math.round(t.z / 6.4)));
-                // Simple circle-packing: place each circle touching previously placed ones
-                const positions: { x: number; y: number; r: number; data: typeof MITRE_BUBBLE_DATA[0] }[] = [];
-                sorted.forEach((t, i) => {
-                  const r = radii[i];
-                  if (i === 0) {
-                    positions.push({ x: 0, y: 0, r, data: t });
-                  } else {
-                    let bestX = 0, bestY = 0, bestDist = Infinity;
-                    // Try placing against each existing circle at multiple angles
-                    for (const p of positions) {
-                      for (let a = 0; a < 360; a += 15) {
-                        const rad = (a * Math.PI) / 180;
-                        const dist = p.r + r + 2;
-                        const cx = p.x + Math.cos(rad) * dist;
-                        const cy = p.y + Math.sin(rad) * dist;
-                        // Check no overlap with any existing
-                        let valid = true;
-                        for (const q of positions) {
-                          const dx = cx - q.x, dy = cy - q.y;
-                          if (Math.sqrt(dx * dx + dy * dy) < q.r + r + 1) { valid = false; break; }
-                        }
-                        if (valid) {
-                          const d = Math.sqrt(cx * cx + cy * cy);
-                          if (d < bestDist) { bestDist = d; bestX = cx; bestY = cy; }
-                        }
-                      }
-                    }
-                    positions.push({ x: bestX, y: bestY, r, data: t });
-                  }
-                });
-                // Compute bounding box & center
-                const minX = Math.min(...positions.map(p => p.x - p.r));
-                const maxX = Math.max(...positions.map(p => p.x + p.r));
-                const minY = Math.min(...positions.map(p => p.y - p.r));
-                const maxY = Math.max(...positions.map(p => p.y + p.r));
-                const w = maxX - minX;
-                const h = maxY - minY;
-                const cx = (minX + maxX) / 2;
-                const cy = (minY + maxY) / 2;
-
-                return (
-                  <div className="relative mx-auto" style={{ width: Math.max(w + 20, 260), height: Math.max(h + 20, 260) }}>
-                    {positions.map((p) => {
-                      const t = p.data;
-                      const size = p.r * 2;
-                      const isSelected = selectedBubble === t.id;
-                      return (
-                        <div
-                          key={t.id}
-                          onClick={() => setSelectedBubble(isSelected ? null : t.id)}
-                          className={cn(
-                            "absolute rounded-full flex flex-col items-center justify-center cursor-pointer transition-all duration-300 select-none",
-                            t.active
-                              ? isSelected
-                                ? "bg-primary text-white shadow-lg shadow-primary/30 z-10 scale-110"
-                                : "bg-primary/10 text-primary hover:bg-primary/20 hover:scale-105 hover:z-10"
-                              : isSelected
-                                ? "bg-muted text-foreground shadow-md z-10 scale-110"
-                                : "bg-muted/40 text-muted-foreground hover:bg-muted/60 hover:scale-105 hover:z-10 border border-border/50"
-                          )}
-                          style={{
-                            width: size,
-                            height: size,
-                            left: p.x - cx + (Math.max(w + 20, 260)) / 2 - p.r,
-                            top: p.y - cy + (Math.max(h + 20, 260)) / 2 - p.r,
-                          }}
-                        >
-                          <span className="font-extrabold leading-none" style={{ fontSize: Math.max(10, size / 4) }}>{t.y}</span>
-                          <span className={cn("font-black uppercase leading-tight text-center px-1 mt-0.5", size >= 60 ? "text-[7px]" : "text-[6px]")}>{t.name}</span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-
-              {/* Detail panel for selected bubble */}
-              {selectedBubble && (() => {
-                const t = MITRE_BUBBLE_DATA.find(b => b.id === selectedBubble);
-                if (!t) return null;
-                return (
-                  <div className="mt-4 pt-4 border-t border-border animate-in fade-in slide-in-from-top-2 duration-200">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-sm font-bold text-foreground">{t.name}</p>
-                        <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">{t.id}</p>
-                      </div>
-                      <div className="text-right">
-                        <div className="text-2xl font-extrabold text-primary">{t.y}</div>
-                        <div className="text-[8px] font-black text-muted-foreground uppercase">Detections</div>
-                      </div>
-                    </div>
-                    <div className="mt-3 h-1.5 w-full bg-muted/30 rounded-full overflow-hidden">
-                      <div className={cn("h-full rounded-full transition-all duration-500", t.active ? "bg-primary" : "bg-muted-foreground/40")} style={{ width: `${t.y}%` }} />
-                    </div>
-                    <div className="flex items-center gap-2 mt-2">
-                      <span className={cn("px-2 py-0.5 text-[9px] font-black rounded uppercase", t.active ? "bg-emerald-50 text-emerald-600" : "bg-muted text-muted-foreground")}>{t.active ? "Active" : "Inactive"}</span>
-                      <span className="text-[9px] text-muted-foreground">{t.z} total events</span>
-                    </div>
-                  </div>
-                );
-              })()}
             </div>
           </section>
 

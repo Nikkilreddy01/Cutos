@@ -64,7 +64,7 @@ export default function ChatPage() {
       id: "welcome",
       role: "system",
       content:
-        "CLIF AI Assistant initialized. I can help you investigate security events, analyze threats, search the knowledge base, and provide recommendations based on your SOC data.\n\nI have access to your 3-agent AI pipeline (Triage → Hunter → Verifier), ClickHouse event store, and LanceDB vector search.",
+        "Chrontinal AI Assistant initialized. I can help you investigate security events, analyze threats, search the knowledge base, and provide recommendations based on your SOC data.\n\nI have access to your 3-agent AI pipeline (Triage → Hunter → Verifier), ClickHouse event store, and LanceDB vector search.",
       timestamp: new Date(),
     },
   ]);
@@ -349,7 +349,7 @@ export default function ChatPage() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask CLIF AI about security events, threats, investigations..."
+              placeholder="Ask Chrontinal AI about security events, threats, investigations..."
               className="w-full resize-none rounded-lg border border-border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring"
               rows={1}
               style={{ minHeight: 40, maxHeight: 120 }}

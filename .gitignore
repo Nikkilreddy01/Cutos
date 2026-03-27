@@ -1,10 +1,13 @@
-﻿# Local env
+﻿# Local env — keep only .env.example in repo
 .env
 .env.local
 .env.production
 .env.gcp
 .env.gcp-2node
+cluster/.env
 cluster/.env.pc2
+dashboard/.env.local
+**/.env.local
 
 # Retired compose / deploy files (kept locally, not in repo)
 docker-compose.gcp.yml

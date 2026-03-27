@@ -2,6 +2,20 @@
 .env
 .env.local
 .env.production
+.env.gcp
+.env.gcp-2node
+cluster/.env.pc2
+
+# Retired compose / deploy files (kept locally, not in repo)
+docker-compose.gcp.yml
+docker-compose.gcp-node1.yml
+docker-compose.gcp-node2.yml
+docker-compose.pc1.yml
+docker-compose.pc2.yml
+docker-compose.mac.yml
+deploy-gcp.sh
+deploy-gcp-2node.sh
+demo/docker-compose.demo.yml
 
 # Python artifacts
 __pycache__/

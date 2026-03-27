@@ -1,9 +1,9 @@
 """
-CLIF SecureBank — Demo Vulnerable Web Application
+CHRONTINAL SecureBank — Demo Vulnerable Web Application
 ==================================================
 A realistic banking portal that generates structured JSON logs
 and sends them to Vector (TCP NDJSON on port 9514) for the
-full CLIF pipeline to ingest, triage, investigate, and verify.
+full CHRONTINAL pipeline to ingest, triage, investigate, and verify.
 
 Every HTTP request, auth event, and suspicious action produces
 logs that Vector's mega_transform classifies into security,
@@ -716,7 +716,7 @@ def not_found(e):
 # =============================================================================
 
 # =============================================================================
-# Live CLIF Detection Feed (for jury demo — queries ClickHouse directly)
+# Live CHRONTINAL Detection Feed (for jury demo — queries ClickHouse directly)
 # =============================================================================
 
 _CH_HTTP = os.environ.get("CLICKHOUSE_URL", "http://10.52.166.221:8123")
@@ -745,7 +745,7 @@ def _ch_query(sql):
 
 @app.route("/live-feed")
 def live_feed_page():
-    """Live CLIF detection feed — real-time view for jury demo."""
+    """Live CHRONTINAL detection feed — real-time view for jury demo."""
     return render_template("live_feed.html")
 
 

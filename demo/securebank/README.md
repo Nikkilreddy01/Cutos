@@ -1,6 +1,6 @@
-# CLIF SecureBank — Live Attack Demo
+# CHRONTINAL SecureBank — Live Attack Demo
 
-**A realistic vulnerable banking portal for demonstrating the full CLIF v8 SIEM pipeline catching a 7-phase cyber attack in real-time.**
+**A realistic vulnerable banking portal for demonstrating the full CHRONTINAL v8 SIEM pipeline catching a 7-phase cyber attack in real-time.**
 
 ---
 
@@ -20,7 +20,7 @@
 └─────────────────┘                  │
                                      ▼
                            ┌───────────────────┐
-                           │  CLIF AI Agents   │
+                           │ CHRONTINAL Agents│
                            │  Triage → Hunter  │
                            │  → Verifier → XAI │
                            └────────┬──────────┘
@@ -36,16 +36,16 @@
 
 ## Quick Start
 
-### Step 1: Start CLIF Pipeline (already running)
+### Step 1: Start CHRONTINAL Pipeline (already running)
 
-The full CLIF pipeline should be running on PC1 + PC2:
+The full CHRONTINAL pipeline should be running on PC1 + PC2:
 - PC1: Vector, Redpanda, ClickHouse, Consumer, Dashboard
 - PC2: Triage, Hunter, Verifier, XAI, LanceDB, Merkle
 
 ### Step 2: Launch SecureBank
 
 ```bash
-# From CLIF root directory
+# From CHRONTINAL root directory
 docker compose -f demo/docker-compose.demo.yml up -d --build
 
 # Verify it's running
@@ -57,10 +57,10 @@ curl http://localhost:5000/health
 | Window | URL | Purpose |
 |--------|-----|---------|
 | **Left** | `http://localhost:5000` | SecureBank (victim website) |
-| **Right** | `http://localhost:5000/live-feed` | CLIF Live Detection Feed |
+| **Right** | `http://localhost:5000/live-feed` | CHRONTINAL Live Detection Feed |
 
 Or use the full SOC Dashboard:
-| **Right** | `http://localhost:3001` | CLIF SOC Dashboard |
+| **Right** | `http://localhost:3001` | CHRONTINAL SOC Dashboard |
 
 ### Step 4: Run the Attack
 
@@ -79,7 +79,7 @@ python demo/securebank/attack.py --phase 2
 
 ## 7 Attack Phases
 
-| Phase | Attack | MITRE Tactic | Technique | What CLIF Detects |
+| Phase | Attack | MITRE Tactic | Technique | What CHRONTINAL Detects |
 |-------|--------|-------------|-----------|-------------------|
 | **1** | Directory Enumeration | TA0043 Reconnaissance | T1046, T1595 | Rapid 404 bursts, unusual path probing |
 | **2** | Credential Stuffing | TA0006 Credential Access | T1110 | Auth failure spike (50+), brute force pattern |
@@ -111,9 +111,9 @@ python demo/securebank/attack.py --phase 2
 | `GET /api/export` | Full data export | Phase 7 |
 | `POST /api/transfer` | Fraudulent transfers | Phase 7 |
 
-## Live CLIF Detection Feed
+## Live CHRONTINAL Detection Feed
 
-The `/live-feed` page shows real-time triage scores from the CLIF pipeline:
+The `/live-feed` page shows real-time triage scores from the CHRONTINAL pipeline:
 - Auto-refreshes every 3 seconds
 - Color-coded by severity (red = escalated, yellow = monitored, green = discarded)
 - Shows MITRE ATT&CK tactics and techniques per event
@@ -124,9 +124,9 @@ The `/live-feed` page shows real-time triage scores from the CLIF pipeline:
 
 **For Jury Presentation:**
 
-1. **"This is SecureBank — a realistic banking portal connected to CLIF."**
+1. **"This is SecureBank — a realistic banking portal connected to CHRONTINAL."**
    - Show the banking website (login page, dashboard)
-   - Point to "CLIF Pipeline Connected" indicator
+   - Point to "CHRONTINAL Pipeline Connected" indicator
 
 2. **"Let's see what happens when an attacker targets this bank."**
    - Open the Live Feed in the right panel
@@ -134,7 +134,7 @@ The `/live-feed` page shows real-time triage scores from the CLIF pipeline:
 
 3. **Phase 1: "The attacker starts with reconnaissance..."**
    - Watch 404 events appear in the feed
-   - Point out CLIF scoring them as discovery attempts
+   - Point out CHRONTINAL scoring them as discovery attempts
 
 4. **Phase 2: "Now they try to brute force the admin credentials..."**
    - Watch failed login events stack up
@@ -156,7 +156,7 @@ The `/live-feed` page shows real-time triage scores from the CLIF pipeline:
    - Watch exfiltration alerts fire
    - Show the $250K suspicious transfer detection
 
-10. **"CLIF caught every single phase of this attack in real-time."**
+10. **"CHRONTINAL caught every single phase of this attack in real-time."**
     - Switch to the SOC Dashboard (localhost:3001)
     - Show triage scores, hunter investigations, verifier results
     - Show XAI explanations with SHAP values
@@ -183,7 +183,7 @@ python demo/securebank/attack.py --target http://localhost:5000
 
 ```
 ┌──────────────────────┐          ┌──────────────────────────────────────────┐
-│  SecureBank Web App  │  JSON    │            CLIF Pipeline                 │
+│  SecureBank Web App  │  JSON    │           CHRONTINAL Pipeline              │
 │  (Flask :5000)       ├─────────►│  Vector :9514 → Redpanda → ClickHouse   │
 │                      │  TCP     │      ↓                                   │
 │  Login, Admin, API   │          │  Triage (ML) → Hunter → Verifier → XAI  │
@@ -211,7 +211,7 @@ python demo/securebank/attack.py --target http://localhost:5000
 
 ## Attack Phases & MITRE ATT&CK Mapping
 
-| Phase | Attack                    | MITRE Tactic          | Technique | What CLIF Detects                              |
+| Phase | Attack                    | MITRE Tactic          | Technique | What CHRONTINAL Detects                         |
 |-------|---------------------------|-----------------------|-----------|-------------------------------------------------|
 | **1** | Directory enumeration     | TA0043 Reconnaissance | T1046     | Rapid 404s, port scan pattern, unusual paths    |
 | **2** | Credential stuffing       | TA0006 Cred Access    | T1110     | Brute force pattern, auth failures spike        |
@@ -225,18 +225,18 @@ python demo/securebank/attack.py --target http://localhost:5000
 
 ### Setup (before demo)
 
-1. Ensure CLIF pipeline is running (both PC1 and PC2)
+1. Ensure CHRONTINAL pipeline is running (both PC1 and PC2)
 2. Start SecureBank: `docker compose -f docker-compose.pc1.yml up -d clif-securebank`
 3. Open two browser windows side-by-side:
    - **Left**: SecureBank at `http://localhost:5000`
-   - **Right**: CLIF SOC Dashboard at `http://localhost:3001`
+   - **Right**: CHRONTINAL SOC Dashboard at `http://localhost:3001`
 4. Have `attack.py` ready in a terminal
 
 ### Script
 
 **[0:00] Introduction** *(30 seconds)*
 > "This is SecureBank, a typical corporate banking portal. It's generating
-> real structured logs that feed into our CLIF pipeline through Vector.
+> real structured logs that feed into our CHRONTINAL pipeline through Vector.
 > On the right, you can see our SOC dashboard — everything is calm, green,
 > normal traffic. Now let's see what happens when an attacker targets this
 > application."
@@ -262,7 +262,7 @@ python demo/securebank/attack.py --interactive
 
 **[1:30–2:00] Phase 3: Initial Access** *(30 seconds)*
 > "The attacker found valid credentials and logged in. This is especially
-> suspicious because CLIF correlates the successful login with the prior
+> suspicious because CHRONTINAL correlates the successful login with the prior
 > brute force pattern — kill-chain velocity is detected."
 
 *Press Enter to continue to Phase 4*

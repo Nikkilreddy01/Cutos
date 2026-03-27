@@ -24,14 +24,17 @@ import json
 import math
 import random
 import socket
+import statistics
 import string
+import threading
 import time
 import uuid
 
 # ─── Connection settings ──────────────────────────────────────────────────
 VECTOR_HOST = "localhost"
 VECTOR_PORT = 9514
-BATCH_SIZE  = 1000
+BATCH_SIZE  = 10000
+POOL_SIZE   = 10000   # pre-serialized event pool (recycled)
 
 # ─── Realistic data pools ─────────────────────────────────────────────────
 INTERNAL_HOSTS = [
@@ -707,135 +710,329 @@ def generate_event():
         return pick_generator(ATTACK_CDF)()
 
 
-def generate_batch(batch_size):
-    """Generate a batch of events."""
-    events = []
-    for _ in range(batch_size):
+def build_payloads(pool_size, batch_size):
+    """Pre-serialize event pool into ready-to-send batch payloads.
+    Returns (list_of_bytes_payloads, normal_ratio).
+    """
+    lines = []
+    n_count = 0
+    for _ in range(pool_size):
         evt = generate_event()
-        # Strip None values
         evt = {k: v for k, v in evt.items() if v is not None}
-        events.append(evt)
-    return events
+        if not (evt.get("level") in ("CRITICAL", "ERROR") or evt.get("status") in ("fail", "deny")):
+            n_count += 1
+        lines.append(json.dumps(evt, separators=(",", ":")).encode("utf-8"))
+    normal_ratio = n_count / pool_size
+
+    # Pre-assemble batch payloads (cycle through lines)
+    newline = b"\n"
+    payloads = []
+    num_batches = max(pool_size // batch_size, 4)
+    idx = 0
+    for _ in range(num_batches):
+        chunk = []
+        for _ in range(batch_size):
+            chunk.append(lines[idx % pool_size])
+            idx += 1
+        payloads.append(newline.join(chunk) + newline)
+
+    return payloads, normal_ratio
 
 
-def send_batch_tcp(sock, events):
-    """Send events as NDJSON over TCP."""
-    payload = b""
-    for evt in events:
-        payload += json.dumps(evt).encode("utf-8") + b"\n"
-    sock.sendall(payload)
-
-
-def main():
-    parser = argparse.ArgumentParser(description="CLIF 2M Realistic Benchmark")
-    parser.add_argument("--count", type=int, default=2_000_000, help="Total events (default: 2M)")
-    parser.add_argument("--batch", type=int, default=1000, help="Events per TCP send")
-    parser.add_argument("--host", type=str, default=VECTOR_HOST, help="Vector host")
-    parser.add_argument("--port", type=int, default=VECTOR_PORT, help="Vector TCP JSON port")
-    args = parser.parse_args()
-
-    total = args.count
-    batch_size = args.batch
-
-    print(f"\n{'=' * 70}")
-    print(f"  CLIF 2M Realistic Benchmark")
-    print(f"{'=' * 70}")
-    print(f"  Total events:  {total:,}")
-    print(f"  Distribution:  ~80% normal / ~20% attack")
-    print(f"  Target:        {args.host}:{args.port}")
-    print(f"  Batch size:    {batch_size}")
-    print(f"  Batches:       {total // batch_size:,}")
-    print(f"{'=' * 70}")
-    print(f"  Attack types:  SSH brute force, credential stuffing, SQL injection,")
-    print(f"                 web shell, port scan, priv escalation, DGA DNS,")
-    print(f"                 DNS tunnel, data exfil, lateral movement, C2, RCE")
-    print(f"{'=' * 70}\n")
-
-    # Connect
+def _make_socket(host, port):
+    """Create an optimised TCP socket."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 8 * 1024 * 1024)
+    sock.connect((host, port))
+    return sock
+
+
+class AtomicCounters:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.sent = 0
+        self.bytes_sent = 0
+        self.errors = 0
+        self.batch_latencies = []    # per-batch send time in ms
+        self.connect_times = []      # per-worker connect time in ms
+        self.interval_eps = []       # EPS at each reporting interval
+        self.worker_stats = {}       # worker_id -> {sent, errors, bytes}
+        self.first_send_ts = None    # timestamp of first successful send
+
+    def add(self, sent, nbytes=0, errors=0, latency_ms=None, worker_id=None):
+        with self.lock:
+            self.sent += sent
+            self.bytes_sent += nbytes
+            self.errors += errors
+            if latency_ms is not None:
+                self.batch_latencies.append(latency_ms)
+            if self.first_send_ts is None and sent > 0:
+                self.first_send_ts = time.monotonic()
+            if worker_id is not None:
+                ws = self.worker_stats.setdefault(worker_id, {"sent": 0, "errors": 0, "bytes": 0})
+                ws["sent"] += sent
+                ws["bytes"] += nbytes
+                ws["errors"] += errors
+
+    def add_connect_time(self, ms):
+        with self.lock:
+            self.connect_times.append(ms)
+
+    def record_interval_eps(self, eps):
+        with self.lock:
+            self.interval_eps.append(eps)
+
+    def snapshot(self):
+        with self.lock:
+            return self.sent, self.errors, self.bytes_sent
+
+    def get_full_stats(self):
+        with self.lock:
+            return {
+                "sent": self.sent,
+                "bytes_sent": self.bytes_sent,
+                "errors": self.errors,
+                "batch_latencies": list(self.batch_latencies),
+                "connect_times": list(self.connect_times),
+                "interval_eps": list(self.interval_eps),
+                "worker_stats": dict(self.worker_stats),
+                "first_send_ts": self.first_send_ts,
+            }
+
+
+def worker_fn(worker_id, host, port, count, batch_size, payloads, counters, stop_event):
+    """Worker thread — ZERO CPU work, just sendall() which releases the GIL."""
+    t_conn = time.monotonic()
     try:
-        sock.connect((args.host, args.port))
-        print(f"  Connected to {args.host}:{args.port}")
+        sock = _make_socket(host, port)
+        conn_ms = (time.monotonic() - t_conn) * 1000
+        counters.add_connect_time(conn_ms)
     except Exception as e:
-        print(f"  ERROR: Cannot connect to Vector: {e}")
-        return 1
+        print(f"  Worker-{worker_id}: connect failed: {e}")
+        counters.add(0, errors=1, worker_id=worker_id)
+        return
 
-    sent = 0
-    errors = 0
-    normal_count = 0
-    attack_count = 0
-    t_start = time.monotonic()
-    last_report = t_start
+    local_sent = 0
+    local_errors = 0
+    num_payloads = len(payloads)
+    pidx = worker_id % num_payloads
 
     try:
-        while sent < total:
-            remaining = total - sent
-            current_batch = min(batch_size, remaining)
-            events = generate_batch(current_batch)
+        while local_sent < count and not stop_event.is_set():
+            remaining = count - local_sent
+            cur = min(batch_size, remaining)
+            payload = payloads[pidx % num_payloads]
             try:
-                send_batch_tcp(sock, events)
-                sent += current_batch
-                # Count distribution (sample from generated events)
-                for evt in events:
-                    if evt.get("level") in ("CRITICAL", "ERROR") or evt.get("status") in ("fail", "deny"):
-                        attack_count += 1
-                    else:
-                        normal_count += 1
-            except Exception as e:
-                errors += 1
-                if errors > 10:
-                    print(f"\n  Too many errors ({errors}), stopping.")
+                t_send = time.monotonic()
+                sock.sendall(payload)
+                latency_ms = (time.monotonic() - t_send) * 1000
+                local_sent += cur
+                counters.add(cur, nbytes=len(payload), latency_ms=latency_ms, worker_id=worker_id)
+                pidx += 1
+            except Exception:
+                local_errors += 1
+                counters.add(0, errors=1, worker_id=worker_id)
+                if local_errors > 5:
                     break
-                print(f"  Send error: {e} — reconnecting...")
                 try:
                     sock.close()
                 except Exception:
                     pass
-                time.sleep(1)
-                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4 * 1024 * 1024)
+                time.sleep(0.3)
                 try:
-                    sock.connect((args.host, args.port))
+                    t_conn = time.monotonic()
+                    sock = _make_socket(host, port)
+                    conn_ms = (time.monotonic() - t_conn) * 1000
+                    counters.add_connect_time(conn_ms)
                 except Exception:
-                    pass
-                continue
-
-            # Progress report every 5 seconds
-            now = time.monotonic()
-            if now - last_report >= 5.0:
-                elapsed = now - t_start
-                eps = sent / elapsed if elapsed > 0 else 0
-                pct = sent / total * 100
-                print(f"  [{pct:5.1f}%] Sent {sent:>10,} / {total:,}  |  {eps:,.0f} EPS  |  "
-                      f"normal={normal_count:,} attack={attack_count:,}  |  errors={errors}")
-                last_report = now
-
-    except KeyboardInterrupt:
-        print("\n  Interrupted!")
+                    break
+    except Exception:
+        pass
     finally:
         try:
             sock.close()
         except Exception:
             pass
 
-    elapsed = time.monotonic() - t_start
-    eps = sent / elapsed if elapsed > 0 else 0
+
+def main():
+    parser = argparse.ArgumentParser(description="CLIF 2M Realistic Benchmark")
+    parser.add_argument("--count", type=int, default=2_000_000, help="Total events (default: 2M)")
+    parser.add_argument("--batch", type=int, default=BATCH_SIZE, help="Events per TCP send (default: 10000)")
+    parser.add_argument("--host", type=str, default=VECTOR_HOST, help="Vector host")
+    parser.add_argument("--port", type=int, default=VECTOR_PORT, help="Vector TCP JSON port")
+    parser.add_argument("--workers", type=int, default=8, help="Parallel workers (default: 8)")
+    args = parser.parse_args()
+
+    total = args.count
+    batch_size = args.batch
+    num_workers = args.workers
+
+    per_worker = total // num_workers
+    remainder = total % num_workers
 
     print(f"\n{'=' * 70}")
-    print(f"  BENCHMARK SEND COMPLETE")
+    print(f"  CLIF 2M Realistic Benchmark  (pre-built payload mode)")
     print(f"{'=' * 70}")
-    print(f"  Events sent:     {sent:,}")
-    print(f"  Normal events:   {normal_count:,} ({normal_count / max(sent, 1) * 100:.1f}%)")
-    print(f"  Attack events:   {attack_count:,} ({attack_count / max(sent, 1) * 100:.1f}%)")
-    print(f"  Elapsed:         {elapsed:.1f}s")
-    print(f"  Throughput:      {eps:,.0f} EPS")
-    print(f"  Send errors:     {errors}")
+    print(f"  Total events:  {total:,}")
+    print(f"  Distribution:  ~80% normal / ~20% attack")
+    print(f"  Target:        {args.host}:{args.port}")
+    print(f"  Batch size:    {batch_size:,}")
+    print(f"  Workers:       {num_workers}")
     print(f"{'=' * 70}")
-    print(f"  Wait ~60s for pipeline processing, then query ClickHouse for results.")
-    print(f"{'=' * 70}\n")
+    print(f"  Attack types:  SSH brute force, credential stuffing, SQL injection,")
+    print(f"                 web shell, port scan, priv escalation, DGA DNS,")
+    print(f"                 DNS tunnel, data exfil, lateral movement, C2, RCE")
+    print(f"{'=' * 70}")
+
+    print(f"\n  Pre-building {POOL_SIZE:,} events into batch payloads... ", end="", flush=True)
+    t_pool = time.monotonic()
+    payloads, normal_ratio = build_payloads(POOL_SIZE, batch_size)
+    t_pool_done = time.monotonic() - t_pool
+    payload_mb = sum(len(p) for p in payloads) / (1024 * 1024)
+    print(f"done in {t_pool_done:.1f}s  ({len(payloads)} payloads, {payload_mb:.1f} MB)")
+
+    counters = AtomicCounters()
+    stop_event = threading.Event()
+
+    threads = []
+    for i in range(num_workers):
+        wcount = per_worker + (1 if i < remainder else 0)
+        t = threading.Thread(target=worker_fn,
+                             args=(i, args.host, args.port, wcount, batch_size,
+                                   payloads, counters, stop_event),
+                             daemon=True)
+        threads.append(t)
+
+    t_start = time.monotonic()
+    for t in threads:
+        t.start()
+    print(f"  {num_workers} workers launched.\n")
+
+    prev_sent = 0
+    prev_time = t_start
+    try:
+        while any(t.is_alive() for t in threads):
+            time.sleep(2.0)
+            sent, errors, bytes_sent = counters.snapshot()
+            now = time.monotonic()
+            elapsed = now - t_start
+            avg_eps = sent / elapsed if elapsed > 0 else 0
+            # Interval EPS (last 2s window)
+            interval_sent = sent - prev_sent
+            interval_dt = now - prev_time
+            interval_eps = interval_sent / interval_dt if interval_dt > 0 else 0
+            counters.record_interval_eps(interval_eps)
+            prev_sent = sent
+            prev_time = now
+            pct = sent / total * 100 if total > 0 else 100
+            mbps = bytes_sent / (1024 * 1024) / elapsed if elapsed > 0 else 0
+            n_est = int(sent * normal_ratio)
+            a_est = sent - n_est
+            print(f"  [{pct:5.1f}%] {sent:>10,}/{total:,}  avg {avg_eps:,.0f} EPS  cur {interval_eps:,.0f} EPS  "
+                  f"{mbps:.1f} MB/s  err={errors}")
+            if sent >= total:
+                break
+    except KeyboardInterrupt:
+        print("\n  Interrupted! Stopping workers...")
+        stop_event.set()
+
+    for t in threads:
+        t.join(timeout=5)
+
+    for t in threads:
+        t.join(timeout=5)
+
+    stats = counters.get_full_stats()
+    sent = stats["sent"]
+    errors = stats["errors"]
+    bytes_sent = stats["bytes_sent"]
+    elapsed = time.monotonic() - t_start
+    avg_eps = sent / elapsed if elapsed > 0 else 0
+    n_est = int(sent * normal_ratio)
+    a_est = sent - n_est
+
+    # ── Latency percentiles ──────────────────────────────────────────
+    latencies = stats["batch_latencies"]
+    if latencies:
+        latencies_sorted = sorted(latencies)
+        p50 = latencies_sorted[int(len(latencies_sorted) * 0.50)]
+        p95 = latencies_sorted[int(len(latencies_sorted) * 0.95)]
+        p99 = latencies_sorted[min(int(len(latencies_sorted) * 0.99), len(latencies_sorted) - 1)]
+        lat_min = latencies_sorted[0]
+        lat_max = latencies_sorted[-1]
+        lat_avg = statistics.mean(latencies)
+    else:
+        p50 = p95 = p99 = lat_min = lat_max = lat_avg = 0.0
+
+    # ── EPS stats (from interval samples) ────────────────────────────
+    interval_eps_list = stats["interval_eps"]
+    if interval_eps_list:
+        peak_eps = max(interval_eps_list)
+        min_eps = min(interval_eps_list)
+        eps_stddev = statistics.stdev(interval_eps_list) if len(interval_eps_list) > 1 else 0
+    else:
+        peak_eps = min_eps = avg_eps
+        eps_stddev = 0
+
+    # ── Connection stats ─────────────────────────────────────────────
+    conn_times = stats["connect_times"]
+    avg_conn = statistics.mean(conn_times) if conn_times else 0
+    max_conn = max(conn_times) if conn_times else 0
+
+    # ── Ramp-up time ─────────────────────────────────────────────────
+    ramp_up = (stats["first_send_ts"] - t_start) if stats["first_send_ts"] else 0
+
+    # ── Throughput ───────────────────────────────────────────────────
+    total_mb = bytes_sent / (1024 * 1024)
+    mbps = total_mb / elapsed if elapsed > 0 else 0
+    avg_event_bytes = bytes_sent / sent if sent > 0 else 0
+
+    print(f"\n{'═' * 70}")
+    print(f"  CLIF BENCHMARK RESULTS")
+    print(f"{'═' * 70}")
+    print(f"")
+    print(f"  ── Send Summary ────────────────────────────────────────────")
+    print(f"  Events sent:       {sent:>12,} / {total:,}")
+    print(f"  Normal events:     {n_est:>12,}  ({normal_ratio * 100:.1f}%)")
+    print(f"  Attack events:     {a_est:>12,}  ({(1 - normal_ratio) * 100:.1f}%)")
+    print(f"  Send errors:       {errors:>12,}")
+    print(f"")
+    print(f"  ── Throughput ──────────────────────────────────────────────")
+    print(f"  Elapsed time:      {elapsed:>12.2f} s")
+    print(f"  Avg EPS:           {avg_eps:>12,.0f}")
+    print(f"  Peak EPS:          {peak_eps:>12,.0f}")
+    print(f"  Min EPS:           {min_eps:>12,.0f}")
+    print(f"  EPS Std Dev:       {eps_stddev:>12,.0f}")
+    print(f"  Data sent:         {total_mb:>12.1f} MB")
+    print(f"  Throughput:        {mbps:>12.1f} MB/s")
+    print(f"  Avg event size:    {avg_event_bytes:>12.0f} bytes")
+    print(f"")
+    print(f"  ── Batch Latency (sendall) ─────────────────────────────────")
+    print(f"  Batches sent:      {len(latencies):>12,}")
+    print(f"  P50 latency:       {p50:>12.1f} ms")
+    print(f"  P95 latency:       {p95:>12.1f} ms")
+    print(f"  P99 latency:       {p99:>12.1f} ms")
+    print(f"  Min latency:       {lat_min:>12.1f} ms")
+    print(f"  Max latency:       {lat_max:>12.1f} ms")
+    print(f"  Avg latency:       {lat_avg:>12.1f} ms")
+    print(f"")
+    print(f"  ── Connection ──────────────────────────────────────────────")
+    print(f"  Workers:           {num_workers:>12}")
+    print(f"  Avg connect time:  {avg_conn:>12.1f} ms")
+    print(f"  Max connect time:  {max_conn:>12.1f} ms")
+    print(f"  Ramp-up time:      {ramp_up * 1000:>12.1f} ms")
+    print(f"")
+    print(f"  ── Per-Worker Breakdown ────────────────────────────────────")
+    for wid in sorted(stats["worker_stats"].keys()):
+        ws = stats["worker_stats"][wid]
+        w_mb = ws["bytes"] / (1024 * 1024)
+        print(f"  Worker {wid:>2}: {ws['sent']:>10,} events  {w_mb:>7.1f} MB  {ws['errors']} errors")
+    print(f"")
+    print(f"{'═' * 70}")
+    print(f"  Wait ~60s for pipeline processing, then query ClickHouse.")
+    print(f"{'═' * 70}\n")
 
     return 0
 

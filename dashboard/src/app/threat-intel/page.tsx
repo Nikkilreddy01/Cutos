@@ -71,6 +71,24 @@ const KILL_CHAIN_COLORS: Record<string, string> = {
   EXPLOITATION: "bg-red-500", INSTALLATION: "bg-orange-400", "C2 INFRASTRUCTURE": "bg-red-500",
 };
 
+const TACTIC_LABELS: Record<string, string> = {
+  "reconnaissance": "Recon",
+  "resource-development": "Resource Dev",
+  "initial-access": "Initial Access",
+  "execution": "Execution",
+  "persistence": "Persistence",
+  "command-and-control": "C2",
+  "privilege-escalation": "Priv Esc",
+  "defense-evasion": "Def Evasion",
+  "credential-access": "Cred Access",
+  "discovery": "Discovery",
+  "lateral-movement": "Lateral Move",
+  "collection": "Collection",
+  "exfiltration": "Exfiltration",
+  "impact": "Impact",
+  "unknown": "Unknown",
+};
+
 export default function ThreatIntelPage() {
   const { data, loading, refresh } = usePolling<ThreatIntelResponse>("/api/threat-intel", 30000);
   const [tab, setTab] = useState("iocs");
@@ -131,6 +149,7 @@ export default function ThreatIntelPage() {
       y: m.count,
       z: m.count * 2,
       name: m.technique,
+      tacticLabel: TACTIC_LABELS[m.tactic] || TACTIC_LABELS[m.tactic?.toLowerCase()] || m.tactic || "Unknown",
       id: m.tactic || m.technique,
       active: m.maxSeverity >= 3,
     }));
@@ -302,12 +321,14 @@ export default function ThreatIntelPage() {
                 </div>
               </div>
             </div>
-            <div className="bg-muted/10 rounded-2xl p-8 border border-border shadow-sm">
+            <div className="bg-muted/10 rounded-2xl p-8 border border-border shadow-sm overflow-hidden">
               {/* Packed bubble cluster */}
               {(() => {
                 if (MITRE_BUBBLE_DATA.length === 0) return <p className="text-sm text-muted-foreground text-center py-8">No MITRE data available</p>;
                 const sorted = [...MITRE_BUBBLE_DATA].sort((a, b) => b.z - a.z);
-                const radii = sorted.map(t => Math.max(36, Math.round(t.z / 3.5)));
+                const maxZ = Math.max(1, ...sorted.map(t => t.z));
+                const MIN_R = 36, MAX_R = 80;
+                const radii = sorted.map(t => Math.round(MIN_R + (MAX_R - MIN_R) * Math.sqrt(t.z / maxZ)));
                 const positions: { x: number; y: number; r: number; data: typeof MITRE_BUBBLE_DATA[0] }[] = [];
                 sorted.forEach((t, i) => {
                   const r = radii[i];
@@ -345,7 +366,7 @@ export default function ThreatIntelPage() {
                 const cy = (minY + maxY) / 2;
 
                 return (
-                  <div className="relative mx-auto" style={{ width: Math.max(w + 40, 500), height: Math.max(h + 40, 350) }}>
+                  <div className="relative mx-auto" style={{ width: Math.min(Math.max(w + 40, 500), 900), height: Math.min(Math.max(h + 40, 350), 500) }}>
                     {positions.map((p) => {
                       const t = p.data;
                       const size = p.r * 2;
@@ -367,12 +388,13 @@ export default function ThreatIntelPage() {
                           style={{
                             width: size,
                             height: size,
-                            left: p.x - cx + (Math.max(w + 40, 500)) / 2 - p.r,
-                            top: p.y - cy + (Math.max(h + 40, 350)) / 2 - p.r,
+                            left: p.x - cx + (Math.min(Math.max(w + 40, 500), 900)) / 2 - p.r,
+                            top: p.y - cy + (Math.min(Math.max(h + 40, 350), 500)) / 2 - p.r,
                           }}
                         >
-                          <span className="font-extrabold leading-none" style={{ fontSize: Math.max(12, size / 4) }}>{t.y}</span>
-                          <span className={cn("font-black uppercase leading-tight text-center px-1 mt-0.5", size >= 80 ? "text-[9px]" : "text-[7px]")}>{t.name}</span>
+                          <span className="font-extrabold leading-none" style={{ fontSize: Math.max(10, size / 5) }}>{formatNumber(t.y)}</span>
+                          <span className={cn("font-black uppercase leading-tight text-center px-1 mt-0.5", size >= 80 ? "text-[9px]" : "text-[7px]")}>{t.tacticLabel}</span>
+                          <span className={cn("font-mono leading-tight text-center px-1 opacity-70", size >= 80 ? "text-[8px]" : "text-[6px]")}>{t.name}</span>
                         </div>
                       );
                     })}
@@ -388,11 +410,11 @@ export default function ThreatIntelPage() {
                   <div className="mt-6 pt-6 border-t border-border animate-in fade-in slide-in-from-top-2 duration-200">
                     <div className="flex items-center justify-between">
                       <div>
-                        <p className="text-sm font-bold text-foreground">{t.name}</p>
+                        <p className="text-sm font-bold text-foreground">{t.name} — {t.tacticLabel}</p>
                         <p className="text-[10px] text-muted-foreground font-bold uppercase tracking-wider">{t.id}</p>
                       </div>
                       <div className="text-right">
-                        <div className="text-3xl font-extrabold text-primary">{t.y}</div>
+                        <div className="text-3xl font-extrabold text-primary">{formatNumber(t.y)}</div>
                         <div className="text-[9px] font-black text-muted-foreground uppercase">Detections</div>
                       </div>
                     </div>
@@ -544,7 +566,7 @@ export default function ThreatIntelPage() {
           </section>
 
           {/* Threat Patterns + Investigation Matches side by side — fills remaining height */}
-          <section className="px-10 py-10 bg-white border-t border-border flex-1 overflow-y-auto">
+          <section className="px-10 py-10 bg-white border-t border-border">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 h-full">
               {/* Threat Patterns */}
               <div className="flex flex-col">

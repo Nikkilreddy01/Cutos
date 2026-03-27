@@ -129,6 +129,7 @@ CLIF is not just another SIEM with ML bolted on. It introduces several architect
 ## System Architecture
 
 ```
+
 ┌─────────────────────────────────────────────────────────────────────────────────┐
 │                              Log Producers                                      │
 │    Syslog (RFC 3164/5424) │ JSON HTTP │ Docker stdout │ File tails              │

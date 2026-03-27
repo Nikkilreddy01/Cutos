@@ -57,11 +57,7 @@ export async function GET(request: Request) {
       const [totalEvents, recentRate, alertCount, topSources, severityDist, eventsTimeline, uptimePct, criticalAlerts, tableCounts, evidenceStats, mitreStats, eventsTimelineFallback, recentRateFallback, riskyEntitiesQ, mitreTacticHeatmapQ, prevAlertsQ, triageActionsQ, hunterTypesQ, verifierVerdictsQ, mttrQ] =
         await Promise.allSettled([
           queryClickHouse<{ cnt: string }>(
-            `SELECT
-               (SELECT count() FROM clif_logs.raw_logs) +
-               (SELECT count() FROM clif_logs.security_events) +
-               (SELECT count() FROM clif_logs.process_events) +
-               (SELECT count() FROM clif_logs.network_events) AS cnt`
+            `SELECT count() AS cnt FROM clif_logs.raw_logs`
           ),
           queryClickHouse<{ eps: string }>(
             `SELECT

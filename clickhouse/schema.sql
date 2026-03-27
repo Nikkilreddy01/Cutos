@@ -274,41 +274,9 @@ GROUP BY hour, category, severity;
 -- 6. Additional MVs — cover all 4 tables for events_per_minute
 -- ─────────────────────────────────────────────────────────────────────────────
 
--- Security events → events_per_minute
-CREATE MATERIALIZED VIEW IF NOT EXISTS clif_logs.events_per_minute_security_mv ON CLUSTER 'clif_cluster'
-TO clif_logs.events_per_minute
-AS
-SELECT
-    toStartOfMinute(timestamp) AS minute,
-    source,
-    category AS level,
-    count() AS event_count
-FROM clif_logs.security_events
-GROUP BY minute, source, level;
-
--- Process events → events_per_minute
-CREATE MATERIALIZED VIEW IF NOT EXISTS clif_logs.events_per_minute_process_mv ON CLUSTER 'clif_cluster'
-TO clif_logs.events_per_minute
-AS
-SELECT
-    toStartOfMinute(timestamp) AS minute,
-    'process' AS source,
-    if(is_suspicious = 1, 'SUSPICIOUS', 'NORMAL') AS level,
-    count() AS event_count
-FROM clif_logs.process_events
-GROUP BY minute, source, level;
-
--- Network events → events_per_minute
-CREATE MATERIALIZED VIEW IF NOT EXISTS clif_logs.events_per_minute_network_mv ON CLUSTER 'clif_cluster'
-TO clif_logs.events_per_minute
-AS
-SELECT
-    toStartOfMinute(timestamp) AS minute,
-    protocol AS source,
-    direction AS level,
-    count() AS event_count
-FROM clif_logs.network_events
-GROUP BY minute, source, level;
+-- NOTE: Only raw_logs MV feeds events_per_minute.
+-- Security/process/network MVs were removed to prevent double-counting
+-- (each event is already counted once via raw_logs ingestion).
 
 
 -- ─────────────────────────────────────────────────────────────────────────────
@@ -340,38 +308,9 @@ SELECT
 FROM clif_logs.raw_logs
 GROUP BY ts, source;
 
--- security_events → events_per_10s  (uses now() = ingestion time)
-CREATE MATERIALIZED VIEW IF NOT EXISTS clif_logs.events_per_10s_security_mv ON CLUSTER 'clif_cluster'
-TO clif_logs.events_per_10s
-AS
-SELECT
-    toStartOfInterval(now(), INTERVAL 10 SECOND) AS ts,
-    source,
-    count() AS event_count
-FROM clif_logs.security_events
-GROUP BY ts, source;
-
--- process_events → events_per_10s  (uses now() = ingestion time)
-CREATE MATERIALIZED VIEW IF NOT EXISTS clif_logs.events_per_10s_process_mv ON CLUSTER 'clif_cluster'
-TO clif_logs.events_per_10s
-AS
-SELECT
-    toStartOfInterval(now(), INTERVAL 10 SECOND) AS ts,
-    'process' AS source,
-    count() AS event_count
-FROM clif_logs.process_events
-GROUP BY ts, source;
-
--- network_events → events_per_10s  (uses now() = ingestion time)
-CREATE MATERIALIZED VIEW IF NOT EXISTS clif_logs.events_per_10s_network_mv ON CLUSTER 'clif_cluster'
-TO clif_logs.events_per_10s
-AS
-SELECT
-    toStartOfInterval(now(), INTERVAL 10 SECOND) AS ts,
-    protocol AS source,
-    count() AS event_count
-FROM clif_logs.network_events
-GROUP BY ts, source;
+-- NOTE: Only raw_logs MV feeds events_per_10s.
+-- Security/process/network MVs were removed to prevent double-counting
+-- (each event is already counted once via raw_logs ingestion).
 
 
 -- ─────────────────────────────────────────────────────────────────────────────

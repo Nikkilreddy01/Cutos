@@ -41,10 +41,10 @@ export async function GET(request: Request) {
       // Step 1: Get top 100 alerts + severity summary in parallel (fast, no triage join)
       const [result, baseAlerts] = await Promise.allSettled([
         queryClickHouse<{ severity: number; cnt: string }>(
-          `SELECT severity, count() AS cnt
-           FROM clif_logs.security_events
+          `SELECT severity, sum(event_count) AS cnt
+           FROM clif_logs.security_severity_hourly
            WHERE severity >= 2
-             AND timestamp >= now() - INTERVAL 30 DAY
+             AND hour >= now() - INTERVAL 30 DAY
            GROUP BY severity
            ORDER BY severity DESC`
         ),
@@ -53,7 +53,7 @@ export async function GET(request: Request) {
            FROM clif_logs.security_events
            WHERE severity >= 2
              ${extraWhere}
-             AND timestamp >= now() - INTERVAL 30 DAY
+             AND timestamp >= now() - INTERVAL 7 DAY
            ORDER BY ${orderBy}
            LIMIT 100
            SETTINGS optimize_read_in_order = 1`
@@ -70,7 +70,7 @@ export async function GET(request: Request) {
           const scores = await queryClickHouse<{ event_id: string; score: string }>(
             `SELECT toString(event_id) AS event_id, max(adjusted_score) AS score
              FROM clif_logs.triage_scores
-             WHERE event_id IN (${idList})
+             PREWHERE event_id IN (${idList})
              GROUP BY event_id`
           );
           for (const s of scores.data) {

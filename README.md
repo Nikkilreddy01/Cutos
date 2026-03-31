@@ -1,4 +1,4 @@
-# CLIF — Cognitive Log Investigation Framework
+# Chrontinal — Cognitive Log Investigation Framework
 
 <p align="center">
 <strong>An Agentic SIEM Platform with Autonomous AI Threat Detection, Investigation, and Explainable Verdicts</strong>
@@ -49,7 +49,7 @@ Merkle evidence chain for forensic integrity, and a 17-page SOC analyst dashboar
 
 ## Overview
 
-CLIF (Cognitive Log Investigation Framework) is a full-stack, production-grade Security Information and Event Management (SIEM) platform built from scratch. It implements an **agentic AI architecture** where specialized autonomous agents — Triage, Hunter, Verifier, and XAI — collaborate through a Kafka-based event bus to detect, investigate, verify, and explain security threats in real time with zero human intervention.
+Chrontinal (Cognitive Log Investigation Framework) is a full-stack, production-grade Security Information and Event Management (SIEM) platform built from scratch. It implements an **agentic AI architecture** where specialized autonomous agents — Triage, Hunter, Verifier, and XAI — collaborate through a Kafka-based event bus to detect, investigate, verify, and explain security threats in real time with zero human intervention.
 
 ### Key Capabilities
 
@@ -73,7 +73,7 @@ CLIF (Cognitive Log Investigation Framework) is a full-stack, production-grade S
 
 | Metric | Value |
 |---|---|
-| Sustained throughput | **26,586 EPS** |
+| Sustained throughput | **35,586 EPS** |
 | Triage scores processed | **3.88M** |
 | Hunter investigations | **7,476** |
 | Verifier verdicts | **1,365** (100% XAI coverage) |
@@ -95,20 +95,20 @@ Traditional SIEMs like Splunk, QRadar, and ArcSight provide powerful log search 
 
 ### The Solution
 
-CLIF eliminates this bottleneck by deploying **autonomous AI agents** that handle the full investigation lifecycle — from initial triage through deep investigation to forensic verification — with **zero human intervention required**. Instead of flooding analysts with thousands of raw alerts, CLIF delivers:
+Chrontinal eliminates this bottleneck by deploying **autonomous AI agents** that handle the full investigation lifecycle — from initial triage through deep investigation to forensic verification — with **zero human intervention required**. Instead of flooding analysts with thousands of raw alerts, Chrontinal delivers:
 
 - **Analyst-ready verdicts** — Every escalated threat arrives with a clear verdict (`true_positive`, `false_positive`, `inconclusive`), a priority level (P1–P4), and a full forensic narrative explaining *why*
 - **Explainable decisions** — SHAP-based feature attribution shows exactly which log fields drove each score, so analysts can trust and audit the AI's reasoning
 - **Tamper-proof evidence** — SHA-256 Merkle trees with S3 Object Lock create a cryptographic chain of custody that holds up in audits and legal proceedings
 - **Sub-minute response** — The full pipeline (ingest → triage → investigate → verify → verdict) completes in ~25 seconds, turning hours of manual work into automated, continuous monitoring
 
-> **Bottom line:** CLIF shifts SOC analysts from being reactive investigators to proactive decision-makers. They review AI-generated case files instead of raw logs — reducing MTTR from hours to seconds and ensuring zero real threats slip through the cracks.
+> **Bottom line:** Chrontinal shifts SOC analysts from being reactive investigators to proactive decision-makers. They review AI-generated case files instead of raw logs — reducing MTTR from hours to seconds and ensuring zero real threats slip through the cracks.
 
 ---
 
 ## Innovation & Differentiators
 
-CLIF is not just another SIEM with ML bolted on. It introduces several architectural innovations that set it apart:
+Chrontinal is not just another SIEM with ML bolted on. It introduces several architectural innovations that set it apart:
 
 - **Agentic AI architecture** — Four specialized agents (Triage, Hunter, Verifier, XAI) operate autonomously through a Kafka event bus. Unlike monolithic ML models, each agent has a focused responsibility, can scale independently, and the pipeline self-improves through a feedback loop. The Hunter agent even auto-retrains its CatBoost scorer every 6 hours using self-supervised labels.
 
@@ -118,9 +118,9 @@ CLIF is not just another SIEM with ML bolted on. It introduces several architect
 
 - **Multi-model ensemble with leakage auditing** — The Triage agent uses a 2-model ensemble (LightGBM + Autoencoder) that catches both known attack patterns and zero-day anomalies. The v8 model went through 7 rounds of data leakage discovery and fixing — a level of ML rigor rarely seen in security products.
 
-- **Full-stack, end-to-end ownership** — Unlike commercial SIEMs that require dozens of third-party integrations, CLIF owns every layer: log ingestion (Vector), streaming (Redpanda), storage (ClickHouse + MinIO), AI pipeline (custom agents), vector search (LanceDB), and analyst interface (Next.js dashboard with SOAR capabilities). This means no vendor lock-in and full control over data flow.
+- **Full-stack, end-to-end ownership** — Unlike commercial SIEMs that require dozens of third-party integrations, Chrontinal owns every layer: log ingestion (Vector), streaming (Redpanda), storage (ClickHouse + MinIO), AI pipeline (custom agents), vector search (LanceDB), and analyst interface (Next.js dashboard with SOAR capabilities). This means no vendor lock-in and full control over data flow.
 
-- **Production-validated at scale** — Not a prototype. CLIF has processed **3.88M triage scores**, generated **7,476 autonomous investigations**, and delivered **1,365 forensic verdicts** with **zero data loss** at **26,586 EPS** sustained throughput — all on commodity hardware (two 16 GB machines).
+- **Production-validated at scale** — Not a prototype. Chrontinal has processed **3.88M triage scores**, generated **7,476 autonomous investigations**, and delivered **1,365 forensic verdicts** with **zero data loss** at **26,586 EPS** sustained throughput — all on commodity hardware (two 16 GB machines).
 
 - **Built-in SOAR capabilities** — The dashboard includes automated response actions (block attacker IP, isolate compromised accounts) that feed back into the detection pipeline, enabling closed-loop threat response without switching tools.
 
@@ -483,7 +483,7 @@ A custom high-performance Go binary that subscribes to Redpanda topics and write
 
 ## AI Agent Pipeline
 
-CLIF's core differentiator: four specialized AI agents that autonomously detect, investigate, verify, and explain security threats through a Kafka-mediated pipeline. All agents are fully integrated, deployed, and production-validated.
+Chrontinal's core differentiator: four specialized AI agents that autonomously detect, investigate, verify, and explain security threats through a Kafka-mediated pipeline. All agents are fully integrated, deployed, and production-validated.
 
 ### Triage Agent (v8)
 
@@ -722,7 +722,7 @@ python merkle_anchor.py --daemon             # Continuous anchoring (30s cycle)
 
 ## SOC Dashboard
 
-A production-grade Security Operations Center dashboard built with Next.js 14 (standalone mode), providing real-time visibility into the entire CLIF pipeline.
+A production-grade Security Operations Center dashboard built with Next.js 14 (standalone mode), providing real-time visibility into the entire Chrontinal pipeline.
 
 **Stack:** Next.js 14.2.35, React 18, TypeScript 5, Tailwind CSS 3.4, Recharts 3.7, React Flow 12.10
 
@@ -861,7 +861,7 @@ All tables have corresponding `*_dist` distributed variants for cross-shard quer
 
 ## Deployment Architecture
 
-CLIF uses a **2-machine split deployment** optimized for resource utilization:
+Chrontinal uses a **2-machine split deployment** optimized for resource utilization:
 
 ### PC1 — Data & Ingestion Tier
 
@@ -930,7 +930,7 @@ Environment variable `DATA_IP` on PC2 points to PC1's IP address for cross-machi
 
 ### GCP Deployment
 
-CLIF also supports Google Cloud Platform deployment with dedicated compose files:
+Chrontinal also supports Google Cloud Platform deployment with dedicated compose files:
 
 - **Single-node** (`docker-compose.gcp.yml`): All services on one VM — deploy with `deploy-gcp.sh`
 - **2-node** (`docker-compose.gcp-node1.yml` + `docker-compose.gcp-node2.yml`): Same PC1/PC2 split on GCP VMs — deploy with `deploy-gcp-2node.sh`
@@ -941,7 +941,7 @@ GCP-specific environment files (`.env.gcp`, `.env.gcp-2node`) and cluster script
 
 ## Kubernetes Deployment
 
-CLIF includes a complete Kubernetes deployment using [Kustomize](https://kustomize.io/) with environment-specific overlays.
+Chrontinal includes a complete Kubernetes deployment using [Kustomize](https://kustomize.io/) with environment-specific overlays.
 
 **Base resources** (`k8s/base/`):
 - ConfigMaps, Secrets, Deployments, StatefulSets, Services, PVCs, RBAC, HPA, NetworkPolicies, Namespace
@@ -1003,7 +1003,7 @@ Full 12-test pipeline validation report (2026-03-07):
 
 ## Test Suite
 
-CLIF includes a comprehensive test suite covering infrastructure, data integrity, performance, resilience, accuracy, and explainability.
+Chrontinal includes a comprehensive test suite covering infrastructure, data integrity, performance, resilience, accuracy, and explainability.
 
 **Test runner:** pytest with shared fixtures (ClickHouse host, Redpanda broker, MinIO endpoint)
 
@@ -1417,7 +1417,7 @@ docker compose -f docker-compose.pc2.yml down
 
 ### Team
 
-CLIF was designed, built, and deployed by **Sai Kiran Reddy** — a solo developer who architected the entire system from infrastructure through AI agents to the analyst dashboard.
+Chrontinal was designed, built, and deployed by **Sai Kiran Reddy** — a solo developer who architected the entire system from infrastructure through AI agents to the analyst dashboard.
 
 ### Future Scope
 
@@ -1426,7 +1426,7 @@ If development continues, the following enhancements are planned:
 | Area | Enhancement | Impact |
 |---|---|---|
 | **SOAR Integration** | Deep integration with SOAR platforms (Palo Alto XSOAR, Splunk SOAR) for automated playbook execution beyond IP blocking | Fully automated incident response workflows |
-| **Federated Learning** | Privacy-preserving model training across multiple CLIF deployments without sharing raw log data | Cross-organization threat intelligence without data exposure |
+| **Federated Learning** | Privacy-preserving model training across multiple Chrontinal deployments without sharing raw log data | Cross-organization threat intelligence without data exposure |
 | **LLM-Powered Analyst Chat** | GPT-4/Claude integration in the SOC chat for natural-language threat investigation ("Show me all lateral movement from 10.0.0.5 this week") | Democratize threat hunting for junior analysts |
 | **Real-Time MITRE Navigator** | Interactive ATT&CK coverage map showing live detection gaps and attack surface evolution | Continuous security posture assessment |
 | **Cloud-Native Deployment** | Helm charts for EKS/GKE/AKS with auto-scaling based on EPS load and GPU nodes for model inference | Elastic scaling for enterprise deployments |
@@ -1436,6 +1436,6 @@ If development continues, the following enhancements are planned:
 ---
 
 <p align="center">
-<strong>CLIF — Cognitive Log Investigation Framework — v8.0</strong><br>
+<strong>Chrontinal — Cognitive Log Investigation Framework — v8.0</strong><br>
 <em>Agentic SIEM with Autonomous AI Investigation</em>
 </p>

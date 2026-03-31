@@ -37,8 +37,9 @@ export async function GET() {
              toString(countIf(verdict = 'true_positive' AND confidence >= 0.6)) AS tp,
              toString(countIf(confidence < 0.6)) AS fp,
              toString(count()) AS total,
-             toString((SELECT count() FROM clif_logs.triage_scores WHERE action = 'escalate')) AS escalated
-           FROM clif_logs.verifier_results`
+             toString((SELECT count() FROM clif_logs.triage_scores WHERE action = 'escalate' AND timestamp >= now() - INTERVAL 30 DAY)) AS escalated
+           FROM clif_logs.verifier_results
+           WHERE started_at >= now() - INTERVAL 30 DAY`
         );
         const r = mRes.data[0];
         const tp = Number(r?.tp) || 0;
@@ -73,6 +74,7 @@ export async function GET() {
              toString(avg(combined_score)) AS avg_score,
              toString(countIf(action = 'escalate') / greatest(count(), 1)) AS escalate_rate
            FROM clif_logs.triage_scores
+           WHERE timestamp >= now() - INTERVAL 30 DAY
            GROUP BY source_type
            HAVING count() >= 5
            ORDER BY count() DESC
@@ -99,6 +101,7 @@ export async function GET() {
              toString(score_std_dev) AS entropy,
              action
            FROM clif_logs.triage_scores
+           WHERE timestamp >= now() - INTERVAL 7 DAY
            ORDER BY timestamp DESC
            LIMIT 200`
         );

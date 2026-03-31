@@ -13,7 +13,7 @@ export async function GET(request: Request) {
   if (limited) return limited;
 
   try {
-    const data = await cached("threat-intel:dashboard", 15_000, async () => {
+    const data = await cached("threat-intel:dashboard", 120_000, async () => {
       const [mitreStats, topIOCs, recentAttacks, iocTable] = await Promise.allSettled([
         // MITRE technique distribution from security_events
         queryClickHouse<{
@@ -29,10 +29,11 @@ export async function GET(request: Request) {
              max(severity) AS max_sev
            FROM clif_logs.security_events
            WHERE mitre_technique != ''
-             AND timestamp >= now() - INTERVAL 30 DAY
+             AND timestamp >= now() - INTERVAL 7 DAY
            GROUP BY mitre_technique, mitre_tactic
            ORDER BY cnt DESC
-           LIMIT 20`
+           LIMIT 20
+           SETTINGS max_threads = 1`
         ),
         // Top IOC-like indicators (IPs, hostnames with high severity)
         queryClickHouse<{
@@ -48,10 +49,11 @@ export async function GET(request: Request) {
              max(severity) AS max_sev
            FROM clif_logs.security_events
            WHERE severity >= 2
-             AND timestamp >= now() - INTERVAL 30 DAY
+             AND timestamp >= now() - INTERVAL 7 DAY
            GROUP BY hostname
            ORDER BY cnt DESC
-           LIMIT 15`
+           LIMIT 15
+           SETTINGS max_threads = 1`
         ),
         // Recent high-severity attacks timeline
         queryClickHouse<{
@@ -66,10 +68,11 @@ export async function GET(request: Request) {
            FROM clif_logs.security_events
            WHERE severity >= 3
              AND mitre_technique != ''
-             AND timestamp >= now() - INTERVAL 30 DAY
+             AND timestamp >= now() - INTERVAL 7 DAY
            GROUP BY hour, mitre_technique
            ORDER BY hour DESC
-           LIMIT 50`
+           LIMIT 50
+           SETTINGS max_threads = 1`
         ),
         // Detailed IOCs for table view (IPs + hostnames)
         queryClickHouse<{
@@ -84,11 +87,11 @@ export async function GET(request: Request) {
           last_seen: string;
         }>(
           `SELECT
-             IPv4NumToString(toUInt32(ip_address)) AS indicator,
+             IPv4NumToString(ip_address) AS indicator,
              'IPv4' AS ioc_type,
-             source AS source_type,
-             mitre_technique AS technique,
-             mitre_tactic AS tactic,
+             any(source) AS source_type,
+             any(mitre_technique) AS technique,
+             any(mitre_tactic) AS tactic,
              count() AS cnt,
              max(severity) AS max_sev,
              min(timestamp) AS first_seen,
@@ -96,10 +99,11 @@ export async function GET(request: Request) {
            FROM clif_logs.security_events
            WHERE severity >= 2
              AND ip_address != toIPv4('0.0.0.0')
-             AND timestamp >= now() - INTERVAL 30 DAY
-           GROUP BY ip_address, source, mitre_technique, mitre_tactic
+             AND timestamp >= now() - INTERVAL 7 DAY
+           GROUP BY ip_address
            ORDER BY cnt DESC
-           LIMIT 30`
+           LIMIT 30
+           SETTINGS max_threads = 1`
         ),
       ]);
 

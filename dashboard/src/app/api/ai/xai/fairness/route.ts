@@ -27,6 +27,7 @@ export async function GET() {
           round(countIf(action = 'escalate') / count(), 4)  AS escalation_rate
         FROM clif_logs.triage_scores
         WHERE source_type != ''
+          AND timestamp >= now() - INTERVAL 30 DAY
         GROUP BY source_type
         HAVING total >= 20
         ORDER BY total DESC
@@ -62,6 +63,7 @@ export async function GET() {
         FROM clif_logs.triage_scores AS t
         INNER JOIN clif_logs.feedback_labels AS f ON t.event_id = f.event_id
         WHERE t.source_type != ''
+          AND t.timestamp >= now() - INTERVAL 30 DAY
         GROUP BY t.source_type
         HAVING (tp + fp + fn + tn) >= 5
         ORDER BY (tp + fp + fn + tn) DESC

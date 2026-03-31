@@ -12,7 +12,7 @@ Everything is pre-deployed on GCP. You only need a terminal with `curl` and Pyth
 
 | Software | Why | Install |
 |----------|-----|----------|
-| **curl** | Run benchmark | Built into macOS/Linux; on Windows use `curl.exe` or Git Bash |
+| **curl** | Run benchmark | Built into macOS/Linux; on Windows use `curl.exe` (not `curl` — PowerShell aliases it) |
 | **Python 3.8+** | Run attack script | `python.org` or pre-installed on macOS/Linux |
 | **requests** library | Used by attack script | `pip install requests` |
 
@@ -93,6 +93,8 @@ curl "http://35.200.152.225:9515/benchmark?key=clif-bench-2026&workers=8"
 curl http://35.200.152.225:9515/health
 ```
 
+> **Windows PowerShell**: Use `curl.exe` instead of `curl` (PowerShell aliases `curl` to `Invoke-WebRequest`).
+
 ### Parameters
 
 | Parameter | Default | Description |
@@ -154,15 +156,12 @@ A realistic multi-stage cyber attack simulator against the SecureBank demo app. 
 ### Prerequisites
 
 ```bash
-# 1. Verify CHRONTINAL pipeline is running
+# Verify CHRONTINAL pipeline and SecureBank are running
 curl http://35.200.152.225:9515/health
-
-# 2. Launch the SecureBank demo app
-docker compose -f demo/docker-compose.demo.yml up -d --build
-
-# 3. Verify it's running
-curl http://localhost:5000/health
+curl http://chrontinal.com/bank/health
 ```
+
+> SecureBank is already deployed on GCP and accessible at `http://chrontinal.com/bank`.
 
 ### Usage
 
@@ -251,6 +250,9 @@ python demo/securebank/attack.py --interactive
 
 # Attack demo — full speed
 python demo/securebank/attack.py
+
+# Attack demo — single phase
+python demo/securebank/attack.py --phase 2
 
 # SOC Dashboard — open in browser
 # http://35.200.152.225:3001

@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 const PROM_URL = process.env.PROMETHEUS_URL || "http://localhost:9090";
 const PROM_TIMEOUT_MS = 8_000;
 
-/** Cache TTL for dashboard metrics — 30s balances freshness vs. query cost */
-const METRICS_CACHE_TTL_MS = 30_000;
+/** Cache TTL for dashboard metrics — 120s prevents query storms on large tables */
+const METRICS_CACHE_TTL_MS = 120_000;
 
 async function fetchUptime(): Promise<string> {
   const controller = new AbortController();
@@ -57,7 +57,7 @@ export async function GET(request: Request) {
       const [totalEvents, recentRate, alertCount, topSources, severityDist, eventsTimeline, uptimePct, criticalAlerts, tableCounts, evidenceStats, mitreStats, eventsTimelineFallback, recentRateFallback, riskyEntitiesQ, mitreTacticHeatmapQ, prevAlertsQ, triageActionsQ, hunterTypesQ, verifierVerdictsQ, mttrQ] =
         await Promise.allSettled([
           queryClickHouse<{ cnt: string }>(
-            `SELECT count() AS cnt FROM clif_logs.raw_logs`
+            `SELECT sum(rows) AS cnt FROM system.parts WHERE database = 'clif_logs' AND table = 'raw_logs' AND active = 1`
           ),
           queryClickHouse<{ eps: string }>(
             `SELECT
@@ -123,20 +123,18 @@ export async function GET(request: Request) {
           ),
           fetchUptime(),
           queryClickHouse<{ cnt: string }>(
-            `SELECT count() AS cnt
-             FROM clif_logs.security_events
+            `SELECT sum(event_count) AS cnt
+             FROM clif_logs.security_severity_hourly
              WHERE severity >= 3
-               AND timestamp >= now() - INTERVAL 30 DAY
-             SETTINGS max_threads = 1`
+               AND hour >= now() - INTERVAL 30 DAY`
           ),
           queryClickHouse<{ tbl: string; cnt: string }>(
-            `SELECT 'raw_logs' AS tbl, count() AS cnt FROM clif_logs.raw_logs
-             UNION ALL SELECT 'security_events', count() FROM clif_logs.security_events
-             UNION ALL SELECT 'process_events', count() FROM clif_logs.process_events
-             UNION ALL SELECT 'network_events', count() FROM clif_logs.network_events
-             UNION ALL SELECT 'triage_scores', count() FROM clif_logs.triage_scores
-             UNION ALL SELECT 'hunter_investigations', count() FROM clif_logs.hunter_investigations
-             UNION ALL SELECT 'verifier_results', count() FROM clif_logs.verifier_results`
+            `SELECT table AS tbl, sum(rows) AS cnt
+             FROM system.parts
+             WHERE database = 'clif_logs'
+               AND table IN ('raw_logs','security_events','process_events','network_events','triage_scores','hunter_investigations','verifier_results')
+               AND active = 1
+             GROUP BY table`
           ),
           queryClickHouse<{ batches: string; anchored: string }>(
             `SELECT count() AS batches, sum(event_count) AS anchored
@@ -207,17 +205,20 @@ export async function GET(request: Request) {
           queryClickHouse<{ action: string; cnt: string; avg_score: string }>(
             `SELECT toString(action) AS action, count() AS cnt, round(avg(adjusted_score), 4) AS avg_score
              FROM clif_logs.triage_scores
+             WHERE timestamp >= now() - INTERVAL 1 DAY
              GROUP BY action
-             SETTINGS max_threads = 1`
+             SETTINGS max_threads = 2`
           ),
           queryClickHouse<{ finding_type: string; cnt: string }>(
             `SELECT finding_type, count() AS cnt
              FROM clif_logs.hunter_investigations
+             WHERE started_at >= now() - INTERVAL 30 DAY
              GROUP BY finding_type`
           ),
           queryClickHouse<{ verdict: string; cnt: string; avg_conf: string }>(
             `SELECT verdict, count() AS cnt, avg(confidence) AS avg_conf
              FROM clif_logs.verifier_results
+             WHERE started_at >= now() - INTERVAL 30 DAY
              GROUP BY verdict`
           ),
           // ── NEW: Mean Time to Respond (avg seconds from alert creation to investigation completion) ──
@@ -241,14 +242,8 @@ export async function GET(request: Request) {
       const useEmptyFallback = failedCount >= allResults.length / 2 || (failedCount > 0 && totalEventsVal === 0);
       if (useEmptyFallback) {
         log.warn("Most ClickHouse queries failed, returning empty data", { component: "api/metrics", failedCount, total: allResults.length });
-        return {
-          totalEvents: 0, ingestRate: 0, activeAlerts: 0, topSources: [],
-          severityDistribution: [], eventsTimeline: [], uptime: "—",
-          criticalAlertCount: 0, tableCounts: {}, evidenceBatches: 0, evidenceAnchored: 0,
-          mitreTopTechniques: [], riskyEntities: [], mitreTacticHeatmap: [],
-          riskScore: 0, riskTrend: 0, mttr: 0, mttrTrend: 0, prevActiveAlerts: 0,
-          aiPipeline: { triageTotal: 0, triageActions: [], hunterTotal: 0, hunterTypes: [], verifierTotal: 0, verifierVerdicts: [] },
-        };
+        // Throw so the cache does NOT store zeros — stale-while-error returns previous good data if available
+        throw new Error(`ClickHouse unavailable (${failedCount}/${allResults.length} queries failed)`);
       }
 
       return {
@@ -371,7 +366,7 @@ export async function GET(request: Request) {
           };
         })(),
       };
-    }, 120_000);
+    }, 300_000);
 
     // Pre-warm adjacent route caches in the background so page navigation feels instant.
     // These fire-and-forget calls populate the stream/alerts caches before the user clicks.
@@ -384,7 +379,7 @@ export async function GET(request: Request) {
         network_events: "toString(event_id) AS event_id, timestamp, protocol AS log_source, hostname, toNullable(toUInt8(is_suspicious)) AS severity, concat(IPv4NumToString(src_ip), ':', toString(src_port), ' → ', IPv4NumToString(dst_ip), ':', toString(dst_port), ' ', dns_query) AS raw, 'network_events' AS _table",
       };
       const results = await Promise.allSettled(
-        tables.map((t) => queryClickHouse(`SELECT ${cols[t]} FROM clif_logs.${t} PREWHERE timestamp >= now() - INTERVAL 30 DAY ORDER BY timestamp DESC LIMIT 25 SETTINGS max_threads = 2, optimize_read_in_order = 1`))
+        tables.map((t) => queryClickHouse(`SELECT ${cols[t]} FROM clif_logs.${t} PREWHERE timestamp >= now() - INTERVAL 5 MINUTE ORDER BY timestamp DESC LIMIT 25 SETTINGS max_threads = 1, optimize_read_in_order = 1`))
       );
       const merged: Record<string, unknown>[] = [];
       for (const r of results) {

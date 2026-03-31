@@ -202,7 +202,7 @@ export async function GET(request: Request) {
         const histRows = await queryClickHouse<{ minute: string; cnt: string }>(
           `SELECT formatDateTime(toStartOfMinute(timestamp), '%H:%i') as minute, count() as cnt
            FROM clif_logs.triage_scores
-           WHERE timestamp >= (SELECT max(timestamp) - INTERVAL 30 MINUTE FROM clif_logs.triage_scores)
+           WHERE timestamp >= now() - INTERVAL 30 MINUTE
            GROUP BY toStartOfMinute(timestamp)
            ORDER BY toStartOfMinute(timestamp)`
         );
@@ -215,9 +215,9 @@ export async function GET(request: Request) {
       let agents: { triage: number; hunter: number; verifier: number } | null = null;
       try {
         const [triageC, hunterC, verifierC] = await Promise.all([
-          queryClickHouse<{ cnt: string }>(`SELECT count() as cnt FROM clif_logs.triage_scores`),
-          queryClickHouse<{ cnt: string }>(`SELECT count() as cnt FROM clif_logs.hunter_investigations`),
-          queryClickHouse<{ cnt: string }>(`SELECT count() as cnt FROM clif_logs.verifier_results`),
+          queryClickHouse<{ cnt: string }>(`SELECT sum(rows) as cnt FROM system.parts WHERE database = 'clif_logs' AND table = 'triage_scores' AND active = 1`),
+          queryClickHouse<{ cnt: string }>(`SELECT sum(rows) as cnt FROM system.parts WHERE database = 'clif_logs' AND table = 'hunter_investigations' AND active = 1`),
+          queryClickHouse<{ cnt: string }>(`SELECT sum(rows) as cnt FROM system.parts WHERE database = 'clif_logs' AND table = 'verifier_results' AND active = 1`),
         ]);
         agents = {
           triage: Number(triageC.data[0]?.cnt || 0),

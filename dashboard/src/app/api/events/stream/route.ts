@@ -56,7 +56,7 @@ export async function GET(request: Request) {
             queryClickHouse(
               `SELECT ${UNION_COLS[t]}
                FROM clif_logs.${t}
-               PREWHERE timestamp >= now() - INTERVAL 30 DAY
+               PREWHERE timestamp >= now() - INTERVAL 1 DAY
                ORDER BY timestamp DESC
                LIMIT 25
                SETTINGS max_threads = 2, optimize_read_in_order = 1`
@@ -96,7 +96,7 @@ export async function GET(request: Request) {
       const result = await queryClickHouse(
         `SELECT ${columns}
          FROM clif_logs.${table}
-         PREWHERE timestamp >= now() - INTERVAL 30 DAY
+         PREWHERE timestamp >= now() - INTERVAL 1 DAY
          ORDER BY timestamp DESC
          LIMIT 100
          SETTINGS max_threads = 2, optimize_read_in_order = 1`

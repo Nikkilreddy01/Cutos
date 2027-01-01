@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
@@ -7,6 +8,8 @@ const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
  * POST /api/ai/classify — Classify via Triage model (SHAP explain)
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const res = await fetch(`${AI_SERVICE_URL}/xai/status`, {
       cache: "no-store",
@@ -32,6 +35,8 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  const access = await requireRole("analyst");
+  if (access instanceof Response) return access;
   try {
     const body = await req.json();
     const event = Array.isArray(body.events) ? body.events[0] : body.events;

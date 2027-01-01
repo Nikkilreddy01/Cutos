@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { cached } from "@/lib/cache";
 
@@ -9,6 +10,8 @@ const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
  * Reads trained_at from XAI /xai/status and computes the age.
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("xai:freshness", 60_000, async () => {
       const res = await fetch(`${AI_SERVICE_URL}/xai/status`, {

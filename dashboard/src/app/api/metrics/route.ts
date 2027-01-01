@@ -1,7 +1,8 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached, prewarm } from "@/lib/cache";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { log } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -36,8 +37,10 @@ async function fetchUptime(): Promise<string> {
 }
 
 export async function GET(request: Request) {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   // Rate limiting
-  const rateLimited = checkRateLimit(getClientId(request), { maxTokens: 30, refillRate: 2 }, "/api/metrics");
+  const rateLimited = await checkRateLimit(access.sub, { maxTokens: 30, refillRate: 2 }, "/api/metrics");
   if (rateLimited) return rateLimited;
 
   // Parse optional time range query param

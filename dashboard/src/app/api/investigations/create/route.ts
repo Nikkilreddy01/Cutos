@@ -1,7 +1,8 @@
+import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { queryClickHouse, executeClickHouse } from "@/lib/clickhouse";
 import { log } from "@/lib/logger";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { randomUUID } from "crypto";
 
 export const dynamic = "force-dynamic";
@@ -49,7 +50,9 @@ const CATEGORY_MITRE: Record<string, { tactics: string[]; techniques: string[]; 
  * Returns: { investigation_id: string }
  */
 export async function POST(req: NextRequest) {
-  const rateLimited = checkRateLimit(getClientId(req), { maxTokens: 5, refillRate: 1 }, "/api/investigations/create");
+  const access = await requireRole("analyst");
+  if (access instanceof Response) return access;
+  const rateLimited = await checkRateLimit(access.sub, { maxTokens: 5, refillRate: 1 }, "/api/investigations/create");
   if (rateLimited) return rateLimited;
 
   try {

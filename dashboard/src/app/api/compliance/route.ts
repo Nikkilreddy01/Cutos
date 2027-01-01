@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { GET as getMitreCoverage } from "@/app/api/mitre/coverage/route";
 
@@ -26,6 +27,8 @@ const FRAMEWORKS = ["soc2", "iso27001", "pci_dss", "nist_800_53"] as const;
  * GET /api/compliance — Compliance control coverage derived from active Sigma rules.
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   const mitreResp = await getMitreCoverage();
   if (!mitreResp.ok) {
     return mitreResp;

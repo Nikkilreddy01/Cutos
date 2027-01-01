@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
@@ -6,6 +7,8 @@ const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
 
 /** GET — XAI/SHAP status + global feature importance + ClickHouse-derived data */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("xai:main", 15_000, async () => {
       const [statusRes, featuresRes] = await Promise.all([
@@ -141,6 +144,8 @@ export async function GET() {
 
 /** POST — Explain a single event with SHAP */
 export async function POST(req: Request) {
+  const access = await requireRole("analyst");
+  if (access instanceof Response) return access;
   try {
     const body = await req.json();
 

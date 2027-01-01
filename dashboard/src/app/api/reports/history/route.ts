@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
@@ -9,6 +10,8 @@ import { cached } from "@/lib/cache";
  * plus aggregate counts.
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("reports:history", 15_000, async () => {
       const [historyRes, countsRes] = await Promise.allSettled([

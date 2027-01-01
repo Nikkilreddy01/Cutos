@@ -1,6 +1,7 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { log } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +24,9 @@ const SEV_LABEL: Record<number, string> = {
 
 /* ── GET /api/reports/download?type=incident|executive|technical|compliance|threat-intel&format=pdf|csv|json|markdown ── */
 export async function GET(request: Request) {
-  const limited = checkRateLimit(getClientId(request), { maxTokens: 5, refillRate: 0.2 });
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
+  const limited = await checkRateLimit(access.sub, { maxTokens: 5, refillRate: 0.2 }, "/api/reports/download");
   if (limited) return limited;
 
   const { searchParams } = new URL(request.url);
@@ -167,7 +170,7 @@ export async function GET(request: Request) {
       return new NextResponse(body, {
         headers: {
           "Content-Type": "application/json",
-          "Content-Disposition": `attachment; filename="CLIF-${title.replace(/\s+/g, "-")}-${now.slice(0, 10)}.json"`,
+          "Content-Disposition": `attachment; filename="Cutos-${title.replace(/\s+/g, "-")}-${now.slice(0, 10)}.json"`,
         },
       });
     }
@@ -179,7 +182,7 @@ export async function GET(request: Request) {
       return new NextResponse(csv, {
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
-          "Content-Disposition": `attachment; filename="CLIF-${title.replace(/\s+/g, "-")}-${now.slice(0, 10)}.csv"`,
+          "Content-Disposition": `attachment; filename="Cutos-${title.replace(/\s+/g, "-")}-${now.slice(0, 10)}.csv"`,
         },
       });
     }
@@ -191,7 +194,7 @@ export async function GET(request: Request) {
       return new NextResponse(md, {
         headers: {
           "Content-Type": "text/markdown; charset=utf-8",
-          "Content-Disposition": `attachment; filename="CLIF-${title.replace(/\s+/g, "-")}-${now.slice(0, 10)}.md"`,
+          "Content-Disposition": `attachment; filename="Cutos-${title.replace(/\s+/g, "-")}-${now.slice(0, 10)}.md"`,
         },
       });
     }
@@ -203,7 +206,7 @@ export async function GET(request: Request) {
       return new NextResponse(html, {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
-          "Content-Disposition": `inline; filename="CLIF-${title.replace(/\s+/g, "-")}-${now.slice(0, 10)}.html"`,
+          "Content-Disposition": `inline; filename="Cutos-${title.replace(/\s+/g, "-")}-${now.slice(0, 10)}.html"`,
         },
       });
     }
@@ -433,7 +436,7 @@ function buildHtmlReport(
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>${title} — CLIF</title>
+<title>${title} — Cutos</title>
 <style>
   @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
   * { margin: 0; padding: 0; box-sizing: border-box; }

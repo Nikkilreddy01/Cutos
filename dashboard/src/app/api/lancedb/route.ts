@@ -1,5 +1,6 @@
+import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { log } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +10,9 @@ const RATE_LIMIT = { maxTokens: 10, refillRate: 1 };
 
 /** Query LanceDB service stats and table counts */
 export async function GET(req: NextRequest) {
-  const limited = checkRateLimit(getClientId(req), RATE_LIMIT);
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
+  const limited = await checkRateLimit(access.sub, RATE_LIMIT, "/api/lancedb");
   if (limited) return limited;
 
   try {

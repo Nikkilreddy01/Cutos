@@ -1,7 +1,8 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { rpGet } from "@/lib/redpanda";
 import { queryClickHouse } from "@/lib/clickhouse";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { cached } from "@/lib/cache";
 import { log } from "@/lib/logger";
 
@@ -55,7 +56,9 @@ async function checkHealth(url: string, timeout = 3000): Promise<boolean> {
 }
 
 export async function GET(request: Request) {
-  const limited = checkRateLimit(getClientId(request), RATE_LIMIT);
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
+  const limited = await checkRateLimit(access.sub, RATE_LIMIT, "/api/system");
   if (limited) return limited;
 
   try {

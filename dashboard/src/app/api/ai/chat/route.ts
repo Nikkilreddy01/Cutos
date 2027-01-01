@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 
 /**
@@ -5,6 +6,8 @@ import { NextRequest, NextResponse } from "next/server";
  * Note: LLM chat endpoint not yet deployed. Returns helpful message.
  */
 export async function POST(req: NextRequest) {
+  const access = await requireRole("analyst");
+  if (access instanceof Response) return access;
   try {
     const body = await req.json();
     const userMessage = body.message ?? body.prompt ?? "";

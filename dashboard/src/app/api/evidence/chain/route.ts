@@ -1,6 +1,7 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { cached } from "@/lib/cache";
 import { log } from "@/lib/logger";
 
@@ -9,7 +10,9 @@ export const dynamic = "force-dynamic";
 const RATE_LIMIT = { maxTokens: 20, refillRate: 1 };
 
 export async function GET(request: Request) {
-  const limited = checkRateLimit(getClientId(request), RATE_LIMIT);
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
+  const limited = await checkRateLimit(access.sub, RATE_LIMIT, "/api/evidence/chain");
   if (limited) return limited;
 
   try {

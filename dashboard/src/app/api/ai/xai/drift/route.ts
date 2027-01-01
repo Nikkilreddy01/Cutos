@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
@@ -14,6 +15,8 @@ import { cached } from "@/lib/cache";
  * - Historical 24h trend of PSI values
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("xai:drift", 30_000, async () => {
       const [latestRes, perFeatureRes, trendRes] = await Promise.allSettled([

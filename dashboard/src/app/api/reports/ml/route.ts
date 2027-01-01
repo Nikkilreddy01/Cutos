@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
@@ -11,6 +12,8 @@ const PROMETHEUS_URL = process.env.PROMETHEUS_URL || "http://prometheus:9090";
  * hunter score distribution, and feature importance.
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("reports:ml", 30_000, async () => {
       const [verdictRes, scoreDistRes, sampleCountRes, uptimeRes] =

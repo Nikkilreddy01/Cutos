@@ -35,10 +35,10 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(payload, { status: 503 });
     }
     return NextResponse.json(payload);
-  } catch (err) {
+  } catch {
     payload.status = "degraded";
     payload.checks = {
-      clickhouse: err instanceof Error ? err.message : "unreachable",
+      clickhouse: "unreachable",
     };
     return NextResponse.json(payload, { status: 503 });
   } finally {

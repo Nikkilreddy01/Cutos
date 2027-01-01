@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
@@ -10,6 +11,8 @@ import { cached } from "@/lib/cache";
  * The threshold line separates discard/monitor/escalate zones.
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("xai:boundary", 30_000, async () => {
       const result = await queryClickHouse<{

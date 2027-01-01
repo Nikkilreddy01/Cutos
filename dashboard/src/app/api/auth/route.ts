@@ -1,12 +1,16 @@
+import { checkRateLimit, getClientId } from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import {
-  validateCredentials,
+  authenticate,
+  LEGACY_COOKIE,
   createSessionToken,
   AUTH_COOKIE,
   TOKEN_MAX_AGE,
 } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
+  const limited = await checkRateLimit(getClientId(req), { maxTokens: 10, refillRate: 0.2 }, "/api/auth");
+  if (limited) return limited;
   try {
     const body = await req.json();
     const { username, password } = body;
@@ -31,18 +35,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!validateCredentials(username, password)) {
+    const role = authenticate(username, password);
+    if (!role) {
       return NextResponse.json(
         { error: "Invalid credentials" },
         { status: 401 },
       );
     }
 
-    const token = createSessionToken();
+    const token = createSessionToken(username, role);
     const res = NextResponse.json({ ok: true });
     res.cookies.set(AUTH_COOKIE, token, {
       httpOnly: true,
-      secure: process.env.CLIF_HTTPS === "true",
+      secure: (process.env.CUTOS_HTTPS ?? process.env.CLIF_HTTPS) === "true",
       sameSite: "lax",
       path: "/",
       maxAge: TOKEN_MAX_AGE,
@@ -56,9 +61,10 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE() {
   const res = NextResponse.json({ ok: true });
+  res.cookies.delete(LEGACY_COOKIE);
   res.cookies.set(AUTH_COOKIE, "", {
     httpOnly: true,
-    secure: process.env.CLIF_HTTPS === "true",
+    secure: (process.env.CUTOS_HTTPS ?? process.env.CLIF_HTTPS) === "true",
     sameSite: "lax",
     path: "/",
     maxAge: 0,

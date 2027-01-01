@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { emitAuditEvent } from "@/lib/audit";
-import { getSession, hasRole } from "@/lib/auth";
+import { getSession, hasRole, requireRole } from "@/lib/auth";
 import {
   BUILTIN_PLAYBOOKS,
   dispatchWebhookWithRetry,
@@ -17,6 +17,8 @@ const SECUREBANK_URL = process.env.SECUREBANK_URL || "http://clif-securebank:500
  * GET /api/soar/playbooks — List available SOAR response playbooks.
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   return NextResponse.json({ playbooks: BUILTIN_PLAYBOOKS });
 }
 

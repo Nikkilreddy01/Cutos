@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
@@ -53,6 +54,8 @@ async function probeAgentsViaCluster(): Promise<
  * GET /api/ai/agents — Get status of all AI agents + recent investigations
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("ai:agents", 120_000, async () => {
       const agents = await probeAgentsViaCluster();

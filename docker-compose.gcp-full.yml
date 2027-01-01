@@ -1183,6 +1183,14 @@ services:
       - "3001:3001"
     environment:
       NODE_ENV: production
+      CUTOS_AUTH_USER: ${CUTOS_AUTH_USER:-${CLIF_AUTH_USER:-}}
+      CUTOS_AUTH_PASS: ${CUTOS_AUTH_PASS:-${CLIF_AUTH_PASS:-}}
+      CUTOS_AUTH_SECRET: ${CUTOS_AUTH_SECRET:-${CLIF_AUTH_SECRET:-}}
+      CUTOS_AUTH_ROLE: ${CUTOS_AUTH_ROLE:-admin}
+      CUTOS_HTTPS: ${CUTOS_HTTPS:-${CLIF_HTTPS:-false}}
+      CUTOS_TRUST_PROXY: ${CUTOS_TRUST_PROXY:-false}
+      REDIS_REST_URL: ${REDIS_REST_URL:-}
+      REDIS_REST_TOKEN: ${REDIS_REST_TOKEN:-}
       PORT: "3001"
       CH_HOST: clickhouse01
       CH_PORT: "8123"
@@ -1200,7 +1208,7 @@ services:
     networks:
       - clif-net
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/metrics || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/api/health || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3

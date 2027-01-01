@@ -1,5 +1,6 @@
+import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { log } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -9,7 +10,9 @@ const RATE_LIMIT = { maxTokens: 30, refillRate: 3 };
 
 /** Proxy semantic search requests to the LanceDB service */
 export async function GET(req: NextRequest) {
-  const limited = checkRateLimit(getClientId(req), RATE_LIMIT);
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
+  const limited = await checkRateLimit(access.sub, RATE_LIMIT, "/api/semantic-search");
   if (limited) return limited;
 
   const { searchParams } = req.nextUrl;
@@ -58,7 +61,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const limited = checkRateLimit(getClientId(req), RATE_LIMIT);
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
+  const limited = await checkRateLimit(access.sub, RATE_LIMIT, "/api/semantic-search");
   if (limited) return limited;
 
   try {

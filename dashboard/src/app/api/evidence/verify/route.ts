@@ -1,7 +1,8 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse, assertValidTable } from "@/lib/clickhouse";
 import { createHash } from "crypto";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { log } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -77,7 +78,9 @@ function idColumn(table: string): string {
 }
 
 export async function GET(request: Request) {
-  const limited = checkRateLimit(getClientId(request), RATE_LIMIT);
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
+  const limited = await checkRateLimit(access.sub, RATE_LIMIT, "/api/evidence/verify");
   if (limited) return limited;
 
   const { searchParams } = new URL(request.url);

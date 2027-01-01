@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
@@ -11,6 +12,8 @@ import { cached } from "@/lib/cache";
  *   - Selection rate ratio: min/max escalation rate ratio
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("xai:fairness", 120_000, async () => {
       // 1. Demographic parity — escalation rate per source_type (no labels needed)

@@ -1,7 +1,8 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { log } from "@/lib/logger";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +40,9 @@ const STREAM_CACHE_TTL_MS = 3_000;
 const STREAM_STALE_MS = 60_000;
 
 export async function GET(request: Request) {
-  const limited = checkRateLimit(getClientId(request), RATE_LIMIT, "/api/events/stream");
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
+  const limited = await checkRateLimit(access.sub, RATE_LIMIT, "/api/events/stream");
   if (limited) return limited;
 
   const { searchParams } = new URL(request.url);

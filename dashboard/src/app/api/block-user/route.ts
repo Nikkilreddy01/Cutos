@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { emitAuditEvent } from "@/lib/audit";
-import { getSession, hasRole } from "@/lib/auth";
+import { getSession, hasRole, requireRole } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -71,6 +71,8 @@ export async function POST(req: NextRequest) {
  * GET /api/block-user — List blocked users
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const resp = await fetch(`${SECUREBANK_URL}/api/blocked-users`);
     const data = await resp.json();

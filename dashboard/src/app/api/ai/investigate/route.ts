@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 
 const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
@@ -9,6 +10,8 @@ const AI_SERVICE_URL = process.env.AI_SERVICE_URL || "http://localhost:8200";
  * This endpoint provides per-event SHAP explanations via the XAI service.
  */
 export async function POST(req: NextRequest) {
+  const access = await requireRole("analyst");
+  if (access instanceof Response) return access;
   try {
     const body = await req.json();
     const { event } = body;

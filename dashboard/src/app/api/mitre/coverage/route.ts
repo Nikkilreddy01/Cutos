@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { promises as fs } from "fs";
 import path from "path";
 import { NextResponse } from "next/server";
@@ -118,6 +119,8 @@ async function collectYamlFiles(dir: string): Promise<string[]> {
  * GET /api/mitre/coverage — Live MITRE ATT&CK coverage derived from Sigma rules.
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const rulesRoot =
       process.env.SIGMA_RULES_DIR ||

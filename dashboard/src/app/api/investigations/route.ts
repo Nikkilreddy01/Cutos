@@ -1,8 +1,9 @@
+import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { log } from "@/lib/logger";
 import { cached } from "@/lib/cache";
-import { checkRateLimit, getClientId } from "@/lib/rate-limit";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,9 @@ export const dynamic = "force-dynamic";
  *   - offset: pagination offset (default: 0)
  */
 export async function GET(req: NextRequest) {
-  const rateLimited = checkRateLimit(getClientId(req), { maxTokens: 30, refillRate: 2 }, "/api/investigations");
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
+  const rateLimited = await checkRateLimit(access.sub, { maxTokens: 30, refillRate: 2 }, "/api/investigations");
   if (rateLimited) return rateLimited;
 
   const url = req.nextUrl;

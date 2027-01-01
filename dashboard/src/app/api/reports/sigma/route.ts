@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
@@ -12,6 +13,8 @@ import { cached } from "@/lib/cache";
  * - Top firing rules (from security_events categories)
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("reports:sigma", 60_000, async () => {
       const [rulesRes, firingRes, coverageRes, severityDistRes] =

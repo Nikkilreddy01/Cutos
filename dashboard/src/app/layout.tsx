@@ -6,7 +6,7 @@ import { Sidebar } from "@/components/sidebar";
 import { TopBar } from "@/components/top-bar";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ChatWidget } from "@/components/chat-widget";
-import { cookies } from "next/headers";
+import { isAuthenticated } from "@/lib/auth";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -20,8 +20,7 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const cookieStore = await cookies();
-  const hasSession = cookieStore.has("clif_session");
+  const hasSession = await isAuthenticated();
 
   return (
     <html lang="en" suppressHydrationWarning>

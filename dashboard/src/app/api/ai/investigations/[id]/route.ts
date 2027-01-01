@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 
@@ -8,6 +9,8 @@ export async function GET(
   _req: NextRequest,
   { params }: { params: { id: string } },
 ) {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const result = await queryClickHouse<Record<string, unknown>>(
       `SELECT * FROM clif_logs.hunter_investigations

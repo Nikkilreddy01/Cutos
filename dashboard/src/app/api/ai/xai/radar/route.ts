@@ -1,3 +1,4 @@
+import { requireRole } from "@/lib/auth";
 import { NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
 import { cached } from "@/lib/cache";
@@ -20,6 +21,8 @@ const MAC_IP =
  *  6. Interpretab.   — static per-agent value reflecting explainability depth
  */
 export async function GET() {
+  const access = await requireRole("auditor");
+  if (access instanceof Response) return access;
   try {
     const data = await cached("xai:radar", 30_000, async () => {
       // Parallel fetch: XAI status + ClickHouse queries

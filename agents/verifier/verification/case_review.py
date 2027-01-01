@@ -1,6 +1,8 @@
 """Check Hunter's claim using independently stored evidence for this event only."""
 import asyncio
 import logging
+import os
+import re
 from uuid import UUID
 
 from trace_context import parse_traceparent
@@ -14,8 +16,10 @@ CITATIONS = " UNION ALL ".join(
     for table in SOURCES
 )
 ALLOWLIST = """
-SELECT toString(entry_type), entry_value FROM allowlist
-WHERE active AND (expires_at IS NULL OR expires_at > now())
+SELECT toString(entry_type), entry_value,
+       if(reason IN ('deployment','bastion','ci_runner','scanner'), reason, 'exception')
+FROM allowlist FINAL
+WHERE created_at <= now() AND active AND (expires_at IS NULL OR expires_at > now())
 AND entry_value NOT IN ('','0.0.0.0')
 AND ((entry_type='host' AND entry_value={host:String})
   OR (entry_type='ip' AND entry_value={ip:String})
@@ -24,9 +28,20 @@ LIMIT 3
 """
 
 
+BASELINE = """
+SELECT count(), uniqExact(toDate(timestamp)), avg(adjusted_score)
+FROM triage_scores
+WHERE hostname = {host:String} AND event_id != {event:UUID}
+  AND timestamp >= today() - INTERVAL 30 DAY AND timestamp < today()
+"""
+
+
 async def review(ch, payload, fp, evidence, ioc):
     case = dict(hypothesis=payload.get("finding_type"), citations=[], counter_evidence=[],
                 missing=[], ioc_confirmed=ioc.corroborated)
+    techniques = payload.get("mitre_techniques")
+    case["techniques"] = [v for v in techniques[:32] if isinstance(v, str)
+                          and re.fullmatch(r"T[0-9]{4}(?:[.][0-9]{3})?", v)] if isinstance(techniques, list) else []
     if fp.fp_feedback_count:
         case["counter_evidence"].append({"prior_false_positives": fp.fp_feedback_count})
     if not evidence.evidence_verified:
@@ -44,8 +59,8 @@ async def review(ch, payload, fp, evidence, ioc):
     settings = dict(max_execution_time=2, max_rows_to_read=2000000, max_threads=2)
     try:
         result = await asyncio.to_thread(ch.query, ALLOWLIST, parameters=params, settings=settings)
-        for kind, value in result.result_rows:
-            case["counter_evidence"].append({"allowlisted": kind, "value": value})
+        for kind, value, reason in result.result_rows:
+            case["counter_evidence"].append({"allowlisted": kind, "value": value, "reason": reason})
     except Exception:
         case["missing"].append("allowlist_lookup")
         log.warning("Could not check active exceptions")
@@ -62,6 +77,21 @@ async def review(ch, payload, fp, evidence, ioc):
         log.warning("Could not verify trigger row")
     if not case["citations"]:
         case["missing"].append("trigger_row")
+    if os.getenv("VERIFY_HOST_BASELINE") == "true":
+        # Descriptive context only. Repeated malicious activity can also be common.
+        if params["host"] in ("", "unknown") or not case["citations"]:
+            case["missing"].append("host_baseline")
+        else:
+            try:
+                result = await asyncio.to_thread(ch.query, BASELINE, parameters=params, settings=settings)
+                count, days, average = result.result_rows[0]
+                if count:
+                    case["host_baseline"] = dict(events=count, observed_days=days, mean_score=average)
+                if days < 30:
+                    case["missing"].append("complete_30_day_history")
+            except Exception:
+                case["missing"].append("host_baseline")
+                log.warning("Could not read host baseline")
     return case
 
 

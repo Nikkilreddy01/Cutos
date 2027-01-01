@@ -21,9 +21,19 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
             args = (ch, payload, FPResult(), EvidenceResult(), IOCResult())
             rows = SimpleNamespace(result_rows=[("raw_logs", event)])
             empty = SimpleNamespace(result_rows=[])
-            ch.query.side_effect = [empty, rows, SimpleNamespace(result_rows=[("host", "fixture")]), rows]
+            ch.query.side_effect = [empty, rows, SimpleNamespace(result_rows=[("host", "fixture", "bastion")]), rows]
             self.assertFalse(needs_review(await review(*args)))
-            self.assertTrue(needs_review(await review(*args)))
+            exception = await review(*args)
+            self.assertTrue(needs_review(exception))
+            self.assertEqual(exception["counter_evidence"][0]["reason"], "bastion")
+            with patch.dict("os.environ", VERIFY_HOST_BASELINE="true"):
+                payload["mitre_techniques"] = ["T1110", "invalid"]
+                ch.query.side_effect = [empty, rows, SimpleNamespace(result_rows=[(55, 12, 0.2)])]
+                case = await review(*args)
+                self.assertEqual(case["techniques"], ["T1110"])
+                self.assertEqual(case["host_baseline"]["events"], 55)
+                self.assertIn("complete_30_day_history", case["missing"])
+                self.assertNotIn("fixture", ch.query.call_args.args[0])
             ch.query.side_effect = [empty, empty, empty]
             self.assertIn("trigger_row", (await review(*args))["missing"])
             payload.pop("traceparent")

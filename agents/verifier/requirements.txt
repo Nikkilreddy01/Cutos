@@ -3,7 +3,7 @@ fastapi==0.109.0
 uvicorn==0.30.0
 
 # ── Async Kafka client ───────────────────────────────────────────────────────
-aiokafka==0.10.0
+aiokafka==0.15.0
 python-snappy==0.7.3
 
 # ── ClickHouse client (HTTP-based, same version as consumer) ─────────────────

@@ -25,6 +25,7 @@ Verification flow per message:
 from __future__ import annotations
 
 import asyncio
+from batch_consumer import consume_batches
 import os
 from verification.case_review import review, needs_review
 import concurrent.futures
@@ -216,13 +217,14 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         group_id=CONSUMER_GROUP_ID,
         auto_offset_reset=KAFKA_AUTO_OFFSET_RESET,
         max_poll_records=KAFKA_MAX_POLL_RECORDS,
-        enable_auto_commit=True,
+        enable_auto_commit=False,
     )
     await consumer.start()
     _state["consumer"] = consumer
 
     # Start the main processing loop
-    asyncio.create_task(_consume_loop(), name="verifier-consume")
+    _state["shutdown_event"] = asyncio.Event()
+    consume_task = asyncio.create_task(_consume_loop(), name="verifier-consume")
 
     log.info("Verifier Agent ready — consuming from %s", TOPIC_INPUT)
 
@@ -230,11 +232,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Shutdown
     log.info("Verifier Agent shutting down …")
+    _state["shutdown_event"].set()
     try:
-        await consumer.commit()
-        log.info("Final offset commit succeeded")
-    except Exception as e:
-        log.warning("Final offset commit failed: %s", e)
+        await asyncio.wait_for(consume_task, timeout=30)
+    except asyncio.TimeoutError:
+        log.warning("Unfinished verification batch will be replayed")
     await consumer.stop()
     await producer.stop()
     executor.shutdown(wait=False)
@@ -301,7 +303,6 @@ def _is_duplicate(alert_id: str) -> bool:
 async def _consume_loop() -> None:
     consumer: AIOKafkaConsumer = _state["consumer"]
     sem = asyncio.Semaphore(VERIFIER_CONCURRENCY)
-    pending: list = []
 
     async def _handle(msg) -> None:
         async with sem:
@@ -312,7 +313,9 @@ async def _consume_loop() -> None:
                 return
             try:
                 payload = orjson.loads(msg.value)
-            except (orjson.JSONDecodeError, UnicodeDecodeError) as exc:
+                if not isinstance(payload, dict):
+                    raise ValueError
+            except (ValueError, TypeError) as exc:
                 _stats["errors"] += 1
                 log.warning("Skipping malformed message offset=%s: %s", msg.offset, exc)
                 return
@@ -330,17 +333,10 @@ async def _consume_loop() -> None:
                 _stats["errors"] += 1
                 log.error("Error processing message: %s", exc, exc_info=True)
 
-    while True:
-        try:
-            async for msg in consumer:
-                task = asyncio.create_task(_handle(msg))
-                pending.append(task)
-                # Reap finished tasks to avoid unbounded growth
-                pending[:] = [t for t in pending if not t.done()]
-        except Exception as exc:  # noqa: BLE001
-            _stats["errors"] += 1
-            log.error("Consume loop error (restarting in 2s): %s", exc, exc_info=True)
-            await asyncio.sleep(2)
+                _dedup_cache.pop(alert_id, None)
+                raise
+
+    await consume_batches(consumer, _state["shutdown_event"], _handle, KAFKA_MAX_POLL_RECORDS)
 
 
 # ---------------------------------------------------------------------------

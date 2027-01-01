@@ -22,6 +22,7 @@ RUN mkdir -p /app/models
 RUN mkdir -p /app/sigma/rules
 
 COPY verifier/trace_context.py .
+COPY verifier/batch_consumer.py .
 
 EXPOSE 8400
 

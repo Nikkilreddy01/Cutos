@@ -22,6 +22,7 @@ Investigation flow per message:
 from __future__ import annotations
 
 import asyncio
+from batch_consumer import consume_batches
 import concurrent.futures
 import json
 import logging
@@ -218,7 +219,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         group_id=CONSUMER_GROUP_ID,
         auto_offset_reset=KAFKA_AUTO_OFFSET_RESET,
         max_poll_records=KAFKA_MAX_POLL_RECORDS,
-        enable_auto_commit=True,
+        enable_auto_commit=False,
     )
     await consumer.start()
     _state["consumer"] = consumer
@@ -243,11 +244,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except asyncio.TimeoutError:
         log.warning("Consume loop did not finish within 30s, cancelling")
         consume_task.cancel()
-    try:
-        await consumer.commit()
-        log.info("Final offset commit succeeded")
-    except Exception as e:
-        log.warning("Final offset commit failed: %s", e)
     await consumer.stop()
     await producer.stop()
     # Shutdown shared httpx client
@@ -340,60 +336,30 @@ def _is_duplicate(payload: Dict[str, Any]) -> bool:
     return False
 
 
-async def _guarded_process(payload: Dict[str, Any]) -> None:
-    """Run a single investigation under the concurrency semaphore."""
-    async with _sem:
-        try:
-            await _process_message(payload)
-        except Exception as exc:  # noqa: BLE001
-            _stats["errors"] += 1
-            log.error("Error processing message: %s", exc, exc_info=True)
-
-
 async def _consume_loop() -> None:
-    consumer: AIOKafkaConsumer = _state["consumer"]
-    shutdown_event: asyncio.Event = _state["shutdown_event"]
-    pending: list = []
+    async def handle(msg):
+        async with _sem:
+            _stats["messages_received"] += 1
+            try:
+                payload = orjson.loads(msg.value)
+                if not isinstance(payload, dict):
+                    raise ValueError
+            except (ValueError, TypeError):
+                _stats["errors"] += 1
+                log.warning("Skipping malformed message offset=%s", msg.offset)
+                return
+            if _is_duplicate(payload):
+                _stats["messages_skipped_dedup"] += 1
+                return
+            try:
+                await _process_message(payload)
+            except Exception:
+                _dedup_cache.pop(_dedup_key(payload), None)
+                _stats["errors"] += 1
+                log.exception("Hunter processing failed at offset %s", msg.offset)
+                raise
 
-    while not shutdown_event.is_set():
-        try:
-            async for msg in consumer:
-                if shutdown_event.is_set():
-                    break
-                _stats["messages_received"] += 1
-
-                # --- Deserialize value ---
-                try:
-                    payload = orjson.loads(msg.value)
-                except (orjson.JSONDecodeError, UnicodeDecodeError) as exc:
-                    _stats["errors"] += 1
-                    log.warning("Skipping malformed message offset=%s: %s", msg.offset, exc)
-                    continue
-
-                # --- Dedup check ---
-                if _is_duplicate(payload):
-                    _stats["messages_skipped_dedup"] += 1
-                    continue
-
-                # Launch bounded-concurrent investigation
-                task = asyncio.create_task(_guarded_process(payload))
-                pending.append(task)
-
-                # Reap finished tasks to avoid unbounded growth
-                pending = [t for t in pending if not t.done()]
-        except Exception as exc:  # noqa: BLE001
-            _stats["errors"] += 1
-            log.error("Consume loop error (restarting in 2s): %s", exc, exc_info=True)
-            await asyncio.sleep(2)
-
-    # Drain pending investigations before exiting
-    if pending:
-        log.info("Draining %d pending investigations …", len(pending))
-        done, not_done = await asyncio.wait(pending, timeout=25.0)
-        if not_done:
-            log.warning("%d investigations did not finish in time", len(not_done))
-            for t in not_done:
-                t.cancel()
+    await consume_batches(_state["consumer"], _state["shutdown_event"], handle, KAFKA_MAX_POLL_RECORDS)
 
 
 # ---------------------------------------------------------------------------

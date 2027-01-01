@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { emitAuditEvent } from "@/lib/audit";
+import { getSession, hasRole } from "@/lib/auth";
 import {
   BUILTIN_PLAYBOOKS,
   dispatchWebhookWithRetry,
@@ -25,6 +27,21 @@ export async function GET() {
  */
 export async function POST(req: NextRequest) {
   try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+    if (!hasRole(session, "analyst")) {
+      emitAuditEvent({
+        actor: session.sub,
+        role: session.role,
+        action: "soar.playbook.execute",
+        target: "unknown",
+        outcome: "denied",
+      });
+      return NextResponse.json({ error: "Insufficient role (analyst required)" }, { status: 403 });
+    }
+
     const body = await req.json();
     const playbookId = typeof body?.playbook_id === "string" ? body.playbook_id : "";
     const playbook = getPlaybookById(playbookId);
@@ -49,6 +66,14 @@ export async function POST(req: NextRequest) {
     const plan = planPlaybookExecution(playbook, context, { dryRun, approved });
 
     if (dryRun) {
+      emitAuditEvent({
+        actor: session.sub,
+        role: session.role,
+        action: "soar.playbook.dry_run",
+        target: playbook.id,
+        outcome: "dry_run",
+        investigationId: context.investigation_id,
+      });
       return NextResponse.json({
         playbook_id: playbook.id,
         mode: "dry_run",

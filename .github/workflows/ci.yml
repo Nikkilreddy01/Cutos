@@ -21,6 +21,7 @@ jobs:
           version: v1.32.4
       - name: Validate Helm and Kustomize profiles
         run: |
+          docker compose -f docker-compose.playground.yml config -q
           helm lint charts/cutos --strict --set existingSecret=ci
           helm template ci charts/cutos --set existingSecret=ci > /dev/null
           profile=existingSecret=ci,tenant.enabled=true,tenant.createNamespace=true,keda.enabled=true
@@ -52,7 +53,7 @@ jobs:
         run: |
           sha256sum --check agents/models.sha256
           python3 -m pip install --quiet pyyaml aiokafka chdb -r agents/triage/requirements.txt
-          python3 -m unittest tests/test_case_review.py tests/test_pipeline_trace.py tests/test_trace_migration.py -v
+          python3 -m unittest tests/test_offline_export.py tests/test_case_review.py tests/test_pipeline_trace.py tests/test_trace_migration.py -v
       - name: Validate Sigma rules, DLQ config, connectors, and scan tracked files
         run: |
           python3 scripts/security/validate_sigma_rules.py
@@ -76,6 +77,30 @@ jobs:
             tests/test_backtest_sigma.py \
             tests/test_trace_context.py \
             -v
+
+  playground:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: docker-compose.playground.yml
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Exercise synthetic incident and offline export
+        run: |
+          docker compose up -d --build
+          npm install --prefix "$RUNNER_TEMP" playwright-core@1.51.1
+          curl --retry 60 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:8790/ -o /dev/null
+          NODE_PATH="$RUNNER_TEMP/node_modules" CHROMIUM="$(command -v google-chrome)" OUTPUT_DIR="$RUNNER_TEMP" node demo/playground/browser.cjs
+          docker compose run --rm --no-deps viewer python replay.py --count 10000
+      - if: failure()
+        run: docker compose logs --tail 30 viewer triage hunter verifier consumer
+      - if: always()
+        run: docker compose down -v
 
   dashboard:
     name: Dashboard lint, typecheck & build

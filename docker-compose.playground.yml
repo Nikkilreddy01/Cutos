@@ -1,0 +1,114 @@
+name: cutos-playground
+x-env: &env
+  CLICKHOUSE_HOST: clickhouse
+  CLICKHOUSE_USER: playground
+  CLICKHOUSE_PORT: "8123"
+  KAFKA_BROKERS: redpanda:9092
+  KAFKA_OFFSET_RESET: earliest
+  VECTOR_KAFKA_BROKERS: redpanda:9092
+  VECTOR_HOST: vector
+  LANCEDB_URL: ""
+  REQUIRE_HMAC: "true"
+  VERIFY_TRIGGER_ROWS: "true"
+  SKIP_NEGATIVE_VERDICTS: "false"
+  BATCH_SIZE: "200"
+  BATCH_TIMEOUT_MS: "200"
+  HUNTER_CONCURRENCY: "2"
+  VERIFIER_CONCURRENCY: "2"
+x-client: &client
+  environment: *env
+  volumes: &keys
+    - keys:/run/demo:ro
+    - ./demo/playground/start.sh:/start.sh:ro
+  entrypoint: ["/bin/sh", "/start.sh"]
+  depends_on:
+    init: {condition: service_completed_successfully}
+x-view: &view
+  build:
+    context: .
+    dockerfile: demo/playground/Dockerfile
+  image: cutos-local-playground
+  pull_policy: build
+services:
+  setup:
+    image: python:3.12-slim
+    volumes: [keys:/keys]
+    command:
+      - python
+      - -c
+      - |
+        import secrets, pathlib
+        for name in ["password","hmac"]:
+            path = pathlib.Path("/keys") / name
+            if not path.exists():
+                path.write_text(secrets.token_hex(32))
+  clickhouse:
+    image: clickhouse/clickhouse-server:25.3
+    depends_on:
+      setup: {condition: service_completed_successfully}
+    environment:
+      CLICKHOUSE_USER: playground
+      CLICKHOUSE_DB: clif_logs
+    volumes: *keys
+    entrypoint: ["/bin/sh", "/start.sh", "/entrypoint.sh", "clickhouse-server"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8123/ping"]
+      interval: 3s
+      retries: 30
+  redpanda:
+    image: redpandadata/redpanda:v24.2.8
+    command: [redpanda, start, --mode, dev-container, --smp, "1", --memory, 1G, --kafka-addr, "0.0.0.0:9092", --advertise-kafka-addr, "redpanda:9092"]
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "info", "-X", "brokers=localhost:9092"]
+      interval: 3s
+      retries: 30
+  init:
+    <<: [*view, *client]
+    depends_on:
+      clickhouse: {condition: service_healthy}
+      redpanda: {condition: service_healthy}
+    command: ["python", "-c", "from topics import create_topics; from replay import database; from schema import local_schema; create_topics(); ch=database(); [ch.command(sql) for sql in local_schema()]"]
+  vector:
+    image: timberio/vector:0.42.0-distroless-libc
+    depends_on:
+      init: {condition: service_completed_successfully}
+    environment:
+      VECTOR_KAFKA_BROKERS: redpanda:9092
+    volumes: ["./vector/vector.yaml:/etc/vector/vector.yaml:ro"]
+    command: ["--config", "/etc/vector/vector.yaml"]
+  consumer:
+    <<: *client
+    build: ./consumer-go
+    command: ["consumer"]
+    environment:
+      <<: *env
+      CLICKHOUSE_PORT: "9000"
+      CONSUMER_FLUSH_INTERVAL_SEC: "0.3"
+      CONSUMER_FLUSH_WORKERS: "2"
+      CONSUMER_BATCH_SIZE: "1000"
+  triage:
+    <<: *client
+    build: {context: ./agents, dockerfile: triage/Dockerfile}
+    volumes:
+      - keys:/run/demo:ro
+      - ./demo/playground/start.sh:/start.sh:ro
+      - ./agents/triage/models:/models:ro
+    command: ["python", "app.py"]
+  hunter:
+    <<: *client
+    build: {context: ./agents, dockerfile: hunter/Dockerfile}
+    command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8400", "--loop", "asyncio"]
+  verifier:
+    <<: *client
+    build: ./agents/verifier
+    command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8500", "--loop", "asyncio"]
+  viewer:
+    <<: [*view, *client]
+    depends_on: [vector, consumer, triage, hunter, verifier]
+    command: ["python", "-u", "viewer.py"]
+    ports: ["127.0.0.1:8790:8790"]
+networks:
+  default:
+    internal: true
+volumes:
+  keys:

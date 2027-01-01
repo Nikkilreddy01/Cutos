@@ -1,0 +1,16 @@
+**
+!demo/
+!demo/playground/
+!demo/playground/*.py
+!demo/playground/*.mjs
+!demo/playground/index.html
+!scripts/
+!scripts/security/
+!scripts/security/verify_chain_of_custody.py
+!clickhouse/
+!clickhouse/schema.sql
+!clickhouse/hunter_schema.sql
+!dashboard/
+!dashboard/src/
+!dashboard/src/lib/
+!dashboard/src/lib/soar.ts

@@ -1,0 +1,121 @@
+{{- if .Values.hunter.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cutos.fullname" . }}-hunter
+  namespace: {{ include "cutos.namespace" . }}
+  labels:
+    {{- include "cutos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: hunter
+spec:
+  replicas: {{ .Values.hunter.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: hunter
+  template:
+    metadata:
+      labels:
+        {{- include "cutos.labels" . | nindent 8 }}
+        app.kubernetes.io/component: hunter
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: hunter
+          image: {{ .Values.hunter.image | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "cutos.fullname" . }}-config
+          env:
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cutos.secretName" . }}
+                  key: CLICKHOUSE_USER
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cutos.secretName" . }}
+                  key: CLICKHOUSE_PASSWORD
+          resources:
+            {{- toYaml .Values.hunter.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+{{- end }}
+---
+{{- if .Values.verifier.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "cutos.fullname" . }}-verifier
+  namespace: {{ include "cutos.namespace" . }}
+  labels:
+    {{- include "cutos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: verifier
+spec:
+  replicas: {{ .Values.verifier.replicas }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ .Release.Name }}
+      app.kubernetes.io/component: verifier
+  template:
+    metadata:
+      labels:
+        {{- include "cutos.labels" . | nindent 8 }}
+        app.kubernetes.io/component: verifier
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: verifier
+          image: {{ .Values.verifier.image | quote }}
+          imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          ports:
+            - containerPort: {{ .Values.verifier.port }}
+              name: http
+          envFrom:
+            - configMapRef:
+                name: {{ include "cutos.fullname" . }}-config
+          env:
+            - name: CLICKHOUSE_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cutos.secretName" . }}
+                  key: CLICKHOUSE_USER
+            - name: CLICKHOUSE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cutos.secretName" . }}
+                  key: CLICKHOUSE_PASSWORD
+          resources:
+            {{- toYaml .Values.verifier.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "cutos.fullname" . }}-verifier
+  namespace: {{ include "cutos.namespace" . }}
+  labels:
+    {{- include "cutos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: verifier
+spec:
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: verifier
+  ports:
+    - name: http
+      port: {{ .Values.verifier.port }}
+      targetPort: http
+{{- end }}

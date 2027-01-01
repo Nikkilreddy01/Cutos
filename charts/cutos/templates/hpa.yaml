@@ -1,0 +1,77 @@
+{{- if and .Values.dashboard.enabled .Values.dashboard.hpa.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "cutos.fullname" . }}-dashboard
+  namespace: {{ include "cutos.namespace" . }}
+  labels:
+    {{- include "cutos.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "cutos.fullname" . }}-dashboard
+  minReplicas: {{ .Values.dashboard.hpa.minReplicas }}
+  maxReplicas: {{ .Values.dashboard.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.dashboard.hpa.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.dashboard.hpa.targetMemoryUtilizationPercentage }}
+---
+{{- end }}
+{{- if and .Values.hunter.enabled .Values.hunter.hpa.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "cutos.fullname" . }}-hunter
+  namespace: {{ include "cutos.namespace" . }}
+  labels:
+    {{- include "cutos.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "cutos.fullname" . }}-hunter
+  minReplicas: {{ .Values.hunter.hpa.minReplicas }}
+  maxReplicas: {{ .Values.hunter.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.hunter.hpa.targetCPUUtilizationPercentage }}
+---
+{{- end }}
+{{- if and .Values.verifier.enabled .Values.verifier.hpa.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "cutos.fullname" . }}-verifier
+  namespace: {{ include "cutos.namespace" . }}
+  labels:
+    {{- include "cutos.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "cutos.fullname" . }}-verifier
+  minReplicas: {{ .Values.verifier.hpa.minReplicas }}
+  maxReplicas: {{ .Values.verifier.hpa.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.verifier.hpa.targetCPUUtilizationPercentage }}
+{{- end }}

@@ -1,0 +1,84 @@
+global:
+  imagePullPolicy: IfNotPresent
+
+tenant:
+  enabled: false
+  id: "default"
+  createNamespace: false
+
+existingSecret: ""
+
+secrets:
+  clickhouseUser: ""
+  clickhousePassword: ""
+  minioRootUser: ""
+  minioRootPassword: ""
+  grafanaAdminUser: ""
+  grafanaAdminPassword: ""
+
+config:
+  clickhouseHost: "clickhouse"
+  clickhousePort: "8123"
+  clickhouseDatabase: "clif_logs"
+  redpandaBrokers: "redpanda:9092"
+  soarWebhookUrl: ""
+  stixFeedUrl: ""
+  stixMinConfidence: "60"
+  enableLlmChat: "false"
+
+dashboard:
+  enabled: true
+  image: "cutos/dashboard:8.1.0"
+  replicas: 2
+  port: 3000
+  resources:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  hpa:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: 80
+
+hunter:
+  enabled: true
+  image: "cutos/hunter-agent:8.1.0"
+  replicas: 1
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
+  hpa:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+
+verifier:
+  enabled: true
+  image: "cutos/verifier-agent:8.1.0"
+  replicas: 1
+  port: 8500
+  resources:
+    requests:
+      cpu: 500m
+      memory: 512Mi
+    limits:
+      cpu: 2000m
+      memory: 2Gi
+  hpa:
+    enabled: true
+    minReplicas: 1
+    maxReplicas: 6
+    targetCPUUtilizationPercentage: 70
+
+networkPolicy:
+  enabled: true

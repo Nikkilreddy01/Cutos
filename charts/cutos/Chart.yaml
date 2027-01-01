@@ -1,0 +1,12 @@
+apiVersion: v2
+name: cutos
+description: Helm chart for deploying Cutos AI Security Operations on Kubernetes with optional multi-tenant isolation and autoscaling.
+type: application
+version: 0.1.0
+appVersion: "8.1.0"
+keywords:
+  - siem
+  - security
+  - soc
+  - ai-agents
+  - cutos

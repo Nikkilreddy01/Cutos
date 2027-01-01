@@ -42,6 +42,7 @@ from config import (
     SIGMA_RULES_DIR,
 )
 from models import SigmaHit
+from .compiler import compile_detection, evaluate_batch
 
 log = logging.getLogger(__name__)
 
@@ -82,6 +83,8 @@ class SigmaEngine:
                 with open(path, "r", encoding="utf-8") as fh:
                     rule = yaml.safe_load(fh)
                 if self._validate_rule(rule, path):
+                    if "clickhouse" not in rule["detection"]:
+                        rule["_ast"] = compile_detection(rule["detection"])
                     self._rules.append(rule)
                     loaded += 1
             except Exception as exc:  # noqa: BLE001
@@ -140,9 +143,20 @@ class SigmaEngine:
         """
         hits: List[SigmaHit] = []
 
+        structured = [r for r in self._rules if "_ast" in r]
+        nodes = [r["_ast"] for r in structured]
+        results = None
+        if nodes and ch_client is not None:
+            try:
+                results = evaluate_batch(nodes, triage_payload, ch_client)
+            except Exception:
+                log.warning("Sigma batch unavailable, evaluating locally with RE2")
+        if results is None:
+            results = [node.matches(triage_payload) for node in nodes]
+        matches = dict(zip((r["id"] for r in structured), results))
         for rule in self._rules:
             try:
-                hit = self._evaluate_rule(rule, triage_payload, ch_client)
+                hit = self._evaluate_rule(rule, triage_payload, ch_client, matches.get(rule["id"]))
                 if hit:
                     hits.append(hit)
             except Exception as exc:  # noqa: BLE001
@@ -156,11 +170,12 @@ class SigmaEngine:
         rule: Dict[str, Any],
         payload: Dict[str, Any],
         ch_client: Optional[Any],
+        structured_match: Optional[bool] = None,
     ) -> Optional[SigmaHit]:
         """Return a SigmaHit if *rule* fires, else None."""
         detection = rule.get("detection", {})
         condition = str(detection.get("condition", "or")).lower()
-        results: List[bool] = []
+        results: List[bool] = [] if structured_match is None else [bool(structured_match)]
 
         # --- keyword check ---------------------------------------------------
         keywords: List[str] = detection.get("keywords", [])

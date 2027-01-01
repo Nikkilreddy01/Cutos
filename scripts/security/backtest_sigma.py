@@ -13,6 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from agents.hunter.sigma.compiler import compile_detection
 
 
 def _event_matches(event: dict[str, Any], keywords: list[str], condition: str) -> bool:
@@ -32,6 +36,7 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5) -
     keywords = [str(k) for k in (detection.get("keywords") or []) if str(k).strip()]
     condition = str(detection.get("condition") or "or").strip().lower()
 
+    node = None if "keywords" in detection or "clickhouse" in detection else compile_detection(detection)
     total = 0
     matched = 0
     tp = fp = fn = tn = 0
@@ -45,7 +50,7 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5) -
                 continue
             event = json.loads(raw)
             total += 1
-            hit = _event_matches(event, keywords, condition)
+            hit = node.matches(event) if node else _event_matches(event, keywords, condition)
             if hit:
                 matched += 1
                 if len(samples) < max_samples:
@@ -82,6 +87,7 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5) -
             "tn": tn,
             "precision": round(precision, 4),
             "recall": round(recall, 4),
+            "false_positive_rate": round(fp / (fp + tn), 4) if fp + tn else None,
         }
     return result
 

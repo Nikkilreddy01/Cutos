@@ -1,0 +1,14 @@
+title: Failed SSH password for root outside maintenance telemetry
+id: cutos-ssh-root-001
+severity: medium
+status: experimental
+category: syslog
+tags: [attack.t1110, attack.credential_access]
+detection:
+  selection_failure:
+    message|contains: "Failed password for root from "
+  selection_protocol:
+    message|endswith: " ssh2"
+  filter_test:
+    source_type: maintenance
+  condition: all of selection_* and not filter_test

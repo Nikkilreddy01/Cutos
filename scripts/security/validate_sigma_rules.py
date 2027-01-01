@@ -13,6 +13,10 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from agents.hunter.sigma.compiler import compile_detection
 
 VALID_SEVERITIES = {"low", "medium", "high", "critical", "informational"}
 TECHNIQUE_TAG_RE = re.compile(r"^attack\.t\d{4}(?:\.\d{3})?$", re.IGNORECASE)
@@ -69,7 +73,12 @@ def validate_rules(rules_dir: Path) -> list[str]:
         detection = doc.get("detection")
         if isinstance(detection, dict):
             ch_sql = str(detection.get("clickhouse", "")).strip()
-            if not ch_sql or "SELECT" not in ch_sql.upper():
+            if "clickhouse" not in detection:
+                try:
+                    compile_detection(detection)
+                except ValueError as exc:
+                    errors.append(f"{path}: {exc}")
+            elif not ch_sql or "SELECT" not in ch_sql.upper():
                 errors.append(f"{path}: detection.clickhouse must contain a SELECT query")
         elif "detection" in doc:
             errors.append(f"{path}: 'detection' must be a mapping")

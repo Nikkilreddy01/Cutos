@@ -1,0 +1,32 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /dashboard
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: pip
+    directory: /agents/hunter
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: pip
+    directory: /agents/triage
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: pip
+    directory: /agents/verifier
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: gomod
+    directory: /consumer-go
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

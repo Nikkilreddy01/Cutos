@@ -1,14 +1,50 @@
-# Chrontinal — Cognitive Log Investigation Framework
+# Cutos — Self-Hosted AI SIEM
 
 <p align="center">
-<strong>An Agentic SIEM Platform with Autonomous AI Threat Detection, Investigation, and Explainable Verdicts</strong>
+  <strong>Self-hosted AI SIEM for real-time log ingestion, autonomous threat investigation, ClickHouse analytics, and SOC response.</strong>
 </p>
 
 <p align="center">
-<em>High-throughput distributed log pipeline (Vector → Redpanda → ClickHouse → MinIO), Go-based Kafka consumers,<br>
-multi-agent AI investigation pipeline (Triage → Hunter → Verifier) with SHAP-based XAI,<br>
-Merkle evidence chain for forensic integrity, and a 17-page SOC analyst dashboard.</em>
+  <a href="https://github.com/Nikkilreddy01/Cutos/actions/workflows/ci.yml"><img src="https://github.com/Nikkilreddy01/Cutos/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="#ai-agent-pipeline"><img src="https://img.shields.io/badge/MITRE_ATT%26CK-14%2F14_tactics-2ea44f" alt="MITRE ATT&CK Coverage" /></a>
+  <a href="SECURITY.md"><img src="https://img.shields.io/badge/security-policy-blue" alt="Security Policy" /></a>
 </p>
+
+<p align="center">
+  <img src="architecture.svg" alt="Cutos architecture: Vector to Redpanda to Go consumer to ClickHouse, MinIO, LanceDB, and Triage/Hunter/Verifier/XAI agents" width="100%" />
+</p>
+
+### 30-Second Quick Start
+
+```bash
+git clone https://github.com/Nikkilreddy01/Cutos.git
+cd Cutos
+
+# Verify detection rules, ATT&CK coverage, compliance mapping, and secret hygiene
+python3 scripts/validate_sigma_rules.py
+python3 scripts/mitre_coverage.py
+python3 scripts/compliance_report.py
+python3 scripts/check_secrets.py
+
+# Estimate cluster sizing for your target EPS
+python3 scripts/sizing_estimator.py --eps 25000
+
+# Bring up the full stack (configure .env from .env.example first)
+cp .env.example .env
+docker compose -f docker-compose.gcp-full.yml up -d
+```
+
+### Why Cutos Exists
+
+Most SIEMs force a trade-off between **costly proprietary platforms** (Splunk, Sentinel) and **DIY log stacks** that still leave analysts drowning in raw alerts. Cutos combines columnar **ClickHouse** analytics, **Redpanda** streaming, **19 Sigma rules** covering all 14 core MITRE ATT&CK tactics, **multi-agent triage/hunting/verification**, **Merkle-chained forensic integrity**, and **SOAR playbooks with RBAC + audit logging** in one self-hosted repo.
+
+| Capability | Cutos | Traditional ELK / DIY | Proprietary SaaS SIEM |
+|---|---|---|---|
+| **Cost model** | Self-hosted (no per-GB license) | Self-hosted (high JVM/RAM cost) | High per-GB / ingestion fees |
+| **Autonomous investigation** | Triage → Hunter → Verifier + XAI | Manual queries / bolt-on rules | Add-on AI tiers |
+| **Storage engine** | ClickHouse + tiered MinIO/S3 | Elasticsearch | Vendor-managed |
+| **Forensic integrity** | SHA-256 Merkle chain + hash-chained audit logs | Manual export/hashing | Varies by vendor |
+| **Compliance mapping** | Built-in SOC 2 / ISO 27001 / PCI-DSS / NIST | Manual | Built-in (paid) |
 
 ---
 

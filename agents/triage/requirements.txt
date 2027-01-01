@@ -6,7 +6,7 @@ onnxruntime>=1.17,<2.0
 numpy>=1.24,<3.0
 
 # Kafka / Messaging
-confluent-kafka>=2.3
+confluent-kafka>=2.16.2
 
 # Web / Health Endpoint
 flask>=3.0

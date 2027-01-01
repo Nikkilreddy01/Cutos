@@ -158,6 +158,8 @@ async def _wait_for_lancedb(max_retries: int = 20, delay: float = 3.0) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     log.info("Verifier Agent starting up …")
+    if REQUIRE_HMAC and not message_signer.signing_enabled():
+        raise RuntimeError("REQUIRE_HMAC needs CLIF_HMAC_KEY")
     _stats["started_at"] = datetime.now(tz=timezone.utc).isoformat()
 
     # Health gates
@@ -481,7 +483,7 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     # Publish
     # -------------------------------------------------------------------
     writer: OutputWriter = _state["output_writer"]
-    await writer.publish_verdict(TOPIC_OUTPUT, final)
+    await writer.publish_verdict(TOPIC_OUTPUT, final, payload)
 
     # Update stats
     if verd == "true_positive":

@@ -2,8 +2,8 @@
 Output Writer – publishes the HunterVerdict to the `hunter-results` Kafka
 topic and optionally writes training data to ClickHouse.
 
-The Kafka message schema must match what consumer/app.py
-`_build_hunter_investigation_row()` expects.
+The Kafka message schema must match what consumer-go/schema.go
+`buildHunterInvestigationRow()` expects.
 """
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from typing import Any, Dict
 
 from aiokafka import AIOKafkaProducer  # type: ignore
 
+import message_signer
+from trace_context import propagate, trace_headers
 from models import HunterVerdict
 from training import feature_store, label_builder
 
@@ -29,12 +31,14 @@ class OutputWriter:
         self,
         topic: str,
         verdict: HunterVerdict,
+        source: dict,
     ) -> None:
         """
         Serialise *verdict* to JSON and publish to *topic*.
         Key = alert_id (bytes) for partition stability.
         """
         msg = _verdict_to_dict(verdict)
+        propagate(source, msg)
         value_bytes = json.dumps(msg, default=str).encode("utf-8")
         key_bytes = str(verdict.alert_id).encode("utf-8")
 
@@ -43,6 +47,7 @@ class OutputWriter:
                 topic,
                 value=value_bytes,
                 key=key_bytes,
+                headers=message_signer.make_headers(value_bytes) + trace_headers(msg),
             )
             log.debug(
                 "Published verdict alert_id=%s finding_type=%s score=%.3f",
@@ -91,7 +96,7 @@ class OutputWriter:
 def _verdict_to_dict(verdict: HunterVerdict) -> Dict[str, Any]:
     """
     Convert HunterVerdict to the dict shape expected by the consumer.
-    Only includes fields that _build_hunter_investigation_row() uses.
+    Only includes fields that buildHunterInvestigationRow() uses.
     """
     return {
         "alert_id": str(verdict.alert_id),

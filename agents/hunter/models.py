@@ -237,7 +237,7 @@ class HunterVerdict:
     """
     Complete Hunter investigation result.  
     Field names intentionally match those expected by
-    consumer/_build_hunter_investigation_row().
+    consumer-go/schema.go buildHunterInvestigationRow().
     """
     alert_id: str
     started_at: str            # ISO-8601 UTC

@@ -8,17 +8,20 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Python deps
-COPY requirements.txt .
+COPY hunter/requirements.txt .
 RUN pip install --no-cache-dir --timeout 300 --retries 5 -r requirements.txt
 
 # Application code
-COPY . .
+COPY hunter/ .
+COPY verifier/message_signer.py .
 
 # Models directory (also mounted as a named docker volume)
 RUN mkdir -p /app/models
 
 # Sigma rules directory
 RUN mkdir -p /app/sigma/rules
+
+COPY verifier/trace_context.py .
 
 EXPOSE 8400
 

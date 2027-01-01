@@ -53,6 +53,7 @@ from confluent_kafka import Consumer, KafkaError, KafkaException, Producer
 from flask import Flask, jsonify
 
 import config
+from trace_context import propagate, trace_headers
 from ewma_tracker import CrossHostCorrelator, EWMATracker
 from feature_extractor import FeatureExtractor, FEATURE_NAMES, NUM_FEATURES
 from kill_chain import KillChainTracker
@@ -447,6 +448,7 @@ class TriageProcessor:
         for i, result in enumerate(results):
             event = valid_events[i]
             feat = valid_features[i]
+            propagate(event, result)
             result["event_id"] = event.get("event_id", "")
             result["timestamp"] = event.get("timestamp", "")
             result["model_version"] = self._ensemble.manifest.get("version", "v8")
@@ -747,12 +749,14 @@ class TriageAgent:
             return
 
         for i, result in enumerate(results):
+            headers = trace_headers(result)
             payload = orjson.dumps(result)
 
             # Always publish to triage-scores
             self._producer.produce(
                 topic=config.TOPIC_TRIAGE_SCORES,
                 value=payload,
+                headers=headers,
                 callback=_delivery_callback,
             )
 
@@ -761,6 +765,7 @@ class TriageAgent:
                 self._producer.produce(
                     topic=config.TOPIC_ANOMALY_ALERTS,
                     value=payload,
+                    headers=headers,
                     callback=_delivery_callback,
                 )
 
@@ -769,6 +774,7 @@ class TriageAgent:
                 self._producer.produce(
                     topic=config.TOPIC_HUNTER_TASKS,
                     value=orjson.dumps(hunter_payload),
+                    headers=headers,
                     callback=_delivery_callback,
                 )
 
@@ -821,6 +827,8 @@ class TriageAgent:
             # ── Identity ──────────────────────────────────────────────
             "event_id": result.get("event_id", ""),
             "alert_id": result.get("event_id", ""),
+            "traceparent": result["traceparent"],
+            "ingest_ms": result["ingest_ms"],
             "hostname": hostname,
             "source_ip": source_ip,
             "user_id": user_id,

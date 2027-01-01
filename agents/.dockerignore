@@ -1,0 +1,6 @@
+**/__pycache__
+**/*.pyc
+triage_v6
+triage/models
+Data
+xai-service

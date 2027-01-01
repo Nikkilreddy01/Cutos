@@ -2,8 +2,8 @@
 Output Writer — publish VerifierVerdict to the ``verifier-results`` Kafka
 topic.
 
-The message dict shape must exactly match what consumer/app.py
-``_build_verifier_result_row()`` expects (16 fields).
+The message dict shape must exactly match what consumer-go/schema.go
+``buildVerifierResultRow()`` expects.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from typing import Any
 from aiokafka import AIOKafkaProducer  # type: ignore
 
 import message_signer
+from trace_context import propagate, trace_headers
 from models import VerifierVerdict
 
 log = logging.getLogger(__name__)
@@ -27,12 +28,14 @@ class OutputWriter:
         self,
         topic: str,
         verdict: VerifierVerdict,
+        source: dict,
     ) -> None:
         """
         Serialise *verdict* and publish to *topic*.
         Key = alert_id (bytes) for partition stability.
         """
         msg = _verdict_to_dict(verdict)
+        propagate(source, msg)
         value_bytes = json.dumps(msg, default=str).encode("utf-8")
         key_bytes = str(verdict.alert_id).encode("utf-8")
 
@@ -41,7 +44,7 @@ class OutputWriter:
                 topic,
                 value=value_bytes,
                 key=key_bytes,
-                headers=message_signer.make_headers(value_bytes),
+                headers=message_signer.make_headers(value_bytes) + trace_headers(msg),
             )
             log.debug(
                 "Published verdict alert_id=%s verdict=%s conf=%.3f",
@@ -61,7 +64,7 @@ class OutputWriter:
 def _verdict_to_dict(v: VerifierVerdict) -> dict[str, Any]:
     """
     Convert VerifierVerdict to the dict shape expected by the consumer's
-    ``_build_verifier_result_row()``.
+    ``buildVerifierResultRow()``.
     """
     return {
         "investigation_id": str(v.investigation_id),

@@ -32,7 +32,7 @@ spec:
         clif/tier: compute
       containers:
         - name: consumer
-          image: ghcr.io/clif-siem/consumer:latest    # Built from consumer/
+          image: ghcr.io/clif-siem/consumer-go:latest    # Built from consumer-go/
           env:
             - name: KAFKA_BROKERS
               value: "redpanda-0.redpanda-headless.clif.svc.cluster.local:9092,redpanda-1.redpanda-headless.clif.svc.cluster.local:9092,redpanda-2.redpanda-headless.clif.svc.cluster.local:9092"
@@ -80,17 +80,6 @@ spec:
               memory: 1Gi
           readinessProbe:
             exec:
-              command:
-                - python
-                - -c
-                - "import socket; s=socket.socket(); s.settimeout(2); s.connect(('clickhouse-headless.clif.svc.cluster.local',9000)); s.close()"
+              command: ["sh", "-ec", "nc -z -w 2 $CLICKHOUSE_HOST $CLICKHOUSE_PORT"]
             periodSeconds: 30
-            timeoutSeconds: 10
-          livenessProbe:
-            exec:
-              command:
-                - python
-                - -c
-                - "import socket; s=socket.socket(); s.settimeout(2); s.connect(('clickhouse-headless.clif.svc.cluster.local',9000)); s.close()"
-            initialDelaySeconds: 30
-            periodSeconds: 30
+            timeoutSeconds: 5

@@ -133,7 +133,7 @@
     "cv_metrics": {
       "cv_f1_mean": 0.0,
       "cv_f1_std": 0.0,
-      "cv_auc_mean": 0.0
+      "cv_auc_mean": 0.0,
       "avg_best_iteration": 1800,
       "folds": []
     },

@@ -25,19 +25,18 @@ RUN apt-get update && \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir --timeout 300 --retries 5 -r requirements.txt && \
-    pip cache purge
+COPY triage/requirements.txt .
+RUN pip install --no-cache-dir --timeout 300 --retries 5 -r requirements.txt
 
 # Copy application code
-COPY config.py .
-COPY ewma_tracker.py .
-COPY kill_chain.py .
-COPY feature_extractor.py .
-COPY model_ensemble.py .
-COPY score_fusion.py .
-COPY shap_explainer.py .
-COPY app.py .
+COPY triage/config.py .
+COPY triage/ewma_tracker.py .
+COPY triage/kill_chain.py .
+COPY triage/feature_extractor.py .
+COPY triage/model_ensemble.py .
+COPY triage/score_fusion.py .
+COPY triage/shap_explainer.py .
+COPY triage/app.py .
 
 # Models are mounted as a read-only volume at /models
 # (see docker-compose.pc2.yml: ./agents/triage/models:/models:ro)
@@ -45,6 +44,8 @@ COPY app.py .
 #   /models/lgbm_v8.onnx
 #   /models/feature_scaler_v8.json
 #   /models/manifest_v8.json
+
+COPY verifier/trace_context.py .
 
 EXPOSE 8300
 

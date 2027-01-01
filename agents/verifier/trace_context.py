@@ -38,9 +38,9 @@ def new_trace_context(*, sampled: bool = True) -> TraceContext:
 
 def parse_traceparent(header: str | None) -> TraceContext | None:
     """Parse a W3C traceparent header, returning None if missing or invalid."""
-    if not header or not isinstance(header, str):
+    if not isinstance(header, str) or len(header) != 55 or not header.startswith("00-"):
         return None
-    match = _TRACEPARENT_RE.match(header.strip().lower())
+    match = _TRACEPARENT_RE.match(header)
     if not match:
         return None
     trace_id = match.group("trace_id")
@@ -66,3 +66,14 @@ def child_context(parent_header: str | None) -> TraceContext:
         span_id=secrets.token_hex(8),
         flags=parent.flags,
     )
+
+
+def propagate(source: dict, target: dict) -> None:
+    """Add one child span and carry the original ingress clock, never event time."""
+    target["traceparent"] = child_context(source.get("traceparent")).to_header()
+    start = source.get("ingest_ms")
+    target["ingest_ms"] = start if type(start) is int and 0 < start < 2**63 else 0
+
+
+def trace_headers(payload: dict) -> list[tuple[str, bytes]]:
+    return [("traceparent", payload["traceparent"].encode("ascii"))]

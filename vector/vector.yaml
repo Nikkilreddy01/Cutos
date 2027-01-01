@@ -1,5 +1,5 @@
 # =============================================================================
-# CLIF Vector Pipeline v2 — Full Production Path (Vector → Redpanda → CH)
+# Cutos Vector Pipeline v2 — Full Production Path (Vector → Redpanda → CH)
 # =============================================================================
 #
 # Architecture: Sources → mega_transform → route_by_type → Kafka sinks
@@ -12,7 +12,7 @@
 #   4. No dedup in Vector — push to ClickHouse FINAL if needed
 #   5. All 4 event types route through Redpanda (production path)
 #   6. Consumer batch-inserts to ClickHouse (native TCP, columnar)
-#   7. event_id generated in VRL (UUID v4) for CH ↔ AI linkage
+#   7. Trace starts here. Go and Triage derive event IDs from Kafka coordinates.
 #
 # Delivery guarantees (tuned for throughput, v2.3):
 #   • acks=-1 (all replicas confirm — durable produce, RF=3)
@@ -141,6 +141,7 @@ transforms:
       # agents, Windows agent, etc.) skip ALL regex-based classification.
       # Saves ~18µs per pre-classified event.
       # ══════════════════════════════════════════════════════════════════
+      _ingest_ms = to_unix_timestamp(now(), unit: "milliseconds")
       _skip_classify = false
       if exists(.clif_event_type) && is_string(.clif_event_type) {
         _ct = to_string!(.clif_event_type)
@@ -751,6 +752,12 @@ transforms:
         }
       }
 
+      # Begin a trusted trace after the type-specific object rebuild.
+      _trace = replace(uuid_v4(), "-", "")
+      _span = slice!(replace(uuid_v4(), "-", ""), 0, 16)
+      .traceparent = "00-" + _trace + "-" + _span + "-01"
+      .ingest_ms = _ingest_ms
+      .kafka_headers = { "traceparent": .traceparent }
 
   # ── Route to event-type-specific sinks ──────────────────────────────────
   route_by_type:
@@ -773,12 +780,14 @@ sinks:
   # ── Raw Logs → Redpanda (production path) ───────────────────────────────
   sink_raw_logs:
     type: kafka
+    headers_key: kafka_headers
     inputs:
       - "route_by_type.raw"
     bootstrap_servers: "${VECTOR_KAFKA_BROKERS:-redpanda01:9092}"
     topic: "raw-logs"
     encoding:
       codec: json
+      except_fields: ["kafka_headers"]
     compression: lz4
     batch:
       max_bytes: 10485760
@@ -802,12 +811,14 @@ sinks:
   # ── Security Events → Redpanda (production path) ───────────────────────
   sink_security_events:
     type: kafka
+    headers_key: kafka_headers
     inputs:
       - "route_by_type.security"
     bootstrap_servers: "${VECTOR_KAFKA_BROKERS:-redpanda01:9092}"
     topic: "security-events"
     encoding:
       codec: json
+      except_fields: ["kafka_headers"]
     compression: lz4
     batch:
       max_bytes: 10485760
@@ -831,12 +842,14 @@ sinks:
   # ── Process Events → Redpanda (production path) ────────────────────────
   sink_process_events:
     type: kafka
+    headers_key: kafka_headers
     inputs:
       - "route_by_type.process"
     bootstrap_servers: "${VECTOR_KAFKA_BROKERS:-redpanda01:9092}"
     topic: "process-events"
     encoding:
       codec: json
+      except_fields: ["kafka_headers"]
     compression: lz4
     batch:
       max_bytes: 10485760
@@ -860,12 +873,14 @@ sinks:
   # ── Network Events → Redpanda (production path) ────────────────────────
   sink_network_events:
     type: kafka
+    headers_key: kafka_headers
     inputs:
       - "route_by_type.network"
     bootstrap_servers: "${VECTOR_KAFKA_BROKERS:-redpanda01:9092}"
     topic: "network-events"
     encoding:
       codec: json
+      except_fields: ["kafka_headers"]
     compression: lz4
     batch:
       max_bytes: 10485760
@@ -902,3 +917,22 @@ sinks:
     encoding:
       codec: json
     target: stdout
+
+tests:
+  - name: create a fresh trace and trusted ingestion time
+    inputs:
+      - insert_at: mega_transform
+        type: log
+        log_fields:
+          message: "trace fixture"
+          clif_event_type: raw
+          traceparent: "untrusted"
+          ingest_ms: 1
+    outputs:
+      - extract_from: mega_transform
+        conditions:
+          - type: vrl
+            source: |
+              assert!(match(string!(.traceparent), r'^00-[a-f0-9]{32}-[a-f0-9]{16}-01$'))
+              assert_eq!(.kafka_headers.traceparent, .traceparent)
+              assert!(int!(.ingest_ms) > 1)

@@ -1,4 +1,4 @@
-# CLIF Kubernetes Deployment — Production Architecture
+# Cutos Kubernetes Deployment — Production Architecture
 
 > **SIH1733 Smart India Hackathon** | Cognitive Log Investigation Framework
 
@@ -99,7 +99,7 @@ k8s/
 ### Prerequisites
 - Kubernetes 1.28+ cluster (AKS, EKS, GKE, or K3s)
 - `kubectl` v1.28+
-- Container registry with CLIF images (see Image Build section)
+- Container registry with Cutos images (see Image Build section)
 
 ### Quick Deploy (Development)
 ```bash
@@ -133,10 +133,10 @@ kubectl -n clif get hpa
 # Build and push to your registry
 REGISTRY=ghcr.io/clif-siem
 
-docker build -t $REGISTRY/consumer:latest      ./consumer/
+docker build -t $REGISTRY/consumer-go:latest   ./consumer-go/
 docker build -t $REGISTRY/vector:latest         ./vector/
-docker build -t $REGISTRY/triage-agent:latest   ./agents/triage/
-docker build -t $REGISTRY/hunter-agent:latest   ./agents/hunter/
+docker build -t $REGISTRY/triage-agent:latest   -f agents/triage/Dockerfile ./agents
+docker build -t $REGISTRY/hunter-agent:latest   -f agents/hunter/Dockerfile ./agents
 docker build -t $REGISTRY/verifier-agent:latest ./agents/verifier/
 docker build -t $REGISTRY/ai-classifier:latest  ./ai-agents/
 docker build -t $REGISTRY/merkle:latest         ./merkle-service/

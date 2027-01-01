@@ -626,7 +626,7 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     # -----------------------------------------------------------------------
     # Publish + training write
     # -----------------------------------------------------------------------
-    await writer.publish_verdict(TOPIC_HUNTER_RESULTS, verdict)
+    await writer.publish_verdict(TOPIC_HUNTER_RESULTS, verdict, payload)
     # H1: Run blocking CH INSERT in executor instead of blocking the event loop
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, writer.write_training_data, verdict)
@@ -694,4 +694,4 @@ async def _publish_fast_path_verdict(
         is_fast_path=True,
         sigma_hits=sigma_hits,
     )
-    await writer.publish_verdict(TOPIC_HUNTER_RESULTS, verdict)
+    await writer.publish_verdict(TOPIC_HUNTER_RESULTS, verdict, payload)

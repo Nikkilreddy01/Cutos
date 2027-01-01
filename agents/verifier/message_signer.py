@@ -1,17 +1,5 @@
-"""
-Inter-Agent Message Integrity — HMAC-SHA256 signing and verification.
-
-Provides tamper-proof Kafka message integrity between CLIF pipeline stages
-(Triage → Hunter → Verifier). Each agent signs outgoing messages with a
-shared secret key and verifies incoming signatures.
-
-The HMAC is computed over the message value bytes and attached as a
-Kafka header named 'x-clif-hmac'. Receiving agents verify the header
-before processing the message. Invalid/missing signatures are logged
-and the message is sent to the dead-letter topic.
-
-Security: The shared key MUST be injected via the CLIF_HMAC_KEY
-environment variable. Never hardcode production keys.
+"""Sign serialized Hunter and Verifier payloads when a shared key is configured.
+Verifier can also require a valid Hunter signature before processing.
 """
 from __future__ import annotations
 
@@ -26,27 +14,15 @@ log = logging.getLogger(__name__)
 # Header name used in Kafka message headers
 HMAC_HEADER = "x-clif-hmac"
 
-# Shared secret — injected via environment variable
-_HMAC_KEY: Optional[bytes] = None
+
+def signing_enabled() -> bool:
+    return bool(os.getenv("CLIF_HMAC_KEY"))
 
 
 def _get_key() -> bytes:
-    """Load and cache the HMAC key from the environment."""
-    global _HMAC_KEY
-    if _HMAC_KEY is not None:
-        return _HMAC_KEY
-
-    key_str = os.environ.get("CLIF_HMAC_KEY", "")
-    if not key_str:
-        log.warning(
-            "CLIF_HMAC_KEY not set — using default key. "
-            "Set CLIF_HMAC_KEY in production for inter-agent integrity."
-        )
-        # Default key for development only — NOT for production
-        key_str = "clif-dev-hmac-key-change-in-production"
-
-    _HMAC_KEY = key_str.encode("utf-8")
-    return _HMAC_KEY
+    if not signing_enabled():
+        raise RuntimeError("Set CLIF_HMAC_KEY to enable inter-agent signing")
+    return os.environ["CLIF_HMAC_KEY"].encode("utf-8")
 
 
 def sign(message_bytes: bytes) -> str:
@@ -88,6 +64,8 @@ def make_headers(message_bytes: bytes) -> list:
     Returns list of (header_name, header_value_bytes) tuples
     compatible with both confluent-kafka and aiokafka.
     """
+    if not signing_enabled():
+        return []
     sig = sign(message_bytes)
     return [(HMAC_HEADER, sig.encode("utf-8"))]
 
@@ -111,10 +89,10 @@ def extract_and_verify(
         return False
 
     for name, value in headers:
-        header_name = name if isinstance(name, str) else name.decode("utf-8")
-        if header_name == HMAC_HEADER:
-            sig = value if isinstance(value, str) else value.decode("utf-8")
-            return verify(message_value, sig)
-
-    log.warning("HMAC header '%s' not found in message headers", HMAC_HEADER)
+        if name in (HMAC_HEADER, HMAC_HEADER.encode()):
+            if isinstance(value, bytes):
+                value = value.decode("ascii", errors="replace")
+            if not isinstance(value, str) or not value.isascii() or len(value) != 64:
+                return False
+            return signing_enabled() and verify(message_value, value)
     return False

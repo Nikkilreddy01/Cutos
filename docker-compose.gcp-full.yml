@@ -841,8 +841,8 @@ services:
     container_name: clif-triage-agent
     hostname: clif-triage-agent
     build:
-      context: ./agents/triage
-      dockerfile: Dockerfile
+      context: ./agents
+      dockerfile: triage/Dockerfile
     image: clif-triage-agent:latest
     environment:
       <<: *triage-env
@@ -922,14 +922,15 @@ services:
     container_name: clif-hunter-agent
     hostname: clif-hunter-agent
     build:
-      context: ./agents/hunter
-      dockerfile: Dockerfile
+      context: ./agents
+      dockerfile: hunter/Dockerfile
     image: clif-hunter-agent:latest
     depends_on:
       lancedb:
         condition: service_healthy
     environment:
       <<: *hunter-env
+      CLIF_HMAC_KEY: ${CLIF_HMAC_KEY:-}
     volumes:
       - hunter_models:/app/models
     ports:
@@ -959,6 +960,7 @@ services:
         condition: service_healthy
     environment:
       <<: *hunter-env
+      CLIF_HMAC_KEY: ${CLIF_HMAC_KEY:-}
     volumes:
       - hunter_models:/app/models
     ports:
@@ -1000,8 +1002,8 @@ services:
       KAFKA_MAX_POLL_RECORDS: "200"
       VERIFIER_CONCURRENCY: "20"
       DEDUP_WINDOW_SEC: "30"
-      CLIF_HMAC_KEY: ${CLIF_HMAC_KEY:-clif-default-hmac-key-change-me}
-      REQUIRE_HMAC: "false"
+      CLIF_HMAC_KEY: ${CLIF_HMAC_KEY:-}
+      REQUIRE_HMAC: "${REQUIRE_HMAC:-false}"
       CLICKHOUSE_HOST: clickhouse01
       CLICKHOUSE_PORT: 8123
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clif_admin}

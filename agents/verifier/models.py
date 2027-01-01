@@ -1,8 +1,8 @@
 """
 Verifier Agent – data models.
 
-Field names and types intentionally match what consumer/app.py
-``_build_verifier_result_row()`` expects.
+Field names and types intentionally match what consumer-go/schema.go
+``buildVerifierResultRow()`` expects.
 """
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ class FPResult:
 @dataclass
 class VerifierVerdict:
     """
-    Maps 1-to-1 with VERIFIER_RESULTS_COLUMNS in consumer/app.py.
+    Maps 1-to-1 with verifierResultsCols in consumer-go/schema.go.
 
     Enum constraints (from ClickHouse schema):
       status:   pending | running | verified | false_positive | inconclusive | failed

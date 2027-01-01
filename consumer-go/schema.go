@@ -65,6 +65,7 @@ var rawLogsCols = []string{
 	"event_id", "timestamp", "received_at", "level", "source", "message",
 	"metadata", "user_id", "ip_address", "request_id",
 	"anchor_tx_id", "anchor_batch_hash",
+	"trace_id",
 }
 
 var securityEventsCols = []string{
@@ -72,6 +73,7 @@ var securityEventsCols = []string{
 	"user_id", "ip_address", "hostname",
 	"mitre_tactic", "mitre_technique", "ai_confidence", "ai_explanation",
 	"anchor_tx_id", "metadata",
+	"trace_id",
 }
 
 var processEventsCols = []string{
@@ -79,6 +81,7 @@ var processEventsCols = []string{
 	"binary_path", "arguments", "cwd", "exit_code",
 	"container_id", "pod_name", "namespace", "syscall",
 	"is_suspicious", "detection_rule", "anchor_tx_id", "metadata",
+	"trace_id",
 }
 
 var networkEventsCols = []string{
@@ -88,6 +91,7 @@ var networkEventsCols = []string{
 	"pid", "binary_path", "container_id", "pod_name", "namespace",
 	"dns_query", "geo_country", "is_suspicious", "detection_rule",
 	"anchor_tx_id", "metadata",
+	"trace_id",
 }
 
 var triageScoresCols = []string{
@@ -100,6 +104,7 @@ var triageScoresCols = []string{
 	"mitre_tactic", "mitre_technique",
 	"shap_top_features", "shap_summary",
 	"features_stale", "model_version", "disagreement_flag",
+	"trace_id",
 }
 
 var hunterInvestigationsCols = []string{
@@ -108,6 +113,7 @@ var hunterInvestigationsCols = []string{
 	"severity", "finding_type", "summary", "evidence_json",
 	"correlated_events", "mitre_tactics", "mitre_techniques",
 	"recommended_action", "confidence",
+	"trace_id",
 }
 
 var verifierResultsCols = []string{
@@ -116,6 +122,7 @@ var verifierResultsCols = []string{
 	"timeline_json", "ioc_correlations",
 	"priority", "recommended_action", "analyst_summary",
 	"report_narrative", "evidence_json",
+	"trace_id", "ingest_ms",
 }
 
 var feedbackLabelsCols = []string{
@@ -146,6 +153,7 @@ func buildRawLogRow(v *fastjson.Value) []any {
 		mapStr(meta, "request_id", ""),        // request_id
 		"",                                     // anchor_tx_id
 		"",                                     // anchor_batch_hash
+		traceID(v),
 	}
 }
 
@@ -167,6 +175,7 @@ func buildSecurityEventRow(v *fastjson.Value) []any {
 		safeStr(v, "ai_explanation", ""),       // ai_explanation
 		"",                                     // anchor_tx_id
 		meta,                                   // metadata
+		traceID(v),
 	}
 }
 
@@ -192,6 +201,7 @@ func buildProcessEventRow(v *fastjson.Value) []any {
 		safeStr(v, "detection_rule", ""),       // detection_rule
 		"",                                     // anchor_tx_id
 		meta,                                   // metadata
+		traceID(v),
 	}
 }
 
@@ -221,6 +231,7 @@ func buildNetworkEventRow(v *fastjson.Value) []any {
 		safeStr(v, "detection_rule", ""),       // detection_rule
 		"",                                     // anchor_tx_id
 		meta,                                   // metadata
+		traceID(v),
 	}
 }
 
@@ -261,6 +272,7 @@ func buildTriageScoreRow(v *fastjson.Value) []any {
 		safeInt(v, "features_stale", 0),       // features_stale
 		safeStr(v, "model_version", ""),       // model_version
 		safeInt(v, "disagreement_flag", 0),    // disagreement_flag
+		traceID(v),
 	}
 }
 
@@ -283,6 +295,7 @@ func buildHunterInvestigationRow(v *fastjson.Value) []any {
 		safeStrArray(v, "mitre_techniques"),     // mitre_techniques Array(String)
 		safeStr(v, "recommended_action", ""),   // recommended_action
 		safeFloat(v, "confidence", 0.0),        // confidence
+		traceID(v),
 	}
 }
 
@@ -304,6 +317,8 @@ func buildVerifierResultRow(v *fastjson.Value) []any {
 		safeStr(v, "analyst_summary", ""),         // analyst_summary
 		safeStr(v, "report_narrative", ""),         // report_narrative
 		safeStr(v, "evidence_json", ""),            // evidence_json
+		traceID(v),
+		v.GetUint64("ingest_ms"),
 	}
 }
 

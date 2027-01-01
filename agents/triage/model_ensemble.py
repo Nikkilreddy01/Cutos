@@ -10,8 +10,10 @@ v8.3: Autoencoder removed (weight was already 0.0).
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -79,12 +81,24 @@ class LightGBMONNX:
         if not Path(model_path).exists():
             raise FileNotFoundError(f"LightGBM ONNX model not found: {model_path}")
 
+        # Pin the shipped model independently of the mounted model directory.
+        expected = os.getenv(
+            "MODEL_LGBM_SHA256",
+            "21c212a49735925fc7c618c404c8e9ac381a10a00064ddd53fb2c95d31755646",
+        )
+        model = Path(model_path).read_bytes()
+        if hashlib.sha256(model).hexdigest() != expected:
+            raise ValueError("LightGBM SHA-256 mismatch. Check the model release and Git LFS download.")
         self._session = ort.InferenceSession(
-            model_path,
+            model,
             providers=["CPUExecutionProvider"],
             sess_options=self._session_options(),
         )
         self._input_name = self._session.get_inputs()[0].name
+        outputs = self._session.get_outputs()
+        # The v8 label tensor declares a batch of one. Only request probabilities.
+        self._has_labels = len(outputs) >= 2
+        self._score_output = outputs[1 if self._has_labels else 0].name
         logger.info(
             "LightGBM ONNX loaded: %s (input=%s)",
             model_path, self._input_name,
@@ -115,18 +129,19 @@ class LightGBMONNX:
         if X.dtype != np.float32:
             X = X.astype(np.float32)
 
-        results = self._session.run(None, {self._input_name: X})
+        result, = self._session.run([self._score_output], {self._input_name: X})
 
         # ONNX LightGBM classifiers output [labels, probabilities_list]
-        if len(results) >= 2:
-            prob_list = results[1]
+        if self._has_labels:
             scores = np.array(
-                [d.get(1, d.get("1", 0.0)) for d in prob_list],
+                [d.get(1, d.get("1", 0.0)) for d in result],
                 dtype=np.float64,
             )
         else:
-            scores = np.array(results[0], dtype=np.float64).flatten()
+            scores = np.array(result, dtype=np.float64).flatten()
 
+        if scores.shape != (len(X),):
+            raise ValueError("Unexpected number of LightGBM predictions")
         return np.clip(scores, 0.0, 1.0)
 
 

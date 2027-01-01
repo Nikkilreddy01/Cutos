@@ -1,5 +1,5 @@
 -- =============================================================================
--- CLIF ClickHouse Schema — Stage 3 Storage Layer
+-- Cutos ClickHouse Schema — Stage 3 Storage Layer
 -- =============================================================================
 -- Applied automatically on first start via docker-entrypoint-initdb.d
 -- Engine: ReplicatedMergeTree with ZSTD compression
@@ -14,6 +14,7 @@ CREATE DATABASE IF NOT EXISTS clif_logs ON CLUSTER 'clif_cluster';
 -- ─────────────────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS clif_logs.raw_logs ON CLUSTER 'clif_cluster'
 (
+    trace_id String DEFAULT '' CODEC(ZSTD(1)),
     event_id          UUID          DEFAULT generateUUIDv4()  CODEC(ZSTD(3)),
     timestamp         DateTime64(3) DEFAULT now64()            CODEC(Delta, ZSTD(3)),
     received_at       DateTime64(3) DEFAULT now64()            CODEC(Delta, ZSTD(3)),
@@ -58,6 +59,7 @@ SETTINGS
 -- ─────────────────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS clif_logs.security_events ON CLUSTER 'clif_cluster'
 (
+    trace_id String DEFAULT '' CODEC(ZSTD(1)),
     event_id          UUID          DEFAULT generateUUIDv4()    CODEC(ZSTD(3)),
     timestamp         DateTime64(3) DEFAULT now64()              CODEC(Delta, ZSTD(3)),
     severity          UInt8         DEFAULT 0                    CODEC(ZSTD(1)),   -- 0=info … 4=critical
@@ -107,6 +109,7 @@ SETTINGS
 -- ─────────────────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS clif_logs.process_events ON CLUSTER 'clif_cluster'
 (
+    trace_id String DEFAULT '' CODEC(ZSTD(1)),
     event_id          UUID          DEFAULT generateUUIDv4()    CODEC(ZSTD(3)),
     timestamp         DateTime64(3) DEFAULT now64()              CODEC(Delta, ZSTD(3)),
     hostname          String        DEFAULT ''                   CODEC(ZSTD(1)),
@@ -158,6 +161,7 @@ SETTINGS
 -- ─────────────────────────────────────────────────────────────────────────────
 CREATE TABLE IF NOT EXISTS clif_logs.network_events ON CLUSTER 'clif_cluster'
 (
+    trace_id String DEFAULT '' CODEC(ZSTD(1)),
     event_id          UUID          DEFAULT generateUUIDv4()    CODEC(ZSTD(3)),
     timestamp         DateTime64(3) DEFAULT now64()              CODEC(Delta, ZSTD(3)),
     hostname          String        DEFAULT ''                   CODEC(ZSTD(1)),
@@ -509,6 +513,7 @@ SETTINGS index_granularity = 256;
 
 CREATE TABLE IF NOT EXISTS clif_logs.triage_scores ON CLUSTER 'clif_cluster'
 (
+    trace_id String DEFAULT '' CODEC(ZSTD(1)),
     score_id          UUID          DEFAULT generateUUIDv4()      CODEC(ZSTD(3)),
     event_id          UUID                                        CODEC(ZSTD(3)),
     timestamp         DateTime64(3) DEFAULT now64()               CODEC(Delta, ZSTD(3)),
@@ -582,6 +587,7 @@ SETTINGS
 
 CREATE TABLE IF NOT EXISTS clif_logs.hunter_investigations ON CLUSTER 'clif_cluster'
 (
+    trace_id String DEFAULT '' CODEC(ZSTD(1)),
     investigation_id  UUID          DEFAULT generateUUIDv4()      CODEC(ZSTD(3)),
     alert_id          UUID                                        CODEC(ZSTD(3)),
     started_at        DateTime64(3) DEFAULT now64()               CODEC(Delta, ZSTD(3)),
@@ -632,6 +638,8 @@ SETTINGS
 
 CREATE TABLE IF NOT EXISTS clif_logs.verifier_results ON CLUSTER 'clif_cluster'
 (
+    ingest_ms UInt64 DEFAULT 0 CODEC(Delta, ZSTD(1)),
+    trace_id String DEFAULT '' CODEC(ZSTD(1)),
     verification_id   UUID          DEFAULT generateUUIDv4()      CODEC(ZSTD(3)),
     investigation_id  UUID                                        CODEC(ZSTD(3)),
     alert_id          UUID                                        CODEC(ZSTD(3)),
@@ -1024,3 +1032,10 @@ ENGINE = ReplicatedMergeTree(
 ORDER BY (timestamp)
 TTL timestamp + INTERVAL 30 DAY DELETE
 SETTINGS index_granularity = 8192;
+
+CREATE VIEW IF NOT EXISTS clif_logs.ingest_to_verdict ON CLUSTER 'clif_cluster' AS
+SELECT trace_id, alert_id, completed_at,
+       toUnixTimestamp64Milli(completed_at) - toInt64(ingest_ms) AS latency_ms
+FROM clif_logs.verifier_results
+WHERE trace_id != '' AND ingest_ms > 0 AND completed_at IS NOT NULL
+  AND ingest_ms <= toUnixTimestamp64Milli(completed_at);

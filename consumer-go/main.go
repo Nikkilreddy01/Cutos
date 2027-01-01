@@ -126,7 +126,7 @@ func main() {
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level})))
 
-	slog.Info("Starting CLIF Go consumer",
+	slog.Info("Starting Cutos Go consumer",
 		"brokers", cfg.KafkaBrokers,
 		"group", cfg.ConsumerGroup,
 		"batch_size", cfg.BatchSize,

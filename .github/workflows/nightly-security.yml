@@ -20,6 +20,8 @@ jobs:
       - run: python3 -m pip install --quiet pyyaml
       - name: Validate Sigma rules
         run: python3 scripts/validate_sigma_rules.py
+      - name: Validate DLQ topic config
+        run: python3 scripts/validate_dlq_config.py
       - name: Report MITRE ATT&CK coverage
         run: python3 scripts/mitre_coverage.py
       - name: Scan tracked files for secrets
@@ -29,7 +31,9 @@ jobs:
           python3 -m unittest \
             tests/test_mitre_coverage.py \
             tests/test_stix_feed.py \
+            tests/test_poll_stix_feed.py \
             tests/test_validate_sigma_rules.py \
             tests/test_drift_math.py \
             tests/test_check_secrets.py \
+            tests/test_dlq_config.py \
             -v

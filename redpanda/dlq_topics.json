@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "description": "Dead-letter queue topic specifications for Cutos streaming pipeline stages.",
+  "topics": [
+    {
+      "name": "raw-logs-dlq",
+      "source_topic": "raw-logs",
+      "partitions": 6,
+      "replication_factor": 3,
+      "retention_ms": 604800000,
+      "cleanup_policy": "delete",
+      "reason": "Malformed ingestion payloads rejected by consumer validation"
+    },
+    {
+      "name": "triage-results-dlq",
+      "source_topic": "triage-results",
+      "partitions": 6,
+      "replication_factor": 3,
+      "retention_ms": 1209600000,
+      "cleanup_policy": "delete",
+      "reason": "Events that failed Hunter enrichment or schema checks after retries"
+    },
+    {
+      "name": "hunter-results-dlq",
+      "source_topic": "hunter-results",
+      "partitions": 3,
+      "replication_factor": 3,
+      "retention_ms": 1209600000,
+      "cleanup_policy": "delete",
+      "reason": "Verdicts rejected by Verifier agent signature or verification pipeline"
+    },
+    {
+      "name": "verifier-results-dlq",
+      "source_topic": "verifier-results",
+      "partitions": 3,
+      "replication_factor": 3,
+      "retention_ms": 2592000000,
+      "cleanup_policy": "delete",
+      "reason": "Downstream indexing or notification delivery failures"
+    }
+  ]
+}

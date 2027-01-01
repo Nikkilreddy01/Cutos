@@ -51,22 +51,73 @@ def evaluate(controls, rows, rules):
     return alerts
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("controls", type=Path)
-    args = parser.parse_args()
-    controls = json.loads(args.controls.read_text())
-    request = urllib.request.Request(os.environ["CH_URL"], data=query(controls).encode(), headers={
+# Count each rule once per alert even if both fast and complete verdicts exist.
+# A label describes the incident, not necessarily every rule that fired on it.
+NOISE_QUERY = """
+WITH now() AS finish, finish - INTERVAL 1 DAY AS cutoff,
+hits AS (
+    SELECT alert_id, JSONExtractString(hit, 'rule_id') AS rule_id, min(started_at) AS first_seen
+    FROM clif_logs.hunter_investigations
+    ARRAY JOIN arraySlice(JSONExtractArrayRaw(evidence_json, 'sigma_hits'), 1, 256) AS hit
+    WHERE started_at >= finish - INTERVAL 8 DAY AND started_at < finish
+    GROUP BY alert_id, rule_id
+),
+labels AS (
+    SELECT event_id, argMax(toString(label), tuple(timestamp, feedback_id)) AS latest
+    FROM clif_logs.feedback_labels
+    WHERE timestamp >= finish - INTERVAL 8 DAY AND timestamp < finish
+    GROUP BY event_id
+)
+SELECT rule_id, countIf(first_seen >= cutoff) AS alerts_24h,
+       countIf(first_seen < cutoff) AS previous_week,
+       countIf(first_seen >= cutoff AND latest IN ('true_positive', 'false_positive')) AS reviewed,
+       countIf(first_seen >= cutoff AND latest = 'false_positive') AS false_positives
+FROM hits LEFT JOIN labels ON hits.alert_id = labels.event_id
+WHERE rule_id != ''
+GROUP BY rule_id
+SETTINGS max_execution_time=12, max_threads=2, max_rows_to_read=5000000,
+         max_memory_usage=536870912, max_result_rows=10000, max_result_bytes=4194304
+FORMAT JSONEachRow
+"""
+
+
+def noise_report(rows):
+    for row in rows:
+        current, prior, reviewed, fp = (int(row[k]) for k in
+                                       ("alerts_24h", "previous_week", "reviewed", "false_positives"))
+        spike = prior > 0 and current >= 5 and 7 * current >= 5 * prior
+        yield dict(rule_id=row["rule_id"], alerts_24h=current, baseline_per_day=prior / 7,
+                   reviewed=reviewed, incident_fp_fraction=fp / reviewed if reviewed else None,
+                   suggestion=("Check recent deployments and review matched fields before tuning"
+                               if spike else None))
+
+
+def fetch_rows(sql):
+    request = urllib.request.Request(os.environ["CH_URL"], data=sql.encode(), headers={
         "X-ClickHouse-User": os.environ["CLICKHOUSE_USER"],
         "X-ClickHouse-Key": os.environ["CLICKHOUSE_PASSWORD"]})
-    with urllib.request.urlopen(request, timeout=12) as response:
+    with urllib.request.urlopen(request, timeout=15) as response:
         payload = response.read(4194305)
     if len(payload) > 4194304:
         raise ValueError("oversized response")
-    rows = [json.loads(line) for line in payload.splitlines()]
+    return [json.loads(line) for line in payload.splitlines()]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("controls", type=Path)
+    parser.add_argument("--rule-noise", action="store_true", help="Include eight-day rule analysis")
+    args = parser.parse_args()
+    controls = json.loads(args.controls.read_text())
+    rows = fetch_rows(query(controls))
     rules = (yaml.safe_load(p.read_text()) for p in RULES.rglob("*.yml"))
     alerts = evaluate(controls, rows, rules)
-    print(json.dumps({"window_minutes": 15, "alerts": alerts, "volume": rows}))
+    report = {"window_minutes": 15, "alerts": alerts, "volume": rows}
+    if args.rule_noise:
+        report["rule_noise"] = list(noise_report(fetch_rows(NOISE_QUERY)))
+        alerts.extend({"rule": item["rule_id"], "reason": "rule_spike"}
+                      for item in report["rule_noise"] if item["suggestion"])
+    print(json.dumps(report))
     return 2 if alerts else 0
 
 

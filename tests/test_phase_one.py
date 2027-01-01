@@ -115,3 +115,26 @@ class PhaseOne(unittest.TestCase):
             events.write_text('{"is_attack":"false"}')
             with self.assertRaises(ValueError):
                 backtest_rule(rule, events)
+
+    def test_noise_uses_latest_feedback_and_deduplicates_alerts(self):
+        from chdb.session import Session
+        from scripts.ops.control_drift import NOISE_QUERY, noise_report
+        with Session() as db:
+            db.query("CREATE DATABASE clif_logs")
+            db.query("""CREATE TABLE clif_logs.hunter_investigations ENGINE=Memory AS
+                SELECT number % 12 AS alert_id, now() - INTERVAL 5 MINUTE -
+                toIntervalDay(if(alert_id < 5, 0, alert_id - 4)) AS started_at,
+                '{"sigma_hits":[{"rule_id":"example"}]}' AS evidence_json FROM numbers(24)""")
+            db.query("""CREATE TABLE clif_logs.feedback_labels ENGINE=Memory AS
+                SELECT toUInt64(2) AS event_id, number AS feedback_id,
+                now() - INTERVAL 1 MINUTE AS timestamp,
+                if(number=1, 'false_positive', 'true_positive') AS label FROM numbers(2)""")
+            rows = [json.loads(line) for line in str(db.query(NOISE_QUERY, "JSONEachRow")).splitlines()]
+            item, = noise_report(rows)
+            self.assertEqual((item["alerts_24h"], item["baseline_per_day"]), (5, 1))
+            self.assertEqual((item["reviewed"], item["incident_fp_fraction"]), (1, 1))
+            self.assertTrue(item["suggestion"])
+            rows[0].update(previous_week=0, reviewed=0, false_positives=0)
+            item, = noise_report(rows)
+            self.assertIsNone(item["suggestion"])
+            self.assertIsNone(item["incident_fp_fraction"])

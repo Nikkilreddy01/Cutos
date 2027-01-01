@@ -4,25 +4,69 @@ import crypto from "crypto";
 const AUTH_COOKIE = "clif_session";
 const TOKEN_MAX_AGE = 60 * 60 * 24; // 24 hours in seconds
 
-// Credentials from environment or defaults
+export type UserRole = "admin" | "analyst" | "auditor";
+
+const ROLE_RANK: Record<UserRole, number> = {
+  auditor: 1,
+  analyst: 2,
+  admin: 3,
+};
+
+export interface SessionPayload {
+  iat: number;
+  exp: number;
+  sub: string;
+  role: UserRole;
+}
+
+function isProduction(): boolean {
+  return process.env.NODE_ENV === "production";
+}
+
 function getCredentials() {
+  const username = process.env.CLIF_AUTH_USER;
+  const password = process.env.CLIF_AUTH_PASS;
+  if (isProduction() && (!username || !password)) {
+    throw new Error("CLIF_AUTH_USER and CLIF_AUTH_PASS must be set in production");
+  }
   return {
-    username: process.env.CLIF_AUTH_USER || "admin",
-    password: process.env.CLIF_AUTH_PASS || "clif2026",
+    username: username || "admin",
+    password: password || "clif2026",
   };
 }
 
 function getSecret(): string {
-  return process.env.CLIF_AUTH_SECRET || "clif-nexus-default-secret-change-me";
+  const secret = process.env.CLIF_AUTH_SECRET;
+  if (isProduction() && (!secret || secret.length < 32)) {
+    throw new Error("CLIF_AUTH_SECRET (min 32 chars) must be set in production");
+  }
+  return secret || "dev-only-cutos-session-secret-change-in-production";
 }
 
-/** Create a signed session token */
-export function createSessionToken(): string {
-  const payload = JSON.stringify({
-    iat: Math.floor(Date.now() / 1000),
-    exp: Math.floor(Date.now() / 1000) + TOKEN_MAX_AGE,
-  });
-  const b64 = Buffer.from(payload).toString("base64url");
+function timingSafeEqualString(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  const maxLen = Math.max(bufA.length, bufB.length, 1);
+  const paddedA = Buffer.alloc(maxLen);
+  const paddedB = Buffer.alloc(maxLen);
+  bufA.copy(paddedA);
+  bufB.copy(paddedB);
+  return crypto.timingSafeEqual(paddedA, paddedB) && bufA.length === bufB.length;
+}
+
+/** Create a signed session token with optional subject and RBAC role. */
+export function createSessionToken(
+  subject: string = "admin",
+  role: UserRole = "admin",
+): string {
+  const now = Math.floor(Date.now() / 1000);
+  const payload: SessionPayload = {
+    iat: now,
+    exp: now + TOKEN_MAX_AGE,
+    sub: subject,
+    role,
+  };
+  const b64 = Buffer.from(JSON.stringify(payload)).toString("base64url");
   const sig = crypto
     .createHmac("sha256", getSecret())
     .update(b64)
@@ -30,56 +74,72 @@ export function createSessionToken(): string {
   return `${b64}.${sig}`;
 }
 
-/** Verify a session token is valid and not expired */
-export function verifySessionToken(token: string): boolean {
+/** Verify and decode a session token using constant-time HMAC comparison. */
+export function parseSessionToken(token: string): SessionPayload | null {
   const parts = token.split(".");
-  if (parts.length !== 2) return false;
+  if (parts.length !== 2) return null;
   const [b64, sig] = parts;
+  if (!b64 || !sig) return null;
 
-  // Check signature
   const expectedSig = crypto
     .createHmac("sha256", getSecret())
     .update(b64)
     .digest("base64url");
-  if (sig !== expectedSig) return false;
+  if (!timingSafeEqualString(sig, expectedSig)) return null;
 
-  // Check expiry
   try {
-    const payload = JSON.parse(Buffer.from(b64, "base64url").toString());
-    if (payload.exp < Math.floor(Date.now() / 1000)) return false;
+    const raw = JSON.parse(Buffer.from(b64, "base64url").toString("utf8"));
+    if (typeof raw?.exp !== "number" || raw.exp < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    const role: UserRole =
+      raw.role === "admin" || raw.role === "analyst" || raw.role === "auditor"
+        ? raw.role
+        : "admin";
+    return {
+      iat: typeof raw.iat === "number" ? raw.iat : 0,
+      exp: raw.exp,
+      sub: typeof raw.sub === "string" ? raw.sub : "admin",
+      role,
+    };
   } catch {
-    return false;
+    return null;
   }
-  return true;
 }
 
-/** Validate login credentials */
+/** Verify a session token is valid and not expired. */
+export function verifySessionToken(token: string): boolean {
+  return parseSessionToken(token) !== null;
+}
+
+/** Return true when session role satisfies required minimum RBAC role. */
+export function hasRole(session: SessionPayload | null, required: UserRole): boolean {
+  if (!session) return false;
+  return ROLE_RANK[session.role] >= ROLE_RANK[required];
+}
+
+/** Validate login credentials in constant time. */
 export function validateCredentials(
   username: string,
   password: string,
 ): boolean {
   const creds = getCredentials();
-  // Constant-time comparison to prevent timing attacks
-  // Pad to equal lengths before comparing
-  const maxUserLen = Math.max(username.length, creds.username.length);
-  const maxPassLen = Math.max(password.length, creds.password.length);
-  const userMatch = crypto.timingSafeEqual(
-    Buffer.from(username.padEnd(maxUserLen)),
-    Buffer.from(creds.username.padEnd(maxUserLen)),
-  ) && username.length === creds.username.length;
-  const passMatch = crypto.timingSafeEqual(
-    Buffer.from(password.padEnd(maxPassLen)),
-    Buffer.from(creds.password.padEnd(maxPassLen)),
-  ) && password.length === creds.password.length;
+  const userMatch = timingSafeEqualString(username, creds.username);
+  const passMatch = timingSafeEqualString(password, creds.password);
   return userMatch && passMatch;
 }
 
-/** Check if current request is authenticated (server component) */
-export async function isAuthenticated(): Promise<boolean> {
+/** Retrieve the verified session payload for server components/routes. */
+export async function getSession(): Promise<SessionPayload | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(AUTH_COOKIE)?.value;
-  if (!token) return false;
-  return verifySessionToken(token);
+  if (!token) return null;
+  return parseSessionToken(token);
+}
+
+/** Check if current request is authenticated (server component). */
+export async function isAuthenticated(): Promise<boolean> {
+  return (await getSession()) !== null;
 }
 
 export { AUTH_COOKIE, TOKEN_MAX_AGE };

@@ -82,3 +82,20 @@ verifier:
 
 networkPolicy:
   enabled: true
+
+keda:
+  enabled: false
+  pollingInterval: 15
+  cooldownPeriod: 120
+  hunter:
+    consumerGroup: "cutos-hunter"
+    topic: "triage-results"
+    lagThreshold: "500"
+    minReplicas: 1
+    maxReplicas: 10
+  verifier:
+    consumerGroup: "cutos-verifier"
+    topic: "hunter-results"
+    lagThreshold: "200"
+    minReplicas: 1
+    maxReplicas: 8

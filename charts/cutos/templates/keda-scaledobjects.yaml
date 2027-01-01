@@ -1,0 +1,49 @@
+{{- if .Values.keda.enabled }}
+{{- if .Values.hunter.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "cutos.fullname" . }}-hunter-lag
+  namespace: {{ include "cutos.namespace" . }}
+  labels:
+    {{- include "cutos.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "cutos.fullname" . }}-hunter
+  pollingInterval: {{ .Values.keda.pollingInterval }}
+  cooldownPeriod: {{ .Values.keda.cooldownPeriod }}
+  minReplicaCount: {{ .Values.keda.hunter.minReplicas }}
+  maxReplicaCount: {{ .Values.keda.hunter.maxReplicas }}
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ .Values.config.redpandaBrokers | quote }}
+        consumerGroup: {{ .Values.keda.hunter.consumerGroup | quote }}
+        topic: {{ .Values.keda.hunter.topic | quote }}
+        lagThreshold: {{ .Values.keda.hunter.lagThreshold | quote }}
+---
+{{- end }}
+{{- if .Values.verifier.enabled }}
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "cutos.fullname" . }}-verifier-lag
+  namespace: {{ include "cutos.namespace" . }}
+  labels:
+    {{- include "cutos.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "cutos.fullname" . }}-verifier
+  pollingInterval: {{ .Values.keda.pollingInterval }}
+  cooldownPeriod: {{ .Values.keda.cooldownPeriod }}
+  minReplicaCount: {{ .Values.keda.verifier.minReplicas }}
+  maxReplicaCount: {{ .Values.keda.verifier.maxReplicas }}
+  triggers:
+    - type: kafka
+      metadata:
+        bootstrapServers: {{ .Values.config.redpandaBrokers | quote }}
+        consumerGroup: {{ .Values.keda.verifier.consumerGroup | quote }}
+        topic: {{ .Values.keda.verifier.topic | quote }}
+        lagThreshold: {{ .Values.keda.verifier.lagThreshold | quote }}
+{{- end }}
+{{- end }}

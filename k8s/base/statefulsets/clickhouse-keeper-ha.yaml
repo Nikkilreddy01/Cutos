@@ -1,0 +1,80 @@
+# 3-node ClickHouse Keeper HA quorum for production clusters.
+# Replaces single-node clickhouse-keeper to eliminate Raft coordination SPOF.
+apiVersion: v1
+kind: Service
+metadata:
+  name: clickhouse-keeper-ha
+  namespace: clif
+  labels:
+    app.kubernetes.io/component: clickhouse-keeper
+    app.kubernetes.io/part-of: cutos
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: clickhouse-keeper-ha
+  ports:
+    - name: client
+      port: 9181
+    - name: raft
+      port: 9234
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: clickhouse-keeper-ha
+  namespace: clif
+  labels:
+    app.kubernetes.io/component: clickhouse-keeper
+    app.kubernetes.io/part-of: cutos
+spec:
+  serviceName: clickhouse-keeper-ha
+  replicas: 3
+  podManagementPolicy: Parallel
+  selector:
+    matchLabels:
+      app: clickhouse-keeper-ha
+  template:
+    metadata:
+      labels:
+        app: clickhouse-keeper-ha
+        app.kubernetes.io/component: clickhouse-keeper
+    spec:
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app: clickhouse-keeper-ha
+              topologyKey: kubernetes.io/hostname
+      containers:
+        - name: keeper
+          image: clickhouse/clickhouse-keeper:24.8-alpine
+          ports:
+            - containerPort: 9181
+              name: client
+            - containerPort: 9234
+              name: raft
+          readinessProbe:
+            tcpSocket:
+              port: 9181
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/clickhouse-keeper
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 10Gi

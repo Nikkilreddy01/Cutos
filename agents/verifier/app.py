@@ -25,6 +25,7 @@ Verification flow per message:
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from batch_consumer import consume_batches
 import os
 from verification.case_review import review, needs_review
@@ -108,7 +109,7 @@ _stats: Dict[str, Any] = {
 }
 
 # Dedup cache: (alert_id) → last_verification_epoch
-_dedup_cache: Dict[str, float] = {}
+_dedup_cache: OrderedDict[str, float] = OrderedDict()
 
 
 def _new_ch_client():
@@ -292,11 +293,9 @@ def _is_duplicate(alert_id: str) -> bool:
         return True
     _dedup_cache[alert_id] = now
     # Evict stale entries periodically
+    _dedup_cache.move_to_end(alert_id)
     if len(_dedup_cache) > 50_000:
-        cutoff = now - DEDUP_WINDOW_SEC
-        stale = [k for k, v in _dedup_cache.items() if v < cutoff]
-        for k in stale:
-            del _dedup_cache[k]
+        _dedup_cache.popitem(last=False)
     return False
 
 

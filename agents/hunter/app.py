@@ -22,6 +22,7 @@ Investigation flow per message:
 from __future__ import annotations
 
 import asyncio
+from collections import OrderedDict
 from batch_consumer import consume_batches
 import concurrent.futures
 import json
@@ -112,7 +113,7 @@ _stats: Dict[str, Any] = {
 _sem: asyncio.Semaphore = asyncio.Semaphore(HUNTER_CONCURRENCY)
 
 # Dedup cache: (hostname, source_type) → last_investigation_epoch
-_dedup_cache: Dict[tuple, float] = {}
+_dedup_cache: OrderedDict[tuple, float] = OrderedDict()
 
 
 def _new_ch_client():
@@ -300,20 +301,17 @@ def _dedup_key(payload: Dict[str, Any]) -> tuple:
     same host are investigated separately, while still coalescing true
     duplicates (same host, same source, same attacker, same tactic).
 
-    v7.1: Added user_id to prevent collapsing events from different users
-    on the same host into one investigation.  Also hash the first 200
-    chars of the message into 64 buckets so events with different content
-    but identical metadata still get separate investigations.
+    Keep the bounded message prefix itself. A 64-bucket hash caused unrelated
+    escalations to collide even in short four-event scenarios.
     """
     msg = str(payload.get("message", ""))[:200]
-    msg_bucket = hash(msg) % 64 if msg else 0
     return (
         str(payload.get("hostname", "")),
         str(payload.get("source_type", "")),
         str(payload.get("source_ip", "")),
         str(payload.get("user_id", "")),
         str(payload.get("mitre_tactic", "")),
-        msg_bucket,
+        msg,
     )
 
 
@@ -328,11 +326,9 @@ def _is_duplicate(payload: Dict[str, Any]) -> bool:
         return True
     _dedup_cache[key] = now
     # Evict stale entries periodically (keep cache bounded)
+    _dedup_cache.move_to_end(key)
     if len(_dedup_cache) > 50_000:
-        cutoff = now - DEDUP_WINDOW_SEC
-        stale = [k for k, v in _dedup_cache.items() if v < cutoff]
-        for k in stale:
-            del _dedup_cache[k]
+        _dedup_cache.popitem(last=False)
     return False
 
 

@@ -3,6 +3,9 @@ node_modules
 .git
 *.md
 *.bak
+*.log
+.env
+.env.*
 api_backup
 lib_backup
 hooks_backup

@@ -21,10 +21,21 @@ jobs:
       - name: Compile-check Python modules
         run: |
           python3 -m compileall -q agents scripts tests
+      - name: Install PyYAML for rule checks
+        run: python3 -m pip install --quiet pyyaml
+      - name: Validate Sigma rules and scan tracked files
+        run: |
+          python3 scripts/validate_sigma_rules.py
+          python3 scripts/check_secrets.py
       - name: Run unit tests
         run: |
-          python3 -m unittest discover -s tests -p "test_mitre_coverage.py" -v
-          python3 -m unittest discover -s tests -p "test_stix_feed.py" -v
+          python3 -m unittest \
+            tests/test_mitre_coverage.py \
+            tests/test_stix_feed.py \
+            tests/test_validate_sigma_rules.py \
+            tests/test_drift_math.py \
+            tests/test_check_secrets.py \
+            -v
 
   dashboard:
     name: Dashboard lint, typecheck & build

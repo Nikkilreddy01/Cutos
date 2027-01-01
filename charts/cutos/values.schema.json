@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "Cutos Helm Chart Values",
+  "type": "object",
+  "required": ["tenant", "config", "dashboard", "hunter", "verifier"],
+  "properties": {
+    "existingSecret": {
+      "type": "string"
+    },
+    "tenant": {
+      "type": "object",
+      "required": ["enabled", "id"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "id": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" },
+        "createNamespace": { "type": "boolean" }
+      }
+    },
+    "config": {
+      "type": "object",
+      "required": ["clickhouseHost", "clickhousePort", "clickhouseDatabase", "redpandaBrokers"],
+      "properties": {
+        "clickhouseHost": { "type": "string", "minLength": 1 },
+        "clickhousePort": { "type": "string", "minLength": 1 },
+        "clickhouseDatabase": { "type": "string", "minLength": 1 },
+        "redpandaBrokers": { "type": "string", "minLength": 1 },
+        "stixMinConfidence": { "type": "string" },
+        "enableLlmChat": { "type": "string", "enum": ["true", "false"] }
+      }
+    },
+    "dashboard": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicas": { "type": "integer", "minimum": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "hunter": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicas": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "verifier": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "replicas": { "type": "integer", "minimum": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "keda": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "pollingInterval": { "type": "integer", "minimum": 5 },
+        "cooldownPeriod": { "type": "integer", "minimum": 10 }
+      }
+    }
+  }
+}

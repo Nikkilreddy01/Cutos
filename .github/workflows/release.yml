@@ -1,0 +1,58 @@
+name: Release & Supply Chain
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  packages: write
+
+jobs:
+  sbom-and-sign:
+    name: Generate SBOM and sign dashboard image
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate CycloneDX SBOM (Syft)
+        uses: anchore/sbom-action@v0
+        with:
+          path: .
+          format: cyclonedx-json
+          output-file: cutos-sbom.cdx.json
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cutos-sbom
+          path: cutos-sbom.cdx.json
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push dashboard image
+        if: github.event_name == 'push'
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: dashboard
+          push: true
+          tags: ghcr.io/${{ github.repository }}/dashboard:${{ github.ref_name }}
+
+      - name: Sign image with Cosign (keyless OIDC)
+        if: github.event_name == 'push'
+        run: |
+          cosign sign --yes \
+            ghcr.io/${{ github.repository }}/dashboard@${{ steps.build.outputs.digest }}

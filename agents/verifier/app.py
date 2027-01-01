@@ -25,6 +25,8 @@ Verification flow per message:
 from __future__ import annotations
 
 import asyncio
+import os
+from verification.case_review import review, needs_review
 import concurrent.futures
 import json
 import logging
@@ -164,7 +166,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Health gates
     await _wait_for_clickhouse()
-    await _wait_for_lancedb()
+    if LANCEDB_URL:
+        await _wait_for_lancedb()
 
     # Thread pool for blocking CH queries inside verification threads
     executor = concurrent.futures.ThreadPoolExecutor(
@@ -397,6 +400,9 @@ async def _process_message(payload: Dict[str, Any]) -> None:
                 LANCEDB_TIMEOUT_SEC, FP_SIMILARITY_THRESHOLD,
             ),
         )
+        case = None
+        if os.getenv("VERIFY_TRIGGER_ROWS") == "true":
+            case = await review(ch_evidence, payload, fp_result, evidence_result, ioc_result)
     finally:
         pool.release(ch_evidence)
         pool.release(ch_ioc)
@@ -413,6 +419,13 @@ async def _process_message(payload: Dict[str, Any]) -> None:
         timeline=timeline_result,
         fp=fp_result,
     )
+
+    if case is not None:
+        case["initial_verdict"] = verd
+        if verd == "true_positive" and needs_review(case):
+            verd, confidence, priority, status = "inconclusive", min(confidence, 0.5), "P2", "inconclusive"
+            explanation_json = json.dumps({"verdict": verd, "review": case})
+        case["verdict"] = verd
 
     action = verdict_engine.recommended_action(verd, priority, payload)
 
@@ -457,6 +470,9 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     completed_at = datetime.now(tz=timezone.utc).isoformat()
 
     # -------------------------------------------------------------------
+    if case is not None:
+        attack_graph_data["case_review"] = case
+
     # Build final verdict object
     # -------------------------------------------------------------------
     final = VerifierVerdict(

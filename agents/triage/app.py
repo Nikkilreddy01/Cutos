@@ -453,11 +453,10 @@ class TriageProcessor:
             result["timestamp"] = event.get("timestamp", "")
             result["model_version"] = self._ensemble.manifest.get("version", "v8")
             # Fields consumed by Hunter agent and stored in triage_scores
-            source_ip = str(
-                event.get("src_ip",
-                event.get("source_ip",
-                event.get("SrcIP", "")))
-            )
+            source_ip = next((
+                str(event[key]) for key in ("src_ip", "source_ip", "SrcIP", "ip_address")
+                if event.get(key) and event[key] != "0.0.0.0"
+            ), "")
             # Fallback: parse IP from syslog message body if structured fields empty
             if not source_ip:
                 msg_text = str(
@@ -951,7 +950,7 @@ def main():
     # Health server
     health_thread = threading.Thread(
         target=lambda: flask_app.run(
-            host="0.0.0.0",
+            host=os.getenv("TRIAGE_BIND", "0.0.0.0"),
             port=config.HEALTH_PORT,
             debug=False,
             use_reloader=False,

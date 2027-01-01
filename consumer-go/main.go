@@ -41,7 +41,7 @@ func LoadConfig() *Config {
 		ClickHouseAltHosts: envStr("CLICKHOUSE_ALT_HOSTS", ""),
 		ClickHousePort:     envInt("CLICKHOUSE_PORT", 9000),
 		ClickHouseUser:     envStr("CLICKHOUSE_USER", "clif_admin"),
-		ClickHousePassword: envStr("CLICKHOUSE_PASSWORD", "clif_secure_password_change_me"),
+		ClickHousePassword: os.Getenv("CLICKHOUSE_PASSWORD"),
 		ClickHouseDB:       envStr("CLICKHOUSE_DB", "clif_logs"),
 		ConsumerGroup:      envStr("CONSUMER_GROUP_ID", "clif-clickhouse-consumer"),
 		BatchSize:          envInt("CONSUMER_BATCH_SIZE", 500000),

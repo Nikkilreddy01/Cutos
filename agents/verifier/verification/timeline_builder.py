@@ -14,7 +14,7 @@ from functools import partial
 from typing import Any
 
 from models import TimelineResult
-from utils import sanitize_sql
+from ipaddress import IPv4Address
 
 log = logging.getLogger(__name__)
 
@@ -37,9 +37,16 @@ async def build(
     """
     result = TimelineResult()
 
-    hostname = sanitize_sql(payload.get("hostname", ""))
-    source_ip = sanitize_sql(payload.get("source_ip", ""))
-    event_ts = sanitize_sql(payload.get("started_at", ""))
+    hostname = str(payload.get("hostname", ""))
+    source_ip = str(payload.get("source_ip", ""))
+    event_ts = str(payload.get("started_at", ""))
+
+    try:
+        if IPv4Address(source_ip).is_unspecified:
+            source_ip = ""
+    except ValueError:
+        source_ip = ""
+    params = {"host": hostname, "ip": source_ip, "ts": event_ts}
 
     if not event_ts or (not hostname and not source_ip):
         return result
@@ -53,18 +60,21 @@ async def build(
             "SELECT event_id, timestamp, source, "
             "       ip_address, level, message "
             "FROM raw_logs "
-            f"WHERE ip_address = '{source_ip}' "
-            f"  AND timestamp >= parseDateTimeBestEffort('{event_ts}') "
+            "WHERE ip_address = {ip:IPv4} "
+            f"  AND timestamp >= parseDateTimeBestEffort({{ts:String}}) "
             f"      - INTERVAL {int(window_hours)} HOUR "
-            f"  AND timestamp <= parseDateTimeBestEffort('{event_ts}') "
+            f"  AND timestamp <= parseDateTimeBestEffort({{ts:String}}) "
             "      + INTERVAL 1 HOUR "
             "ORDER BY timestamp ASC "
             "LIMIT 200"
         )
         loop = asyncio.get_event_loop()
-        raw_rows = await loop.run_in_executor(None, partial(ch.query, raw_query))
-        result.raw_events = len(raw_rows.result_rows)
-        for row in raw_rows.result_rows:
+        raw_rows = []
+        if source_ip:
+            rows = await loop.run_in_executor(None, partial(ch.query, raw_query, parameters=params))
+            raw_rows = rows.result_rows
+        result.raw_events = len(raw_rows)
+        for row in raw_rows:
             timeline_entries.append({
                 "source": "raw_logs",
                 "event_id": str(row[0]),
@@ -81,12 +91,12 @@ async def build(
             "       adjusted_score, action, mitre_tactic "
             "FROM triage_scores "
             f"WHERE {entity_filter} "
-            f"  AND timestamp >= parseDateTimeBestEffort('{event_ts}') "
+            f"  AND timestamp >= parseDateTimeBestEffort({{ts:String}}) "
             f"      - INTERVAL {int(window_hours)} HOUR "
             "ORDER BY timestamp ASC "
             "LIMIT 100"
         )
-        triage_rows = await loop.run_in_executor(None, partial(ch.query, triage_query))
+        triage_rows = await loop.run_in_executor(None, partial(ch.query, triage_query, parameters=params))
         result.triage_events = len(triage_rows.result_rows)
         for row in triage_rows.result_rows:
             timeline_entries.append({
@@ -106,12 +116,12 @@ async def build(
             "       summary, confidence, mitre_tactics, mitre_techniques "
             "FROM hunter_investigations "
             f"WHERE {entity_filter} "
-            f"  AND started_at >= parseDateTimeBestEffort('{event_ts}') "
+            f"  AND started_at >= parseDateTimeBestEffort({{ts:String}}) "
             f"      - INTERVAL {int(window_hours)} HOUR "
             "ORDER BY started_at ASC "
             "LIMIT 50"
         )
-        hunter_rows = await loop.run_in_executor(None, partial(ch.query, hunter_query))
+        hunter_rows = await loop.run_in_executor(None, partial(ch.query, hunter_query, parameters=params))
         result.hunter_events = len(hunter_rows.result_rows)
         for row in hunter_rows.result_rows:
             timeline_entries.append({
@@ -145,9 +155,9 @@ def _entity_filter(hostname: str, source_ip: str) -> str:
     """Build a WHERE clause fragment matching hostname OR source_ip."""
     parts = []
     if hostname:
-        parts.append(f"hostname = '{hostname}'")
+        parts.append("hostname = {host:String}")
     if source_ip:
-        parts.append(f"source_ip = '{source_ip}'")
+        parts.append("source_ip = {ip:String}")
     if not parts:
         return "1 = 0"
     return f"({' OR '.join(parts)})"

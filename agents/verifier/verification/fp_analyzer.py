@@ -101,9 +101,10 @@ async def analyze(
         log.error("Feedback query failed: %s", exc)
 
     # --- LanceDB similarity search (optional) ----------------------------
-    result.similar_attack_count = await _lancedb_search(
-        payload, lancedb_url, lancedb_timeout, similarity_threshold
-    )
+    if lancedb_url:
+        result.similar_attack_count = await _lancedb_search(
+            payload, lancedb_url, lancedb_timeout, similarity_threshold
+        )
 
     # --- Compute FP confidence score ------------------------------------
     total_feedback = result.fp_feedback_count + result.tp_feedback_count

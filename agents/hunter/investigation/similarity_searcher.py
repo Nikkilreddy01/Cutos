@@ -55,6 +55,8 @@ async def run(
     http_client: httpx.AsyncClient | None = None,
 ) -> SimilarityResult:
     """Entry point called from L1 gather."""
+    if not lancedb_url:
+        return _FALLBACK
     try:
         return await _search(payload, lancedb_url, http_client=http_client)
     except Exception as exc:  # noqa: BLE001

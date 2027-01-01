@@ -29,6 +29,9 @@
 | 2027-01-02 | 0.3 / 7 | `2f75f0b` | Go tests and four Python pipeline, case review and schema tests passed. Opt-in Verifier review checks the trigger row and active exceptions. Probability calibration remains open. |
 | 2027-01-02 | 10 Offline verification | `929cd78` | Mutation, truncation, reordering and duplicate padding tests passed. External anchoring and a unified audit ledger remain open. |
 | 2027-01-02 | 0.3 / 12 / 13 | `fe07728` | Native local run scored 10,004/10,004 and cited 4/4 escalations in 3.07 s, then 7.84 s with Hunter paused for 7 s. Chrome export verified offline. Compose config validated. Container startup and distributed tests NEEDS DEPLOYMENT. |
+| 2027-01-02 | 4 Sigma | `504e780` | 20 rules validated, six compiler, backtest and validation tests passed. Native Hunter matched the new SSH selection. Legacy templates, temporal aggregation and curated dataset benchmarks remain open. |
+| 2027-01-02 | 12 Kafka recovery | `68efa87` | Reproduced missed escalation on shutdown, added a drain regression test and retried with Hunter restarted mid-burst. All 10,004 traces scored and all four escalations cited in 4.41 s on one machine. HA NEEDS DEPLOYMENT. |
+| 2027-01-02 | 7 / 12 deduplication | `fa93aad` | Native replay passed after replacing the 64-bucket message hash and bounding both caches at 50,000 entries. |
 
 ## Rollout
 

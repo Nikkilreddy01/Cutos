@@ -1,4 +1,4 @@
-"""Unit tests for scripts/validate_dlq_config.py."""
+"""Unit tests for scripts/ops/validate_dlq_config.py."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "ops"))
 
 import validate_dlq_config  # noqa: E402
 

@@ -25,10 +25,10 @@ jobs:
         run: python3 -m pip install --quiet pyyaml
       - name: Validate Sigma rules, DLQ config, connectors, and scan tracked files
         run: |
-          python3 scripts/validate_sigma_rules.py
-          python3 scripts/validate_dlq_config.py
-          python3 scripts/validate_connectors.py
-          python3 scripts/check_secrets.py
+          python3 scripts/security/validate_sigma_rules.py
+          python3 scripts/ops/validate_dlq_config.py
+          python3 scripts/ops/validate_connectors.py
+          python3 scripts/security/check_secrets.py
       - name: Run unit tests
         run: |
           python3 -m unittest \

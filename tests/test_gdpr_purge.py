@@ -1,4 +1,4 @@
-"""Unit tests for scripts/gdpr_purge.py and scripts/backup_clickhouse.py."""
+"""Unit tests for scripts/ops/gdpr_purge.py and scripts/ops/backup_clickhouse.py."""
 from __future__ import annotations
 
 import sys
@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "ops"))
 
 import backup_clickhouse  # noqa: E402
 import gdpr_purge  # noqa: E402

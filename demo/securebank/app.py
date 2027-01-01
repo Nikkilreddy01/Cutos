@@ -719,9 +719,9 @@ def not_found(e):
 # Live CHRONTINAL Detection Feed (for jury demo — queries ClickHouse directly)
 # =============================================================================
 
-_CH_HTTP = os.environ.get("CLICKHOUSE_URL", "http://10.52.166.221:8123")
+_CH_HTTP = os.environ.get("CLICKHOUSE_URL", "http://localhost:8123")
 _CH_USER = os.environ.get("CLICKHOUSE_USER", "clif_admin")
-_CH_PASS = os.environ.get("CLICKHOUSE_PASS", "Cl1f_Ch@ngeM3_2026!")
+_CH_PASS = os.environ.get("CLICKHOUSE_PASS", os.getenv("CLICKHOUSE_PASSWORD", ""))
 _CH_DB = os.environ.get("CLICKHOUSE_DB", "clif_logs")
 
 

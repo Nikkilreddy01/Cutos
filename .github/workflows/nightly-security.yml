@@ -19,17 +19,17 @@ jobs:
           python-version: "3.12"
       - run: python3 -m pip install --quiet pyyaml
       - name: Validate Sigma rules
-        run: python3 scripts/validate_sigma_rules.py
+        run: python3 scripts/security/validate_sigma_rules.py
       - name: Validate DLQ topic config
-        run: python3 scripts/validate_dlq_config.py
+        run: python3 scripts/ops/validate_dlq_config.py
       - name: Validate connector catalog
-        run: python3 scripts/validate_connectors.py
+        run: python3 scripts/ops/validate_connectors.py
       - name: Report MITRE ATT&CK coverage
-        run: python3 scripts/mitre_coverage.py
+        run: python3 scripts/security/mitre_coverage.py
       - name: Report compliance control coverage
-        run: python3 scripts/compliance_report.py
+        run: python3 scripts/security/compliance_report.py
       - name: Scan tracked files for secrets
-        run: python3 scripts/check_secrets.py
+        run: python3 scripts/security/check_secrets.py
       - name: Run unit test suite
         run: |
           python3 -m unittest \

@@ -38,12 +38,12 @@ git clone https://github.com/Nikkilreddy01/Cutos.git
 cd Cutos
 
 # Validate detection rules, ATT&CK coverage, and compliance mapping
-python3 scripts/validate_sigma_rules.py
-python3 scripts/mitre_coverage.py
-python3 scripts/compliance_report.py
+python3 scripts/security/validate_sigma_rules.py
+python3 scripts/security/mitre_coverage.py
+python3 scripts/security/compliance_report.py
 
 # Estimate storage and nodes for your target EPS
-python3 scripts/sizing_estimator.py --eps 25000
+python3 scripts/ops/sizing_estimator.py --eps 25000
 
 # Start the full stack (configure .env first)
 cp .env.example .env

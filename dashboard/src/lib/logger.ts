@@ -1,5 +1,5 @@
 /**
- * Structured logging for the CLIF dashboard.
+ * Structured logging for the Cutos dashboard.
  *
  * Production-grade logger with:
  * - Structured JSON output for log aggregation (ELK, Datadog, etc.)
@@ -29,10 +29,7 @@ function redact(value: string): string {
     .replace(/user=[^\s&]*/gi, "user=***")
     .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/g, "Bearer ***")
     .replace(/\/var\/lib\/clickhouse[^\s]*/g, "[internal-path]")
-    .replace(
-      /Cl1f_Ch@ngeM3_2026!/g,
-      "***",
-    );
+    .replace(/(x-clickhouse-key[=:]\s*)[^\s,]+/gi, "$1***");
 }
 
 interface LogEntry {
@@ -53,7 +50,7 @@ function emit(level: LogLevel, msg: string, meta?: Record<string, unknown>) {
   const entry: LogEntry = {
     level,
     msg: redact(msg),
-    service: "clif-dashboard",
+    service: "cutos-dashboard",
     ts: new Date().toISOString(),
     ...meta,
   };

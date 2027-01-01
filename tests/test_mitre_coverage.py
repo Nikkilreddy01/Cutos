@@ -1,4 +1,4 @@
-"""Unit tests for scripts/mitre_coverage.py."""
+"""Unit tests for scripts/security/mitre_coverage.py."""
 from __future__ import annotations
 
 import sys
@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "security"))
 
 import mitre_coverage  # noqa: E402
 

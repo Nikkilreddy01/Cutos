@@ -1,4 +1,4 @@
-"""Unit tests for scripts/validate_sigma_rules.py."""
+"""Unit tests for scripts/security/validate_sigma_rules.py."""
 from __future__ import annotations
 
 import sys
@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "security"))
 
 import validate_sigma_rules  # noqa: E402
 

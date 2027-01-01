@@ -1,4 +1,4 @@
-"""Unit tests for scripts/compliance_report.py."""
+"""Unit tests for scripts/security/compliance_report.py."""
 from __future__ import annotations
 
 import sys
@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "security"))
 
 import compliance_report  # noqa: E402
 

@@ -1,4 +1,4 @@
-"""Unit tests for scripts/poll_stix_feed.py."""
+"""Unit tests for scripts/security/poll_stix_feed.py."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "security"))
 sys.path.insert(0, str(ROOT / "agents" / "verifier" / "verification"))
 
 import poll_stix_feed  # noqa: E402

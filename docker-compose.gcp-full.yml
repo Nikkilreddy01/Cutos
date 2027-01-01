@@ -1227,6 +1227,9 @@ services:
       - "5000:5000"
     environment:
       FLASK_SECRET_KEY: "clif-demo-secret-key"
+      CLICKHOUSE_URL: http://clickhouse01:8123
+      CLICKHOUSE_USER: ${DEMO_CLICKHOUSE_USER:-cutos_demo_reader}
+      CLICKHOUSE_PASSWORD: ${DEMO_CLICKHOUSE_PASSWORD:-}
       VECTOR_HOST: clif-vector
       VECTOR_PORT: "9514"
       BANK_HOSTNAME: securebank-web01

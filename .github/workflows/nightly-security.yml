@@ -22,18 +22,25 @@ jobs:
         run: python3 scripts/validate_sigma_rules.py
       - name: Validate DLQ topic config
         run: python3 scripts/validate_dlq_config.py
+      - name: Validate connector catalog
+        run: python3 scripts/validate_connectors.py
       - name: Report MITRE ATT&CK coverage
         run: python3 scripts/mitre_coverage.py
+      - name: Report compliance control coverage
+        run: python3 scripts/compliance_report.py
       - name: Scan tracked files for secrets
         run: python3 scripts/check_secrets.py
       - name: Run unit test suite
         run: |
           python3 -m unittest \
             tests/test_mitre_coverage.py \
+            tests/test_compliance_report.py \
             tests/test_stix_feed.py \
             tests/test_poll_stix_feed.py \
             tests/test_validate_sigma_rules.py \
             tests/test_drift_math.py \
             tests/test_check_secrets.py \
             tests/test_dlq_config.py \
+            tests/test_sizing_estimator.py \
+            tests/test_connectors.py \
             -v

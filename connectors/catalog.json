@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "connectors": [
+    {
+      "id": "aws-cloudtrail",
+      "name": "AWS CloudTrail",
+      "category": "cloud",
+      "target_topic": "raw-logs",
+      "format": "json",
+      "auth_method": "iam_role",
+      "default_tactics": ["initial_access", "persistence", "privilege_escalation", "defense_evasion"]
+    },
+    {
+      "id": "aws-vpc-flow",
+      "name": "AWS VPC Flow Logs",
+      "category": "network",
+      "target_topic": "raw-logs",
+      "format": "tsv_or_json",
+      "auth_method": "iam_role",
+      "default_tactics": ["reconnaissance", "lateral_movement", "command_and_control", "exfiltration"]
+    },
+    {
+      "id": "entra-id",
+      "name": "Microsoft Entra ID (Azure AD)",
+      "category": "identity",
+      "target_topic": "raw-logs",
+      "format": "json",
+      "auth_method": "oauth2_client_credentials",
+      "default_tactics": ["initial_access", "credential_access", "privilege_escalation"]
+    },
+    {
+      "id": "google-workspace",
+      "name": "Google Workspace Audit Logs",
+      "category": "saas",
+      "target_topic": "raw-logs",
+      "format": "json",
+      "auth_method": "service_account",
+      "default_tactics": ["initial_access", "collection", "exfiltration"]
+    },
+    {
+      "id": "okta-system-log",
+      "name": "Okta System Log",
+      "category": "identity",
+      "target_topic": "raw-logs",
+      "format": "json",
+      "auth_method": "api_token",
+      "default_tactics": ["initial_access", "credential_access", "persistence"]
+    },
+    {
+      "id": "github-audit",
+      "name": "GitHub Enterprise Audit Log",
+      "category": "saas",
+      "target_topic": "raw-logs",
+      "format": "json",
+      "auth_method": "github_app",
+      "default_tactics": ["persistence", "defense_evasion", "exfiltration"]
+    },
+    {
+      "id": "crowdstrike-falcon",
+      "name": "CrowdStrike Falcon Streaming",
+      "category": "edr",
+      "target_topic": "raw-logs",
+      "format": "json",
+      "auth_method": "oauth2_client_credentials",
+      "default_tactics": ["execution", "persistence", "lateral_movement", "impact"]
+    },
+    {
+      "id": "microsoft-defender",
+      "name": "Microsoft Defender XDR",
+      "category": "edr",
+      "target_topic": "raw-logs",
+      "format": "json",
+      "auth_method": "oauth2_client_credentials",
+      "default_tactics": ["execution", "credential_access", "defense_evasion"]
+    },
+    {
+      "id": "kubernetes-audit",
+      "name": "Kubernetes Audit Logs",
+      "category": "cloud",
+      "target_topic": "raw-logs",
+      "format": "json",
+      "auth_method": "webhook_mtls",
+      "default_tactics": ["privilege_escalation", "persistence", "discovery", "impact"]
+    }
+  ]
+}

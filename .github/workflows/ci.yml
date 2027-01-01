@@ -23,21 +23,25 @@ jobs:
           python3 -m compileall -q agents scripts tests
       - name: Install PyYAML for rule checks
         run: python3 -m pip install --quiet pyyaml
-      - name: Validate Sigma rules, DLQ config, and scan tracked files
+      - name: Validate Sigma rules, DLQ config, connectors, and scan tracked files
         run: |
           python3 scripts/validate_sigma_rules.py
           python3 scripts/validate_dlq_config.py
+          python3 scripts/validate_connectors.py
           python3 scripts/check_secrets.py
       - name: Run unit tests
         run: |
           python3 -m unittest \
             tests/test_mitre_coverage.py \
+            tests/test_compliance_report.py \
             tests/test_stix_feed.py \
             tests/test_poll_stix_feed.py \
             tests/test_validate_sigma_rules.py \
             tests/test_drift_math.py \
             tests/test_check_secrets.py \
             tests/test_dlq_config.py \
+            tests/test_sizing_estimator.py \
+            tests/test_connectors.py \
             -v
 
   dashboard:
@@ -87,3 +91,15 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  trivy-scan:
+    name: Vulnerability & misconfig scan (Trivy)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scanners: vuln,misconfig
+          severity: HIGH,CRITICAL
+          exit-code: "0"

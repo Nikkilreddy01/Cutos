@@ -16,7 +16,7 @@ jobs:
     name: Generate SBOM and sign dashboard image
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Generate CycloneDX SBOM (Syft)
         uses: anchore/sbom-action@v0

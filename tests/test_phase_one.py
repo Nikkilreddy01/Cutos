@@ -138,3 +138,22 @@ class PhaseOne(unittest.TestCase):
             item, = noise_report(rows)
             self.assertIsNone(item["suggestion"])
             self.assertIsNone(item["incident_fp_fraction"])
+
+    def test_cost_attribution(self):
+        from scripts.ops.cost_report import estimate, PARTS, SOURCES, SCANS
+        inputs = {
+            PARTS: [dict(compressed=100, uncompressed=400, disk=150)],
+            SOURCES: [dict(source="audit", logical_bytes_24h=2000000000,
+                           events=100, investigated_traces=4, empty_messages=0)],
+            SCANS: [dict(rule_id="example", attributed_bytes=500000000,
+                         attributed_ms=3, batches=2)],
+        }
+        cost = estimate(inputs.get, 0.2, 0.04, [dict(rule_id="example", alerts_24h=1)])
+        self.assertEqual(cost["compression_ratio"], 4)
+        self.assertEqual(cost["sources"][0]["estimated_30_day_storage_usd"], 3)
+        self.assertEqual(cost["aggregate_rules"][0]["estimated_scan_usd"], 0.02)
+        self.assertEqual(cost["aggregate_rules"][0]["alerts_per_scan_gb"], 2)
+        inputs[PARTS][0]["compressed"] = 0
+        self.assertIsNone(estimate(inputs.get, 1, 1, [])["sources"][0]["estimated_30_day_storage_usd"])
+        with self.assertRaises(ValueError):
+            estimate(inputs.get, float("nan"), 1, [])

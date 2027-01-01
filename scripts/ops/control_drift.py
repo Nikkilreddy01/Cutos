@@ -107,16 +107,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("controls", type=Path)
     parser.add_argument("--rule-noise", action="store_true", help="Include eight-day rule analysis")
+    parser.add_argument("--cost", type=float, nargs=2, metavar=("USD_PER_GB_MONTH", "USD_PER_SCAN_GB"),
+                        help="Include rule noise and local cost estimates with supplied decimal GB rates")
     args = parser.parse_args()
     controls = json.loads(args.controls.read_text())
     rows = fetch_rows(query(controls))
     rules = (yaml.safe_load(p.read_text()) for p in RULES.rglob("*.yml"))
     alerts = evaluate(controls, rows, rules)
     report = {"window_minutes": 15, "alerts": alerts, "volume": rows}
-    if args.rule_noise:
+    if args.rule_noise or args.cost:
         report["rule_noise"] = list(noise_report(fetch_rows(NOISE_QUERY)))
         alerts.extend({"rule": item["rule_id"], "reason": "rule_spike"}
                       for item in report["rule_noise"] if item["suggestion"])
+    if args.cost:
+        if __package__:
+            from .cost_report import estimate
+        else:
+            from cost_report import estimate
+        report["cost"] = estimate(fetch_rows, *args.cost, report["rule_noise"])
     print(json.dumps(report))
     return 2 if alerts else 0
 

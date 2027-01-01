@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import hashlib
+import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -149,9 +150,13 @@ class SigmaEngine:
             for indices, sql, params in queries(aggregates, triage_payload, CLICKHOUSE_DATABASE,
                                                  INVESTIGATION_WINDOW_MIN):
                 try:
-                    values = ch_client.query(sql, parameters=params, settings={
+                    ids = [str(grouped[i]["id"]) for i in indices]
+                    settings = {
                         "max_execution_time": 2, "max_threads": 2, "max_rows_to_read": 2000000,
-                    }).result_rows[0]
+                    }
+                    if all(re.fullmatch(r"[A-Za-z0-9_.-]{1,96}", key) for key in ids):
+                        settings["log_comment"] = "cutos-sigma:" + ",".join(ids)
+                    values = ch_client.query(sql, parameters=params, settings=settings).result_rows[0]
                     if len(values) != len(indices):
                         raise ValueError("aggregate response size mismatch")
                     for index, value in zip(indices, values):

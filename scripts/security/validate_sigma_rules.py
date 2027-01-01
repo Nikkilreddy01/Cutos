@@ -3,7 +3,7 @@
 Validate Sigma detection rules under agents/hunter/sigma/rules/.
 
 Checks required metadata fields, unique rule IDs, allowed severities,
-valid MITRE ATT&CK technique tags, and non-empty ClickHouse SQL blocks.
+valid MITRE ATT&CK technique tags, and validated selection or aggregate definitions.
 """
 from __future__ import annotations
 

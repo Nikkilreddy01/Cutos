@@ -1,0 +1,23 @@
+title: Suspicious Newly Observed Tooling Domain (T1583.001)
+id: cutos-resource-dev-001
+status: production
+severity: medium
+category: dns
+description: >
+  Repeated DNS lookups matching dynamic staging or newly observed external
+  infrastructure associated with adversary resource development.
+tags:
+  - attack.t1583.001
+  - attack.resource_development
+detection:
+  condition: or
+  keywords:
+    - "newly registered domain"
+    - "dynamic dns"
+    - "staging domain"
+  clickhouse: |
+    SELECT count() > 5
+    FROM {database}.network_events
+    WHERE hostname = '{hostname}'
+      AND protocol = 'DNS'
+      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE

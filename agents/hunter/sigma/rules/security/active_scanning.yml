@@ -1,0 +1,22 @@
+title: External Active Scanning and Reconnaissance (T1595)
+id: cutos-recon-scan-001
+status: production
+severity: medium
+category: network_flow
+description: >
+  High rate of distinct destination ports or hosts probed by a single source
+  within a short window, indicating active network reconnaissance.
+tags:
+  - attack.t1595
+  - attack.reconnaissance
+detection:
+  condition: and
+  keywords:
+    - "port scan"
+    - "syn scan"
+    - "host sweep"
+  clickhouse: |
+    SELECT uniqExact(dst_port) > 25
+    FROM {database}.network_events
+    WHERE toString(src_ip) = '{source_ip}'
+      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE

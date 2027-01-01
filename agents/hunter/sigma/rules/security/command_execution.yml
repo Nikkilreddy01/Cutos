@@ -1,0 +1,24 @@
+title: Suspicious Script or Command Interpreter Execution (T1059)
+id: cutos-execution-interp-001
+status: production
+severity: high
+category: windows_event_log
+description: >
+  Encoded or obfuscated command interpreter execution across PowerShell,
+  cmd.exe, or POSIX shells indicating potential malicious payload execution.
+tags:
+  - attack.t1059
+  - attack.execution
+detection:
+  condition: or
+  keywords:
+    - "encodedcommand"
+    - "powershell -enc"
+    - "bash -c"
+    - "curl | sh"
+  clickhouse: |
+    SELECT count() > 0
+    FROM {database}.security_events
+    WHERE hostname = '{hostname}'
+      AND mitre_tactic = 'execution'
+      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE

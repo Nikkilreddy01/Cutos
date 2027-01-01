@@ -1,0 +1,24 @@
+title: Scheduled Task or Cron Persistence Modification (T1053)
+id: cutos-persistence-sched-001
+status: production
+severity: high
+category: process_events
+description: >
+  Creation or modification of scheduled tasks, systemd timers, or cron jobs
+  used to maintain persistent execution after reboot.
+tags:
+  - attack.t1053
+  - attack.persistence
+detection:
+  condition: or
+  keywords:
+    - "schtasks /create"
+    - "crontab -e"
+    - "systemctl enable"
+    - "persistence"
+  clickhouse: |
+    SELECT count() > 0
+    FROM {database}.security_events
+    WHERE hostname = '{hostname}'
+      AND mitre_tactic = 'persistence'
+      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE

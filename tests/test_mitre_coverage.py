@@ -47,8 +47,9 @@ class MitreCoverageTests(unittest.TestCase):
         self.assertGreater(report["total_techniques"], 0)
         self.assertIn("T1021", report["techniques"])
         self.assertIn("lateral_movement", report["tactic_coverage"]["covered"])
-        self.assertGreater(report["tactic_coverage"]["coverage_percent"], 0.0)
-        self.assertLessEqual(report["tactic_coverage"]["coverage_percent"], 100.0)
+        self.assertEqual(report["tactic_coverage"]["covered_count"], 14)
+        self.assertEqual(report["tactic_coverage"]["uncovered"], [])
+        self.assertEqual(report["tactic_coverage"]["coverage_percent"], 100.0)
 
     def test_missing_rules_dir_raises(self) -> None:
         with self.assertRaises(FileNotFoundError):

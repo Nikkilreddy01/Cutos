@@ -1,0 +1,24 @@
+title: Bulk Archive and Data Staging Collection (T1560)
+id: cutos-collection-archive-001
+status: production
+severity: medium
+category: process_events
+description: >
+  High-volume file archiving or staging commands detected prior to potential
+  data exfiltration.
+tags:
+  - attack.t1560
+  - attack.collection
+detection:
+  condition: or
+  keywords:
+    - "tar -czf"
+    - "zip -r"
+    - "7z a"
+    - "archive staged"
+  clickhouse: |
+    SELECT count() > 0
+    FROM {database}.security_events
+    WHERE hostname = '{hostname}'
+      AND mitre_tactic = 'collection'
+      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE

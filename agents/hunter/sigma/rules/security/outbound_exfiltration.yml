@@ -1,0 +1,22 @@
+title: Abnormal Outbound Transfer Exfiltration (T1041)
+id: cutos-exfiltration-transfer-001
+status: production
+severity: critical
+category: network_flow
+description: >
+  Large outbound byte volume to a single external destination exceeding
+  baseline thresholds, indicative of data exfiltration over an active channel.
+tags:
+  - attack.t1041
+  - attack.exfiltration
+detection:
+  condition: and
+  keywords:
+    - "exfiltration"
+    - "large upload"
+    - "data transfer spike"
+  clickhouse: |
+    SELECT sum(bytes_sent) > 104857600
+    FROM {database}.network_events
+    WHERE toString(src_ip) = '{source_ip}'
+      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE

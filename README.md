@@ -62,6 +62,8 @@ docker compose -f docker-compose.gcp-full.yml up -d
 
 - **[Technical Architecture, Benchmarks & Tests](docs/ARCHITECTURE.md)** — full system design, ClickHouse schema, benchmark numbers, deployment guides, and troubleshooting
 - **[Phase 0 rollout](docs/PHASE_0.md)** — credentials, schema migration and compatibility
+- **[Phase 1 implementation and test results](docs/PHASE_1.md)** — local evidence, operating instructions and open work
+- **[Synthetic incident playground](demo/playground/README.md)** — replay, recording and offline verification
 - **[Security Policy](SECURITY.md)** — vulnerability reporting and production checklist
 - **[Helm Chart](charts/cutos/)** — Kubernetes install with optional KEDA autoscaling & tenant isolation
 - **[Connector Catalog](connectors/catalog.json)** — CloudTrail, Entra ID, Google Workspace, Okta, GitHub Audit, CrowdStrike, Defender, K8s Audit, VPC Flow Logs

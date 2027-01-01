@@ -28,3 +28,16 @@ docker compose -f docker-compose.playground.yml run --rm --no-deps viewer python
 ```
 
 To remove the disposable playground including keys and data, run `docker compose -f docker-compose.playground.yml down -v`. The native browser test uses `playwright-core`, a `CHROMIUM` binary and a writable `OUTPUT_DIR`. Set `RECORD=1` with Playwright's video dependency installed to capture the walkthrough.
+
+## Reproducible exports
+
+Download the Markdown timeline for a readable account of the four stages. Keep the JSON evidence and save the Merkle root independently. The Markdown references the JSON digest. Editing the Markdown does not change that digest.
+
+With PyArrow installed, freeze the exported projection as Parquet and verify it again. The destination must be a new file. Each exported record includes the Triage model version and a SHA-256 digest of the ordered hashes of loaded Sigma rule files. Keep the corresponding released artifacts separately.
+
+```sh
+python3 scripts/security/verify_chain_of_custody.py --bundle incident.json --root "$SAVED_DIGEST" --parquet incident.parquet
+python3 scripts/security/verify_chain_of_custody.py --bundle incident.parquet --root "$SAVED_DIGEST"
+```
+
+An optional archive operation requires a current boto3 SDK, an approved retention policy and a versioned S3 bucket with Object Lock enabled. Only add both `--lock-bucket` and `--lock-days` to the creation command when authorized. COMPLIANCE retention is irreversible until expiry. The operation requires a new key, requests a SHA-256 checksum and checks the returned version's retention and checksum. A failed confirmation can leave a locked object in place. Inspect the exact version before retrying.

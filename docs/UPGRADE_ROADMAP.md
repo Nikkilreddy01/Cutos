@@ -57,6 +57,12 @@ Before implementing **any** item below, complete these 6 steps in order:
 | 2027-01-02 | 0.3 / 7 | `2f75f0b` | Go tests and four Python pipeline, case review and schema tests passed. Opt-in Verifier review checks the trigger row and active exceptions. Probability calibration remains open. |
 | 2027-01-02 | 10 Offline verification | `929cd78` | Mutation, truncation, reordering and duplicate padding tests passed. External anchoring and a unified audit ledger remain open. |
 | 2027-01-02 | 0.3 / 12 / 13 | `fe07728` | Native local run scored 10,004/10,004 and cited 4/4 escalations in 3.07 s, then 7.84 s with Hunter paused for 7 s. Chrome export verified offline. Compose config validated. Container startup and distributed tests NEEDS DEPLOYMENT. |
+| 2027-01-01 | #2–6, #10, #12 | `426f328` | 46 Python tests passed, 20 rules validated, 22 model checksums verified. **NEEDS DEPLOYMENT** for broker delivery, production sensors, systemd scheduling and live feeds. |
+| 2027-01-01 | #1, #7–9, #11, #13 | `9c7ff6f` | Dashboard build and 6 Node tests passed with Redis and HTTP fixtures. Go tests passed. Markdown output checked in Node. **NEEDS DEPLOYMENT** for live data, identity and response integrations. |
+| 2027-01-01 | #9, #13 | `e5c619c` | Local Chromium passed login and hybrid search UI, investigation page navigation, allowed and refused SOAR requests against a fixture, and compliance JSON retrieval. Live integrations **NEEDS DEPLOYMENT**. |
+| 2027-01-01 | #7 | `e4dad77` | 46 Python tests passed with a mocked ClickHouse review. Bounded baseline query on deployed replicas **NEEDS DEPLOYMENT**. No probability calibration claim. |
+| 2027-01-01 | #2, #7, #10, #13 | `ef79b29` | With local runtime substitutions, 10,004/10,004 scored, 4/4 cited. Chromium timeline download and offline verification passed. One broker input survived restart without resend. Stock Docker build blocked by Alpine package access. |
+| 2027-01-01 | #1, #10, #13 | `e3f314e` | 47 Python tests passed. Four live local replay records included model and rule versions. JSON and Parquet verified against the separate root. S3 retention was mocked and **NEEDS DEPLOYMENT**. |
 | Open | Phase 0 (`0.5` history) | — | **Blocked / NEEDS DEPLOYMENT:** requires live credential rotation, confirmed LFS remote capacity/permissions, and explicit owner approval before any Git history rewrite. |
 | Open | Live staging & load tests | — | **NEEDS DEPLOYMENT (skipped for now):** local Kafka and ClickHouse passed a bounded burst and Hunter pause test. No authorized Kubernetes staging target, distributed ClickHouse or Redpanda deployment is available. See [Phase 0](PHASE_0.md) for scope and measurements. |
 
@@ -81,7 +87,7 @@ Competitors win trust here before anyone evaluates fancy AI features. No feature
 - **Phase 0 remaining:**
   - `0.5` — Live credential rotation, remote Git LFS upload + clean-clone verification, and explicit approval for rewriting historical `.env*` commits (**`NEEDS DEPLOYMENT`**).
   - Live-cluster verification for `0.1`, `0.3`, and `0.7` (distributed ClickHouse DDL, live Kafka/Redpanda broker, cluster rollout, sustained load/soak tests — **`NEEDS DEPLOYMENT`**).
-- **Phase 1 remaining (all 13 departments — not yet implemented):**
+- **Phase 1 is partial. See [implementation evidence and remaining work](PHASE_1.md):**
   - `#1` Hybrid Search & Time-Travel Replay, `#2` Schema-Learning Ingestor & Live Collectors, `#3` eBPF Flight Recorder, `#4` Sigma-to-ClickHouse AST Compiler & 200+ Curated Rules, `#5` Triggered PCAP & JA4 Fingerprinting, `#6` Campaign-Graph Threat Intel, `#7` Adversarial Hunter vs. Verifier Debate, `#8` Counterfactual Incident Studio, `#9` Blast-Radius SOAR & Timed Auto-Rollback, `#10` Unified Merkle Audit Ledger & Offline Verifier, `#11` OIDC/SAML SSO + End-to-End `tenant_id` & Crypto-Shred GDPR, `#12` Cost-Aware Adaptive Retention & DLQ Replay CLI, `#13` 5-Minute Live Breach Playground + Playwright/Go E2E.
 
 ---

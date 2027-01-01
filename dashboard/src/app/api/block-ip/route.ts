@@ -1,3 +1,4 @@
+import { containmentRisk } from "@/lib/soar";
 import { NextRequest, NextResponse } from "next/server";
 import { emitAuditEvent } from "@/lib/audit";
 import { getSession, hasRole, requireRole } from "@/lib/auth";
@@ -33,6 +34,16 @@ export async function POST(req: NextRequest) {
 
     if (!ip) {
       return NextResponse.json({ error: "ip required" }, { status: 400 });
+    }
+
+    const risk = containmentRisk(action === "unblock" ? "unblock_ip" : "block_ip", ip);
+    const dryRun = body.dry_run !== false || process.env.CUTOS_SOAR_EXECUTE !== "true";
+    if (risk || dryRun || body.approved !== true) {
+      const denied = !!risk || !dryRun;
+      emitAuditEvent({ actor: session.sub, role: session.role, action: "response.ip.preflight",
+        target: String(ip).slice(0, 128), outcome: denied ? "denied" : "dry_run" });
+      return NextResponse.json({ executed: false, dry_run: dryRun,
+        reason: risk ?? (dryRun ? "Dry run" : "Approval required") }, { status: denied ? 403 : 200 });
     }
 
     const endpoint = action === "unblock" ? "/api/unblock-ip" : "/api/block-ip";

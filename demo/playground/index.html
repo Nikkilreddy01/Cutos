@@ -24,7 +24,7 @@ progress{height:9px;width:100%;accent-color:#95ebaf}#nodes{display:flex;gap:5px 
 <main>
 <header><strong><i>◈</i>Cutos</strong><label>Local playground / Synthetic telemetry</label><span id="state" role="status">Connecting</span></header>
 <h1>Incident replay</h1>
-<div class="row"><code id="run"></code><a hidden id="download" href="/incident.json" download>Download evidence ↓</a></div>
+<div class="row"><code id="run"></code><a hidden id="story" download="incident.md">Download timeline ↓</a><a hidden id="download" href="/incident.json" download>Download evidence ↓</a></div>
 <div id="pipeline"></div>
 <div class="grid">
 <section><label>Attack sequence · Triage score</label><div id="events"></div></section>
@@ -40,6 +40,25 @@ progress{height:9px;width:100%;accent-color:#95ebaf}#nodes{display:flex;gap:5px 
 const el=id=>document.getElementById(id), names=['SSH authentication','Privilege escalation','Lateral movement','DNS exfiltration'];
 function add(parent,tag,text){const n=document.createElement(tag);n.textContent=text;parent.append(n);return n}
 let selected=0;
+function cited(item) {
+ return item.evidence.case_review?.citations?.some(c =>
+   c.table === 'raw_logs' && c.event_id === item.event_id && c.trace_id === item.trace);
+}
+function storyboard(data) {
+ const lines = ['# Incident timeline', '', 'Synthetic replay. All actions are dry runs.',
+   '', 'Merkle root of the accompanying JSON evidence', '', '    '+data.digest];
+ data.records.forEach((item,i)=>{
+   lines.push('', '## '+names[i], '');
+   // Indent each line as literal Markdown. Do not interpret event data as links or HTML.
+   const facts = [item.time, item.hypothesis, item.verdict, 'Model '+item.model,
+     'Score '+item.score, 'Trace '+item.trace,
+     cited(item) ? 'raw_logs / '+item.event_id : 'Unverified'];
+   for(const text of facts) lines.push('    '+String(text).replace(/[\x00-\x1f\x7f]/g,' '));
+ });
+ lines.push('', '## Recommended response', '',
+   'Verify each cited row and check approved maintenance windows. Confirm asset ownership and review the containment plan and rollback with an analyst before acting.');
+ return lines.join('\n')+'\n';
+}
 function select(data,index){
  selected=index;
  const item=data.records[index];
@@ -49,7 +68,7 @@ function select(data,index){
  el('verdict').textContent=(item.verdict||'pending').replaceAll('_',' ').toUpperCase();
  el('message').textContent=item.message;
  const review=item.evidence.case_review;
- el('citation').textContent=(review?.citations?.length?'raw_logs / ':'Unverified / ')+item.event_id;
+ el('citation').textContent=(cited(item)?'raw_logs / ':'Unverified / ')+item.event_id;
  el('nodes').replaceChildren();
  for(const n of item.evidence.graph?.nodes||[])add(el('nodes'),'small',n.label);
  el('review').textContent=review?'Missing evidence · '+(review.missing.join(', ')||'None reported'):'Awaiting review';
@@ -75,7 +94,10 @@ async function render(){
    add(btn,'small',r.time.split(' ')[1]+' · '+r.trace.slice(0,12));btn.onclick=()=>select(data,i);
  });
  select(data,selected);
- if(data.digest){el('proof').hidden=el('download').hidden=false;el('digest').textContent=data.digest;return}
+ if(data.digest){
+   el('story').href=URL.createObjectURL(new Blob([storyboard(data)],{type:'text/markdown'}));
+   el('story').hidden=false;
+   el('proof').hidden=el('download').hidden=false;el('digest').textContent=data.digest;return}
  if(data.status.startsWith('Replay failed'))return;
  }catch{el('state').textContent='Reconnecting'}
  setTimeout(render,600)

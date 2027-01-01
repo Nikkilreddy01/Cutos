@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Unknown playbook_id" }, { status: 404 });
     }
 
-    const dryRun = body?.dry_run !== false;
+    const dryRun = body?.dry_run !== false || process.env.CUTOS_SOAR_EXECUTE !== "true";
     const approved = body?.approved === true;
     const rawContext = (body?.context && typeof body.context === "object"
       ? body.context
@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
       ip: rawContext.ip,
       username: rawContext.username,
       reason: rawContext.reason || `Executed playbook ${playbook.id}`,
-      webhook_url: rawContext.webhook_url || process.env.SOAR_WEBHOOK_URL,
+      webhook_url: process.env.SOAR_WEBHOOK_URL,
     };
 
     const plan = planPlaybookExecution(playbook, context, { dryRun, approved });

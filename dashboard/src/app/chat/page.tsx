@@ -45,10 +45,7 @@ interface ChatMessage {
 const QUICK_PROMPTS = [
   { label: "Summarize alerts", icon: AlertTriangle, prompt: "Summarize the current critical and high severity alerts" },
   { label: "Top threats", icon: Shield, prompt: "What are the top active threats in the last 24 hours?" },
-  { label: "Investigate IOC", icon: Search, prompt: "Investigate this IOC and check for related activity" },
   { label: "MITRE mapping", icon: Crosshair, prompt: "Map recent attacks to MITRE ATT&CK techniques" },
-  { label: "Pipeline status", icon: Brain, prompt: "What is the current status of the AI pipeline (Triage → Hunter → Verifier)?" },
-  { label: "Evidence integrity", icon: ShieldCheck, prompt: "Check the integrity of recent evidence batches and HMAC chains" },
 ];
 
 interface Conversation {

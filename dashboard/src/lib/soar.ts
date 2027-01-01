@@ -147,6 +147,10 @@ export function planPlaybookExecution(
       };
     }
 
+    const risk = containmentRisk(step.action, step.action === "block_ip" ? context.ip : context.username);
+    if (risk && !options.dryRun) {
+      return { stepId: step.id, action: step.action, status: "blocked_awaiting_approval", detail: risk };
+    }
     if (step.requiresApproval && !options.approved && !options.dryRun) {
       return {
         stepId: step.id,
@@ -161,7 +165,7 @@ export function planPlaybookExecution(
       stepId: step.id,
       action: step.action,
       status: "planned",
-      detail: step.description,
+      detail: risk ? step.description + " — " + risk : step.description,
       rollbackAction: ROLLBACK_MAP[step.action],
     };
   });
@@ -207,4 +211,25 @@ export async function dispatchWebhookWithRetry(
     }
   }
   return { ok: false, error: lastError };
+}
+
+// Only explicitly reviewed, low-impact targets may reach the demo adapter.
+// Unclassified and high-impact assets stay blocked even with approved=true.
+export function containmentRisk(action: PlaybookActionType, target: unknown): string | null {
+  if (action !== "block_ip" && action !== "block_user") return null;
+  if (typeof target !== "string" || !target || target.trim() !== target) return "Invalid target";
+  if (action === "block_ip") {
+    const parts = target.split(".");
+    if (parts.length !== 4 || parts.some(p => !/^(0|[1-9]\d{0,2})$/.test(p) || Number(p) > 255))
+      return "Invalid IPv4 address";
+    const [a, b, , d] = parts.map(Number);
+    if ([0, 10, 127].includes(a) || a >= 224 || (a === 169 && b === 254) ||
+        (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) ||
+        [0, 1, 255].includes(d) || ["8.8.8.8", "8.8.4.4", "1.1.1.1"].includes(target))
+      return "Protected network or infrastructure";
+  } else if (!/^[a-z0-9_.@-]{1,128}$/i.test(target) || /admin|root|monitor|cutos|clif|service/i.test(target)) {
+    return "Protected or invalid account";
+  }
+  const allowed = (process.env.CUTOS_SOAR_LOW_RISK || "").split(",");
+  return allowed.includes(action + ":" + target) ? null : "No low-risk classification";
 }

@@ -1,3 +1,4 @@
+import { relatedSecurityEvents } from "@/lib/semantic";
 import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
@@ -45,6 +46,12 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Invalid table parameter" }, { status: 400 });
   }
 
+  const hybrid = searchParams.get("mode") === "hybrid";
+  if (hybrid && (!query.trim() || query.length > 2000 || table !== "security_events" ||
+      severity || timeFrom || timeTo || offset || !Number.isInteger(limit))) {
+    return NextResponse.json({ error: "Hybrid search requires an unfiltered first page of security_events and a query" }, { status: 400 });
+  }
+
   const safeTable = table;
   const columns = TABLE_COLUMNS[safeTable];
 
@@ -82,7 +89,7 @@ export async function GET(req: NextRequest) {
 
     // Cache search results for 5s keyed by full query fingerprint
     const cacheKey = `events:search:${safeTable}:${where}:${JSON.stringify(params)}:${limit}:${offset}`;
-    const result = await cached(cacheKey, 5_000, async () => {
+    const lexical = cached(cacheKey, 5_000, async () => {
       const [data, total] = await Promise.all([
         queryClickHouse(
           `SELECT ${columns}
@@ -107,7 +114,11 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json(result);
+    if (!hybrid) return NextResponse.json(await lexical);
+    const [result, semantic] = await Promise.all([
+      lexical, relatedSecurityEvents(query, Math.min(limit, 20)),
+    ]);
+    return NextResponse.json({ ...result, semantic });
   } catch (err) {
     log.error("Event search failed", { table: safeTable, error: err instanceof Error ? err.message : "unknown", component: "api/events/search" });
     return NextResponse.json(

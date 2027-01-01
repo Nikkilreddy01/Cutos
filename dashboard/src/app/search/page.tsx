@@ -28,10 +28,11 @@ import type { EventRow } from "@/lib/types";
 
 export default function SearchPage() {
   const [query, setQuery] = useState("");
-  const [searchType, setSearchType] = useState<"text" | "semantic">("text");
+  const [searchType, setSearchType] = useState<"text" | "semantic" | "hybrid">("text");
   const [results, setResults] = useState<EventRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [related, setRelated] = useState<{ available: boolean; results: unknown[] } | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [searchHistory, setSearchHistory] = useState<Array<{ query: string; type: string; count: number; time: Date }>>([]);
   const [savedSearches, setSavedSearches] = useState<Array<{ query: string; type: string }>>([
@@ -45,16 +46,19 @@ export default function SearchPage() {
     setLoading(true);
     setSearched(true);
     try {
-      const endpoint =
-        searchType === "semantic" ? "/api/semantic-search" : "/api/events/search";
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: query.trim(), limit: 100 }),
-      });
+      setRelated(null);
+      setResults([]);
+      const params = new URLSearchParams({ q: query.trim(), limit: "100" });
+      if (searchType === "hybrid") {
+        params.set("mode", "hybrid");
+        params.set("table", "security_events");
+      }
+      const endpoint = searchType === "semantic" ? "/api/semantic-search" : "/api/events/search";
+      const res = await fetch(endpoint + "?" + params);
       if (res.ok) {
         const data = await res.json();
-        const items = data.events || data.results || [];
+        setRelated(data.semantic ?? null);
+        const items = data.data || data.results || [];
         setResults(items);
         setSearchHistory((prev) => [
           { query: query.trim(), type: searchType, count: items.length, time: new Date() },
@@ -75,7 +79,7 @@ export default function SearchPage() {
 
   const handleLoadSearch = (q: string, t: string) => {
     setQuery(q);
-    setSearchType(t as "text" | "semantic");
+    setSearchType(t as "text" | "semantic" | "hybrid");
   };
 
   const getSevVariant = (sev?: number) => {
@@ -114,8 +118,9 @@ export default function SearchPage() {
       <Card>
         <CardContent className="p-4">
           <div className="flex gap-2">
-            <Tabs value={searchType} onValueChange={(v) => setSearchType(v as "text" | "semantic")}>
+            <Tabs value={searchType} onValueChange={(v) => setSearchType(v as "text" | "semantic" | "hybrid")}>
               <TabsList>
+                <TabsTrigger value="hybrid">Hybrid</TabsTrigger>
                 <TabsTrigger value="text">Text</TabsTrigger>
                 <TabsTrigger value="semantic">Semantic</TabsTrigger>
               </TabsList>
@@ -150,6 +155,12 @@ export default function SearchPage() {
           )}
         </CardContent>
       </Card>
+
+      {related && <Card><CardHeader><CardTitle>Related historical incidents</CardTitle></CardHeader>
+        <CardContent>{!related.available ? "Semantic search unavailable" :
+          related.results.length === 0 ? "No related incidents" :
+          related.results.map((item, i) => <pre className="whitespace-pre-wrap break-all" key={i}>{JSON.stringify(item, null, 2)}</pre>)}
+        </CardContent></Card>}
 
       {/* Saved Searches & History */}
       {!searched && (

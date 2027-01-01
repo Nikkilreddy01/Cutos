@@ -627,14 +627,14 @@ function BlockIPButton({ ip, investigationId }: { ip: string; investigationId: s
           ip,
           reason: `Blocked from investigation ${investigationId}`,
           investigation_id: investigationId,
-          action: "block",
+          action: "block", dry_run: false, approved: true,
         }),
       });
       const data = await resp.json();
       if (resp.ok && data.status === "blocked") {
         setState("blocked");
       } else {
-        setError(data.error || "Block failed");
+        setError(data.reason || data.error || "Block failed");
         setState("error");
       }
     } catch (e) {
@@ -650,13 +650,13 @@ function BlockIPButton({ ip, investigationId }: { ip: string; investigationId: s
       const resp = await fetch("/api/block-ip", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ip, action: "unblock" }),
+        body: JSON.stringify({ ip, action: "unblock", dry_run: false, approved: true }),
       });
       const data = await resp.json();
       if (resp.ok && (data.status === "unblocked" || data.status === "not_blocked")) {
         setState("idle");
       } else {
-        setError(data.error || "Unblock failed");
+        setError(data.reason || data.error || "Unblock failed");
         setState("error");
       }
     } catch (e) {

@@ -30,6 +30,11 @@ async function verify() {
     await (await download).saveAs(file);
     const digest = await page.locator('#digest').innerText();
     execFileSync('python3',['scripts/security/verify_chain_of_custody.py','--bundle',file,'--root',digest],{stdio:'inherit'});
+    const story = page.waitForEvent('download');
+    await page.locator('#story').click();
+    const report = require('node:fs').readFileSync(await (await story).path(),'utf8');
+    assert.ok(report.includes(digest));
+    assert.equal(report.match(/raw_logs \/ /g)?.length, 4);
     await context.close();
     if (page.video()) await page.video().saveAs(join(output,'replay.webm'));
   } finally {

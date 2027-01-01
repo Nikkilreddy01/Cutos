@@ -4,7 +4,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomBytes, createHmac } from "node:crypto";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { readdirSync, readFileSync, mkdtempSync, rmSync, existsSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { once } from "node:events";
@@ -27,7 +28,21 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
   assert.ok(existsSync(socket));
 
   let offline = false, queries = 0;
+  const statements = [];
   const bridge = createServer(async (req, res) => {
+    if (req.url.startsWith("/?database=")) {
+      let sql = "";
+      for await (const chunk of req) sql += chunk;
+      statements.push(sql);
+      return res.end(JSON.stringify({ data: [{ cnt: "1", category: "fixture" }] }));
+    }
+    if (req.url === "/search") {
+      let body = "";
+      for await (const chunk of req) body += chunk;
+      const { query, table } = JSON.parse(body);
+      if (query === "offline") res.statusCode = 503;
+      return res.end(JSON.stringify({ results: [{ table }] }));
+    }
     if (req.url === "/xai/status") {
       queries++;
       return res.end(JSON.stringify({ model_version: "fixture" }));
@@ -37,7 +52,7 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
     }
     let body = "";
     for await (const chunk of req) body += chunk;
-    const result = execFileSync("redis-cli", ["-s", socket, "--json", ...JSON.parse(body).map(String)]);
+    const { stdout: result } = await promisify(execFile)("redis-cli", ["-s", socket, "--json", ...JSON.parse(body).map(String)]);
     res.end(JSON.stringify({ result: JSON.parse(result) }));
   });
   const url = "http://127.0.0.1:" + await listen(bridge);
@@ -54,7 +69,8 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
       env: { ...process.env, PORT: String(port), HOSTNAME: "127.0.0.1",
         CUTOS_AUTH_USER: credentials.username, CUTOS_AUTH_PASS: credentials.password,
         CUTOS_AUTH_SECRET: secret, CUTOS_AUTH_ROLE: "auditor", CUTOS_TENANT_ID: tenant,
-        AI_SERVICE_URL: url, REDIS_REST_URL: url, REDIS_REST_TOKEN: "local-test" },
+        CH_HOST: "127.0.0.1", CH_PORT: new URL(url).port, LANCEDB_URL: url,
+        CUTOS_SOAR_EXECUTE: "false", AI_SERVICE_URL: url, REDIS_REST_URL: url, REDIS_REST_TOKEN: "local-test" },
       stdio: ["ignore", "ignore", "inherit"],
     });
     t.after(() => child.kill());
@@ -117,6 +133,31 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
       assert.equal(data.modelVersion, "fixture");
     }
     assert.equal(queries, 2);
+  });
+
+  await t.test("hybrid fallback, fixed SQL and containment gates", async () => {
+    const path = "/api/events/search?mode=hybrid&table=security_events&q=";
+    const result = await (await request(a, path + "login", cookie)).json();
+    assert.equal(result.data[0].category, "fixture");
+    assert.equal(result.semantic.results[0].table, "historical_incidents");
+    const fallback = await (await request(a, path + "offline", cookie)).json();
+    assert.equal(fallback.total, 1);
+    assert.equal(fallback.semantic.available, false);
+    assert.equal((await request(a, path + "login&severity=3", cookie)).status, 400);
+    assert.equal((await request(a, "/api/semantic-search?q=a&table=private", cookie)).status, 400);
+    const post = (route, data) => request(a, route, signed("analyst"), "POST", data);
+    const chat = message => post("/api/ai/chat", { message }).then(r => r.json());
+    const answer = await chat("Top threats");
+    assert.equal(answer.sql, statements.at(-1));
+    assert.equal(answer.rows, 1);
+    const before = statements.length;
+    assert.equal((await chat("Top threats; DROP TABLE x")).available, false);
+    assert.equal(statements.length, before);
+    assert.equal((await post("/api/block-ip", { ip: "10.0.0.1", approved: true })).status, 403);
+    assert.equal((await post("/api/block-user", { username: "root" })).status, 403);
+    const plan = await post("/api/soar/playbooks", { playbook_id: "contain-malicious-ip",
+      context: { ip: "10.0.0.1" }, dry_run: false, approved: true });
+    assert.equal((await plan.json()).mode, "dry_run");
   });
 
   await t.test("one atomic login budget across replicas", async () => {

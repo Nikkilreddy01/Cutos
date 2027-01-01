@@ -1,3 +1,4 @@
+import { validSearch } from "@/lib/semantic";
 import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit } from "@/lib/rate-limit";
@@ -21,13 +22,13 @@ export async function GET(req: NextRequest) {
   const limitParam = searchParams.get("limit") || "20";
   const filter = searchParams.get("filter");
 
-  if (!q || q.trim().length === 0) {
-    return NextResponse.json({ error: "Missing 'q' parameter" }, { status: 400 });
+  if (!q || filter || !validSearch(q, table, Number(limitParam))) {
+    return NextResponse.json({ error: "Invalid semantic search" }, { status: 400 });
   }
 
   try {
     const params = new URLSearchParams({ q, table, limit: limitParam });
-    if (filter) params.set("filter", filter);
+
 
     // Retry once on transient failures (cold start, connection reset)
     let lastErr: unknown;
@@ -68,6 +69,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
+    if (body?.filter != null || !validSearch(body?.query, body?.table ?? "log_embeddings", body?.limit ?? 20)) {
+      return NextResponse.json({ error: "Invalid semantic search" }, { status: 400 });
+    }
     const res = await fetch(`${LANCEDB_URL}/search`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

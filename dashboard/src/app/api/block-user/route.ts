@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { emitAuditEvent } from "@/lib/audit";
+import { getSession, hasRole } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +13,21 @@ const SECUREBANK_URL = process.env.SECUREBANK_URL || "http://clif-securebank:500
  */
 export async function POST(req: NextRequest) {
   try {
+    const session = await getSession();
+    if (!session) {
+      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    }
+    if (!hasRole(session, "analyst")) {
+      emitAuditEvent({
+        actor: session.sub,
+        role: session.role,
+        action: "response.user.block",
+        target: "unauthorized",
+        outcome: "denied",
+      });
+      return NextResponse.json({ error: "Insufficient role (analyst required)" }, { status: 403 });
+    }
+
     const body = await req.json();
     const { username, reason, investigation_id, action } = body;
 
@@ -27,11 +44,19 @@ export async function POST(req: NextRequest) {
         username,
         reason: reason || "Blocked by SIEM investigation",
         investigation_id: investigation_id || "",
-        blocked_by: "siem-analyst",
+        blocked_by: session.sub,
       }),
     });
 
     const data = await resp.json();
+    emitAuditEvent({
+      actor: session.sub,
+      role: session.role,
+      action: action === "unblock" ? "response.user.unblock" : "response.user.block",
+      target: String(username),
+      outcome: resp.ok ? "executed" : "failed",
+      investigationId: investigation_id ? String(investigation_id) : undefined,
+    });
     return NextResponse.json(data);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";

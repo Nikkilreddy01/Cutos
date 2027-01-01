@@ -2,6 +2,8 @@
 Verify chain of custody integrity by re-computing Merkle roots
 from raw event hashes and comparing with stored evidence_anchors.
 """
+import argparse
+from pathlib import Path
 import os
 import hashlib
 import json
@@ -9,9 +11,8 @@ import math
 import urllib.request
 
 
-CH_URL = "http://10.52.166.221:8123/"
-CH_USER = "clif_admin"
-CH_PASS = os.environ["CLICKHOUSE_PASSWORD"]
+CH_URL = os.getenv("CLICKHOUSE_URL", "http://127.0.0.1:8123/")
+CH_USER = os.getenv("CLICKHOUSE_USER", "clif_admin")
 CH_DB = "clif_logs"
 
 
@@ -22,7 +23,7 @@ def ch_query(sql):
         url, data=sql.encode(), method="POST",
         headers={
             "X-ClickHouse-User": CH_USER,
-            "X-ClickHouse-Key": CH_PASS,
+            "X-ClickHouse-Key": os.environ["CLICKHOUSE_PASSWORD"],
             "Content-Type": "text/plain",
         },
     )
@@ -116,56 +117,82 @@ def verify_batch(batch):
     }
 
 
-# Fetch all evidence anchors
-print("=" * 70)
-print("  CLIF Chain of Custody — Merkle Integrity Verification")
-print("=" * 70)
+def bundle_root(records):
+    """Bind format, record count and order so padding cannot conceal duplicates."""
+    if not isinstance(records, list) or not 1 <= len(records) <= 10000:
+        raise ValueError("Expected 1 to 10000 records")
+    leaves = [sha256_hex(json.dumps(row, sort_keys=True, separators=(",", ":"), allow_nan=False))
+              for row in records]
+    root, _ = build_merkle_tree(leaves)
+    return sha256_hex(f"cutos-export-v1:{len(records)}:{root}")
 
-anchors = ch_query(
-    "SELECT batch_id, table_name, event_count, merkle_root, merkle_depth, "
-    "status, time_from, time_to, prev_merkle_root "
-    "FROM evidence_anchors ORDER BY table_name, time_from"
-)
 
-total = len(anchors["data"])
-passed = 0
-failed = 0
-count_mismatch = 0
+def verify_export(path, expected_root):
+    with path.open("rb") as stream:
+        data = stream.read(16 * 1024 * 1024 + 1)
+    if len(data) > 16 * 1024 * 1024:
+        raise ValueError("Export exceeds 16 MiB")
+    records = json.loads(data)
+    return bundle_root(records) == expected_root
 
-for batch in anchors["data"]:
-    try:
-        r = verify_batch(batch)
-        if r["root_match"] and r["count_match"]:
-            status = "PASS"
-            passed += 1
-        elif not r["count_match"]:
-            status = "COUNT_CHANGED"
-            count_mismatch += 1
-        else:
-            status = "FAIL"
+
+def verify_live():
+    # Fetch all evidence anchors
+    print("=" * 70)
+    print("  CLIF Chain of Custody — Merkle Integrity Verification")
+    print("=" * 70)
+
+    anchors = ch_query(
+        "SELECT batch_id, table_name, event_count, merkle_root, merkle_depth, "
+        "status, time_from, time_to, prev_merkle_root "
+        "FROM evidence_anchors ORDER BY table_name, time_from"
+    )
+
+    total = len(anchors["data"])
+    passed = 0
+    failed = 0
+    count_mismatch = 0
+
+    for batch in anchors["data"]:
+        try:
+            r = verify_batch(batch)
+            if r["root_match"] and r["count_match"]:
+                status = "PASS"
+                passed += 1
+            elif not r["count_match"]:
+                status = "COUNT_CHANGED"
+                count_mismatch += 1
+            else:
+                status = "FAIL"
+                failed += 1
+            print(
+                f"\n[{status}] {r['batch_id']}"
+                f"\n       table={r['table']}, events={r['stored_count']}/{r['recomputed_count']}, "
+                f"depth={r['depth']}, chained={r['chained']}"
+                f"\n       stored_root ={r['stored_root']}"
+                f"\n       computed_root={r['computed_root']}"
+                f"\n       count_match={r['count_match']}, root_match={r['root_match']}"
+            )
+        except Exception as e:
             failed += 1
-        print(
-            f"\n[{status}] {r['batch_id']}"
-            f"\n       table={r['table']}, events={r['stored_count']}/{r['recomputed_count']}, "
-            f"depth={r['depth']}, chained={r['chained']}"
-            f"\n       stored_root ={r['stored_root']}"
-            f"\n       computed_root={r['computed_root']}"
-            f"\n       count_match={r['count_match']}, root_match={r['root_match']}"
-        )
-    except Exception as e:
-        failed += 1
-        print(f"\n[ERROR] {batch['batch_id']}: {e}")
+            print(f"\n[ERROR] {batch['batch_id']}: {e}")
 
-print("\n" + "=" * 70)
-print(f"  RESULT: {passed}/{total} batches verified OK")
-if count_mismatch:
-    print(f"  COUNT_CHANGED: {count_mismatch} batches (new data added to anchored windows)")
-if failed:
-    print(f"  INTEGRITY FAILURES: {failed} batches (root mismatch with same count)")
-if failed == 0:
-    print(f"  INTEGRITY: INTACT (all roots cryptographically verified)")
+    print("\n" + "=" * 70)
+    print(f"  RESULT: {passed}/{total} batches verified OK")
     if count_mismatch:
-        print(f"  NOTE: {count_mismatch} batches have new events from second data push")
-else:
-    print(f"  INTEGRITY: COMPROMISED ({failed} unexplained root mismatches)")
-print("=" * 70)
+        print(f"  COUNT_CHANGED: {count_mismatch} batches (new data added to anchored windows)")
+    if failed:
+        print(f"  INTEGRITY FAILURES: {failed} batches (root mismatch with same count)")
+    return bool(total and not failed and not count_mismatch)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--root", help="Export digest saved independently when creating the bundle")
+    args = parser.parse_args()
+    if (args.bundle is None) != (args.root is None):
+        parser.error("--bundle and --root must be supplied together")
+    ok = verify_export(args.bundle, args.root) if args.bundle else verify_live()
+    print("Verified" if ok else "Verification failed")
+    raise SystemExit(0 if ok else 1)

@@ -117,3 +117,30 @@ export function getClientId(request: Request): string {
   if (real) return real;
   return "unknown";
 }
+
+/**
+ * Inspect remaining rate-limit quota for a client without consuming a token.
+ */
+export function getRateLimitHeaders(
+  clientId: string,
+  config: RateLimitConfig = DEFAULT_CONFIG,
+  routePath?: string,
+): Record<string, string> {
+  const bucketKey = routePath ? `${clientId}::${routePath}` : clientId;
+  const bucket = buckets.get(bucketKey);
+  const remaining = bucket
+    ? Math.max(
+        0,
+        Math.floor(
+          Math.min(
+            config.maxTokens,
+            bucket.tokens + ((Date.now() - bucket.lastRefill) / 1000) * config.refillRate,
+          ),
+        ),
+      )
+    : config.maxTokens;
+  return {
+    "X-RateLimit-Limit": String(config.maxTokens),
+    "X-RateLimit-Remaining": String(remaining),
+  };
+}

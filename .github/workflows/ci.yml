@@ -79,6 +79,15 @@ jobs:
             tests/test_trace_context.py \
             -v
 
+      - name: Measure synthetic rule regressions
+        run: python3 -m tests.sigma_benchmark > "$RUNNER_TEMP/sigma-regression.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sigma-synthetic-regression
+          path: ${{ runner.temp }}/sigma-regression.json
+          if-no-files-found: error
+
   playground:
     runs-on: ubuntu-latest
     timeout-minutes: 20

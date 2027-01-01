@@ -11,12 +11,15 @@ tags:
   - attack.reconnaissance
 detection:
   condition: and
+  keyword_mode: any
   keywords:
     - "port scan"
     - "syn scan"
     - "host sweep"
-  clickhouse: |
-    SELECT uniqExact(dst_port) > 25
-    FROM {database}.network_events
-    WHERE toString(src_ip) = '{source_ip}'
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: network_events
+    group:
+    - source_ip
+    metric: distinct_ports
+    gt: 25
+    filters: {}

@@ -15,9 +15,11 @@ detection:
     - "smb lateral"
     - "smb tree connect"
     - "admin$ share"
-  clickhouse: |
-    SELECT countDistinct(dst_ip) > 3
-    FROM {database}.network_events
-    WHERE toString(src_ip) = '{source_ip}'
-      AND dst_port = 445
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: network_events
+    group:
+    - source_ip
+    metric: distinct_destinations
+    gt: 3
+    filters:
+      dst_port: 445

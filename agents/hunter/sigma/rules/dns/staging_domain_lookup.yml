@@ -15,9 +15,11 @@ detection:
     - "newly registered domain"
     - "dynamic dns"
     - "staging domain"
-  clickhouse: |
-    SELECT count() > 5
-    FROM {database}.network_events
-    WHERE hostname = '{hostname}'
-      AND protocol = 'DNS'
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: network_events
+    group:
+    - hostname
+    metric: count
+    gt: 5
+    filters:
+      protocol: DNS

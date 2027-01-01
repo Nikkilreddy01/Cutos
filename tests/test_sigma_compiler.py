@@ -41,3 +41,44 @@ class CompilerTests(unittest.TestCase):
                                         for s, a in [("syslog", True), ("maintenance", False)]))
             metrics = backtest_rule(path, events)["metrics"]
             self.assertEqual((metrics["tp"], metrics["tn"], metrics["false_positive_rate"]), (1, 1, 0))
+
+    def test_window_queries_on_repository_schema(self):
+        from chdb.session import Session
+        import yaml
+        from demo.playground.schema import local_schema
+        from agents.hunter.sigma.aggregate import compile_aggregate, queries
+
+        paths = sorted(Path("agents/hunter/sigma/rules").rglob("*.yml"))
+        detections = [yaml.safe_load(path.read_text())["detection"] for path in paths]
+        nodes = [compile_aggregate(d) for d in detections if "aggregate" in d]
+        self.assertEqual(len(nodes), 20)
+        event = dict(hostname="host'one", source_ip="192.0.2.10", timestamp="2027-01-01T10:00:00Z")
+        with Session() as db, TemporaryDirectory() as tmp:
+            for ddl in local_schema():
+                if ddl.startswith("CREATE DATABASE") or any(
+                        ddl.startswith(f"CREATE TABLE IF NOT EXISTS clif_logs.{t}\n")
+                        for t in ("network_events", "security_events")):
+                    db.query(ddl)
+            batches = list(queries(nodes, event, "clif_logs", 15))
+            self.assertEqual(len(batches), 2)
+            for indices, sql, params in batches:
+                self.assertNotIn(event["hostname"], sql)
+                self.assertEqual(str(db.query(sql, "TabSeparated", params=params)).split(), ["0"] * len(indices))
+            rule = Path("agents/hunter/sigma/rules/security/command_execution.yml")
+            events = Path(tmp) / "events"
+            events.write_text(json.dumps({**event, "is_attack": True}))
+            with self.assertRaises(ValueError):
+                backtest_rule(rule, events)
+            for timestamp, expected in [("10:00:01", 0), ("09:44:59", 0), ("09:45:00", 1)]:
+                db.query("INSERT INTO clif_logs.security_events (timestamp, hostname, mitre_tactic) "
+                         "SELECT toDateTime('2027-01-01 " + timestamp + "'), {name:String}, 'execution'",
+                         params={"name": event["hostname"]})
+                result = backtest_rule(rule, events, history=db)
+                self.assertEqual(result["metrics"]["tp"], expected)
+            sequence = rule.with_name("execution_then_escalation.yml")
+            for host, timestamp, expected in [("different", "09:50:00", 0), (event["hostname"], "09:44:59", 0),
+                                              (event["hostname"], "09:45:00", 0), (event["hostname"], "09:45:01", 1)]:
+                db.query("INSERT INTO clif_logs.security_events (timestamp, hostname, mitre_tactic) "
+                         "SELECT toDateTime('2027-01-01 " + timestamp + "'), {name:String}, 'privilege-escalation'",
+                         params={"name": host})
+                self.assertEqual(backtest_rule(sequence, events, history=db)["metrics"]["tp"], expected)

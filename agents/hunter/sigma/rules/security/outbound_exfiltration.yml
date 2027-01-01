@@ -15,8 +15,10 @@ detection:
     - "exfiltration"
     - "large upload"
     - "data transfer spike"
-  clickhouse: |
-    SELECT sum(bytes_sent) > 104857600
-    FROM {database}.network_events
-    WHERE toString(src_ip) = '{source_ip}'
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: network_events
+    group:
+    - source_ip
+    metric: bytes_sent
+    gt: 104857600
+    filters: {}

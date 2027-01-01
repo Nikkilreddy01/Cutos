@@ -14,10 +14,12 @@ detection:
   condition: and
   keywords:
     - "defense-evasion"
-  clickhouse: |
-    SELECT count() > 3
-    FROM {database}.security_events
-    WHERE hostname = '{hostname}'
-      AND mitre_tactic = 'defense-evasion'
-      AND category = 'firewall'
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: security_events
+    group:
+    - hostname
+    metric: count
+    gt: 3
+    filters:
+      mitre_tactic: defense-evasion
+      category: firewall

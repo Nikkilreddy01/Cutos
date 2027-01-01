@@ -16,7 +16,7 @@ class ComplianceReportTests(unittest.TestCase):
         report = compliance_report.build_compliance_report(
             ROOT / "agents" / "hunter" / "sigma" / "rules"
         )
-        self.assertEqual(report["total_rules"], 20)
+        self.assertEqual(report["total_rules"], 21)
         self.assertEqual(report["tactics_covered"], 14)
         for fw in ("soc2", "iso27001", "pci_dss", "nist_800_53"):
             self.assertGreater(report["frameworks"][fw]["controls_covered"], 0)

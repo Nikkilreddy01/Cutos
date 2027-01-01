@@ -1,0 +1,18 @@
+title: Execution followed by privilege escalation on the same host
+id: cutos-ordered-escalation-001
+status: experimental
+severity: medium
+category: windows_event_log
+description: >
+  Look for strictly ordered tactic observations within the Hunter window.
+  Shared hosts and scheduled maintenance can produce this pattern.
+tags:
+  - attack.t1059
+  - attack.execution
+  - attack.t1548
+  - attack.privilege_escalation
+detection:
+  aggregate:
+    table: security_events
+    group: [hostname]
+    sequence: [execution, privilege-escalation]

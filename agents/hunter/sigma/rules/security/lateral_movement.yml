@@ -14,9 +14,11 @@ detection:
   condition: and
   keywords:
     - "lateral-movement"
-  clickhouse: |
-    SELECT count() > 3
-    FROM {database}.security_events
-    WHERE hostname = '{hostname}'
-      AND mitre_tactic = 'lateral-movement'
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: security_events
+    group:
+    - hostname
+    metric: count
+    gt: 3
+    filters:
+      mitre_tactic: lateral-movement

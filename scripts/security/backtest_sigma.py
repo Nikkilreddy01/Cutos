@@ -2,7 +2,7 @@
 """
 Backtest a Cutos Sigma rule against historical JSONL events before rollout.
 
-Evaluates `detection.keywords` with `detection.condition` (`or` / `and`).
+Window rules require a local chDB snapshot with clif_logs tables.
 If events include a boolean `is_attack` field, also computes precision/recall.
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ import yaml
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from agents.hunter.sigma.aggregate import compile_aggregate, queries
 from agents.hunter.sigma.compiler import compile_detection
 
 
@@ -27,7 +28,7 @@ def _event_matches(event: dict[str, Any], keywords: list[str], condition: str) -
     return all(hits) if condition.lower() == "and" else any(hits)
 
 
-def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5) -> dict[str, Any]:
+def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5, history=None, minutes=15) -> dict[str, Any]:
     rule = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
     if not isinstance(rule, dict):
         raise ValueError(f"Invalid Sigma rule YAML: {rule_path}")
@@ -36,7 +37,12 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5) -
     keywords = [str(k) for k in (detection.get("keywords") or []) if str(k).strip()]
     condition = str(detection.get("condition") or "or").strip().lower()
 
-    node = None if "keywords" in detection or "clickhouse" in detection else compile_detection(detection)
+    if "clickhouse" in detection:
+        raise ValueError("Cannot backtest raw SQL")
+    aggregate = compile_aggregate(detection) if "aggregate" in detection else None
+    if aggregate and history is None:
+        raise ValueError("Window rules require --history to avoid keyword-only metrics")
+    node = None if aggregate or "keywords" in detection else compile_detection(detection)
     total = 0
     matched = 0
     tp = fp = fn = tn = 0
@@ -55,7 +61,15 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5) -
             if label is not None and type(label) is not bool:
                 raise ValueError("is_attack must be boolean or null")
             total += 1
-            hit = node.matches(event) if node else _event_matches(event, keywords, condition)
+            if aggregate:
+                if not event.get("timestamp"):
+                    raise ValueError("Window replay requires event timestamps")
+                matched = False
+                for _, sql, params in queries([aggregate], event, "clif_logs", minutes):
+                    matched = bool(int(str(history.query(sql, "TabSeparated", params=params))))
+                hit = aggregate.combine(event, matched)
+            else:
+                hit = node.matches(event) if node else _event_matches(event, keywords, condition)
             if hit:
                 matched += 1
                 if len(samples) < max_samples:
@@ -101,8 +115,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Backtest a Sigma rule against JSONL logs.")
     parser.add_argument("--rule", type=Path, required=True)
     parser.add_argument("--events", type=Path, required=True)
+    parser.add_argument("--history", type=Path, help="Existing local chDB snapshot directory")
+    parser.add_argument("--minutes", type=int, default=15)
     args = parser.parse_args()
-    print(json.dumps(backtest_rule(args.rule, args.events), indent=2))
+    if args.history:
+        if not args.history.is_dir():
+            parser.error("--history must be an existing directory")
+        from chdb.session import Session
+        with Session(str(args.history)) as db:
+            report = backtest_rule(args.rule, args.events, history=db, minutes=args.minutes)
+    else:
+        report = backtest_rule(args.rule, args.events)
+    print(json.dumps(report, indent=2))
     return 0
 
 

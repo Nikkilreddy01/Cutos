@@ -12,14 +12,25 @@ tags:
   - attack.impact
 detection:
   condition: and
-  clickhouse: |
-    SELECT count() > 5
-    FROM {database}.security_events
-    WHERE hostname = '{hostname}'
-      AND source = 'ids_ips'
-      AND category IN (
-          'neptune','smurf','back','teardrop','buffer_overflow','land',
-          'pod','warezclient','guess_passwd','ipsweep','portsweep',
-          'satan','nmap'
-      )
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: security_events
+    group:
+    - hostname
+    metric: count
+    gt: 5
+    filters:
+      source: ids_ips
+      category|in:
+      - neptune
+      - smurf
+      - back
+      - teardrop
+      - buffer_overflow
+      - land
+      - pod
+      - warezclient
+      - guess_passwd
+      - ipsweep
+      - portsweep
+      - satan
+      - nmap

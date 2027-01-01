@@ -15,10 +15,12 @@ detection:
     - "login failed"
     - "authentication failure"
     - "% Login invalid"
-  clickhouse: |
-    SELECT count() > 5
-    FROM {database}.network_events
-    WHERE hostname = '{hostname}'
-      AND toString(src_ip) = '{source_ip}'
-      AND detection_rule ILIKE '%login%fail%'
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: network_events
+    group:
+    - hostname
+    - source_ip
+    metric: count
+    gt: 5
+    filters:
+      detection_rule|ilike: '%login%fail%'

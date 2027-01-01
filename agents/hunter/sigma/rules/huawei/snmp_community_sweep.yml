@@ -15,10 +15,12 @@ detection:
     - "snmp community"
     - "snmp get"
     - "community mismatch"
-  clickhouse: |
-    SELECT countDistinct(detection_rule) > 5
-    FROM {database}.network_events
-    WHERE hostname = '{hostname}'
-      AND toString(src_ip) = '{source_ip}'
-      AND detection_rule ILIKE '%snmp%'
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: network_events
+    group:
+    - hostname
+    - source_ip
+    metric: distinct_rules
+    gt: 5
+    filters:
+      detection_rule|ilike: '%snmp%'

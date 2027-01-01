@@ -16,9 +16,11 @@ detection:
     - "crontab -e"
     - "systemctl enable"
     - "persistence"
-  clickhouse: |
-    SELECT count() > 0
-    FROM {database}.security_events
-    WHERE hostname = '{hostname}'
-      AND mitre_tactic = 'persistence'
-      AND timestamp >= now() - INTERVAL {window_minutes} MINUTE
+  aggregate:
+    table: security_events
+    group:
+    - hostname
+    metric: count
+    gt: 0
+    filters:
+      mitre_tactic: persistence

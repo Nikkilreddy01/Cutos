@@ -16,6 +16,7 @@ import yaml
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from agents.hunter.sigma.aggregate import compile_aggregate
 from agents.hunter.sigma.compiler import compile_detection
 
 VALID_SEVERITIES = {"low", "medium", "high", "critical", "informational"}
@@ -72,14 +73,15 @@ def validate_rules(rules_dir: Path) -> list[str]:
 
         detection = doc.get("detection")
         if isinstance(detection, dict):
-            ch_sql = str(detection.get("clickhouse", "")).strip()
-            if "clickhouse" not in detection:
-                try:
+            try:
+                if "aggregate" in detection:
+                    compile_aggregate(detection)
+                elif "clickhouse" in detection:
+                    raise ValueError("Raw SQL is unsupported")
+                else:
                     compile_detection(detection)
-                except ValueError as exc:
-                    errors.append(f"{path}: {exc}")
-            elif not ch_sql or "SELECT" not in ch_sql.upper():
-                errors.append(f"{path}: detection.clickhouse must contain a SELECT query")
+            except ValueError as exc:
+                errors.append(f"{path}: {exc}")
         elif "detection" in doc:
             errors.append(f"{path}: 'detection' must be a mapping")
 

@@ -1,44 +1,17 @@
-"""
-Sigma Engine – loads YAML Sigma-style rules and evaluates them against
-a TriageResult dict, querying ClickHouse for supporting evidence.
-
-Rule format (subset of Sigma spec used by CLIF):
-    title: <string>
-    id: <uuid>
-    severity: low | medium | high | critical
-    category: <one of the 7 vendor categories>
-    detection:
-        condition: and | or
-        keywords:     # optional list of substrings to scan in summary/evidence
-        clickhouse:   # optional direct CH SQL template
-    tags:
-        - attack.tXXXX
-        - attack.tactic_name
-    
-SQL templates support the following placeholders:
-    {hostname}        – TriageResult.hostname
-    {source_ip}       – TriageResult.source_ip (first value if list)
-    {user_id}         – TriageResult.user_id
-    {window_minutes}  – config.INVESTIGATION_WINDOW_MIN
-"""
+"""Evaluate validated event selections and grouped ClickHouse window aggregates."""
 from __future__ import annotations
 
 import logging
 import hashlib
-import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
-import clickhouse_connect
+from .aggregate import compile_aggregate, queries
 
 from config import (
     CLICKHOUSE_DATABASE,
-    CLICKHOUSE_HOST,
-    CLICKHOUSE_PASSWORD,
-    CLICKHOUSE_PORT,
-    CLICKHOUSE_USER,
     INVESTIGATION_WINDOW_MIN,
     SIGMA_RULES_DIR,
 )
@@ -86,7 +59,11 @@ class SigmaEngine:
                 raw = path.read_bytes()
                 rule = yaml.safe_load(raw.decode("utf-8"))
                 if self._validate_rule(rule, path):
-                    if "clickhouse" not in rule["detection"]:
+                    if "aggregate" in rule["detection"]:
+                        rule["_aggregate"] = compile_aggregate(rule["detection"])
+                    elif "clickhouse" in rule["detection"]:
+                        raise ValueError("Raw SQL rules are unsupported")
+                    else:
                         rule["_ast"] = compile_detection(rule["detection"])
                     rules.append(rule)
                     digest.update(hashlib.sha256(raw).digest())
@@ -165,9 +142,27 @@ class SigmaEngine:
         if results is None:
             results = [node.matches(triage_payload) for node in nodes]
         matches = dict(zip((r["id"] for r in structured), results))
+        grouped = [r for r in rules if "_aggregate" in r]
+        aggregates = [r["_aggregate"] for r in grouped]
+        flags = [False] * len(grouped)
+        if ch_client is not None:
+            for indices, sql, params in queries(aggregates, triage_payload, CLICKHOUSE_DATABASE,
+                                                 INVESTIGATION_WINDOW_MIN):
+                try:
+                    values = ch_client.query(sql, parameters=params, settings={
+                        "max_execution_time": 2, "max_threads": 2, "max_rows_to_read": 2000000,
+                    }).result_rows[0]
+                    if len(values) != len(indices):
+                        raise ValueError("aggregate response size mismatch")
+                    for index, value in zip(indices, values):
+                        flags[index] = bool(value)
+                except Exception:
+                    log.warning("Window evidence unavailable for %d rules", len(indices))
+        for rule, flag in zip(grouped, flags):
+            matches[rule["id"]] = rule["_aggregate"].combine(triage_payload, flag)
         for rule in rules:
             try:
-                hit = self._evaluate_rule(rule, triage_payload, ch_client, matches.get(rule["id"]))
+                hit = self._evaluate_rule(rule, triage_payload, matches[rule["id"]])
                 if hit:
                     hits.append(hit)
             except Exception as exc:  # noqa: BLE001
@@ -180,44 +175,8 @@ class SigmaEngine:
         self,
         rule: Dict[str, Any],
         payload: Dict[str, Any],
-        ch_client: Optional[Any],
-        structured_match: Optional[bool] = None,
+        fired: bool,
     ) -> Optional[SigmaHit]:
-        """Return a SigmaHit if *rule* fires, else None."""
-        detection = rule.get("detection", {})
-        condition = str(detection.get("condition", "or")).lower()
-        results: List[bool] = [] if structured_match is None else [bool(structured_match)]
-
-        # --- keyword check ---------------------------------------------------
-        keywords: List[str] = detection.get("keywords", [])
-        if keywords:
-            # Build haystack from ALL payload values (not just summary/evidence)
-            # so keywords can match triage fields like source_type, mitre_tactic,
-            # mitre_technique, action, hostname, etc.
-            haystack = " ".join(str(v) for v in payload.values() if v).lower()
-            kw_match = (
-                all(kw.lower() in haystack for kw in keywords)
-                if condition == "and"
-                else any(kw.lower() in haystack for kw in keywords)
-            )
-            results.append(kw_match)
-
-        # --- ClickHouse SQL check --------------------------------------------
-        sql_template: str = detection.get("clickhouse", "")
-        if sql_template and ch_client is not None:
-            sql = self._render_sql(sql_template, payload)
-            if sql:
-                try:
-                    rows = ch_client.query(sql).result_rows
-                    results.append(bool(rows and rows[0][0]))
-                except Exception as exc:  # noqa: BLE001
-                    log.debug("CH query failed for rule %s: %s", rule.get("id"), exc)
-                    results.append(False)
-
-        if not results:
-            return None  # no detection defined
-
-        fired = all(results) if condition == "and" else any(results)
         if not fired:
             return None
 
@@ -232,52 +191,6 @@ class SigmaEngine:
                 "user_id": payload.get("user_id"),
             },
         )
-
-    # ------------------------------------------------------------------
-    # SQL rendering
-    # ------------------------------------------------------------------
-
-    def _render_sql(self, template: str, payload: Dict[str, Any]) -> str:
-        """
-        Replace placeholders in a SQL template with sanitised values.
-        Returns empty string if critical values are missing.
-        """
-        hostname = str(payload.get("hostname", ""))
-        source_ip_raw = payload.get("source_ip", "")
-        source_ip = (
-            source_ip_raw[0]
-            if isinstance(source_ip_raw, list) and source_ip_raw
-            else str(source_ip_raw)
-        )
-        user_id = str(payload.get("user_id", ""))
-
-        # Basic sanitisation – strip anything that looks like injection
-        def _sanitise(value: str) -> str:
-            return re.sub(r"[';\"\\]", "", value)
-
-        try:
-            rendered = template.format(
-                hostname=_sanitise(hostname),
-                source_ip=_sanitise(source_ip),
-                user_id=_sanitise(user_id),
-                window_minutes=INVESTIGATION_WINDOW_MIN,
-                database=CLICKHOUSE_DATABASE,
-            )
-        except (KeyError, IndexError) as exc:
-            log.debug("SQL template rendering failed: %s", exc)
-            return ""
-
-        # Use event timestamp instead of now() for backlog processing.
-        # When the Hunter is catching up on historical messages, now()
-        # would miss the actual data window.  Fall back to now() if the
-        # payload has no timestamp.
-        event_ts = str(payload.get("timestamp", "")).strip()
-        if event_ts:
-            rendered = rendered.replace(
-                "now()", f"parseDateTimeBestEffort('{_sanitise(event_ts)}')"
-            )
-
-        return rendered
 
     # ------------------------------------------------------------------
     # Helpers

@@ -2,7 +2,7 @@
 # ==============================================
 
 # Core ML / Inference
-onnxruntime>=1.17,<2.0
+onnxruntime>=1.32.0,<2.0
 numpy>=1.24,<3.0
 
 # Kafka / Messaging

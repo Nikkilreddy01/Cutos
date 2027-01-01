@@ -424,7 +424,7 @@ async def _process_message(payload: Dict[str, Any]) -> None:
         ) = await asyncio.gather(
             asyncio.get_running_loop().run_in_executor(
                 None,
-                lambda: sigma.evaluate(payload, ch_sigma),
+                lambda: sigma.evaluate_versioned(payload, ch_sigma),
             ),
             spc.evaluate(payload),
             graph_builder.run(payload, ch_graph),
@@ -432,6 +432,7 @@ async def _process_message(payload: Dict[str, Any]) -> None:
             similarity_searcher.run(payload, LANCEDB_URL, http_client=http_client),
         )
 
+        sigma_hits_raw, rules_digest = sigma_hits_raw
         # Unpack sigma return (hits, count, max_sev)
         if isinstance(sigma_hits_raw, tuple):
             sigma_hits, sigma_hit_count, sigma_max_severity = sigma_hits_raw
@@ -454,6 +455,7 @@ async def _process_message(payload: Dict[str, Any]) -> None:
                     alert_id=alert_id,
                     started_at=started_at,
                     sigma_hits=sigma_hits,
+                    rules_digest=rules_digest,
                     writer=writer,
                 )
             )
@@ -549,6 +551,7 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     )
 
     evidence = {
+        "rules_digest": rules_digest,
         "sigma_hits": [
             {"rule_id": h.rule_id, "title": h.rule_title, "severity": h.severity}
             for h in sigma_hits
@@ -610,6 +613,7 @@ async def _publish_fast_path_verdict(
     alert_id: str,
     started_at: str,
     sigma_hits: list,
+    rules_digest: str,
     writer: OutputWriter,
 ) -> None:
     """
@@ -641,6 +645,7 @@ async def _publish_fast_path_verdict(
         evidence_json=json.dumps(
             {
                 "fast_path": True,
+                "rules_digest": rules_digest,
                 "sigma_hits": [
                     {"rule_id": h.rule_id, "title": h.rule_title, "severity": h.severity}
                     for h in sigma_hits

@@ -24,6 +24,7 @@ SQL templates support the following placeholders:
 from __future__ import annotations
 
 import logging
+import hashlib
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -63,7 +64,7 @@ class SigmaEngine:
 
     def __init__(self, rules_dir: Optional[Path] = None) -> None:
         self._rules_dir = rules_dir or SIGMA_RULES_DIR
-        self._rules: List[Dict[str, Any]] = []
+        self._snapshot = ((), "")
         self._load_rules()
 
     # ------------------------------------------------------------------
@@ -72,6 +73,8 @@ class SigmaEngine:
 
     def _load_rules(self) -> None:
         """Walk rules_dir recursively and load every .yml / .yaml file."""
+        rules = []
+        digest = hashlib.sha256()
         loaded = 0
         errors = 0
         if not self._rules_dir.exists():
@@ -80,17 +83,21 @@ class SigmaEngine:
 
         for path in sorted(self._rules_dir.rglob("*.y*ml")):
             try:
-                with open(path, "r", encoding="utf-8") as fh:
-                    rule = yaml.safe_load(fh)
+                raw = path.read_bytes()
+                rule = yaml.safe_load(raw.decode("utf-8"))
                 if self._validate_rule(rule, path):
                     if "clickhouse" not in rule["detection"]:
                         rule["_ast"] = compile_detection(rule["detection"])
-                    self._rules.append(rule)
+                    rules.append(rule)
+                    digest.update(hashlib.sha256(raw).digest())
                     loaded += 1
             except Exception as exc:  # noqa: BLE001
                 log.error("Failed to load sigma rule %s: %s", path, exc)
                 errors += 1
 
+        # Swap a complete immutable sequence and its identity together for in-flight readers.
+        if rules and not (errors and self._snapshot[0]):
+            self._snapshot = (tuple(rules), digest.hexdigest())
         log.info(
             "SigmaEngine: loaded %d rules from %s (%d errors)",
             loaded,
@@ -141,9 +148,13 @@ class SigmaEngine:
             hit_count  – len(hits)
             max_sev    – highest severity integer (0 if no hits)
         """
+        return self.evaluate_versioned(triage_payload, ch_client)[0]
+
+    def evaluate_versioned(self, triage_payload, ch_client=None):
+        rules, version = self._snapshot
         hits: List[SigmaHit] = []
 
-        structured = [r for r in self._rules if "_ast" in r]
+        structured = [r for r in rules if "_ast" in r]
         nodes = [r["_ast"] for r in structured]
         results = None
         if nodes and ch_client is not None:
@@ -154,7 +165,7 @@ class SigmaEngine:
         if results is None:
             results = [node.matches(triage_payload) for node in nodes]
         matches = dict(zip((r["id"] for r in structured), results))
-        for rule in self._rules:
+        for rule in rules:
             try:
                 hit = self._evaluate_rule(rule, triage_payload, ch_client, matches.get(rule["id"]))
                 if hit:
@@ -163,7 +174,7 @@ class SigmaEngine:
                 log.debug("Error evaluating rule %s: %s", rule.get("id"), exc)
 
         max_sev = max((h.severity for h in hits), default=0)
-        return hits, len(hits), max_sev
+        return (hits, len(hits), max_sev), version
 
     def _evaluate_rule(
         self,
@@ -274,9 +285,8 @@ class SigmaEngine:
 
     @property
     def rule_count(self) -> int:
-        return len(self._rules)
+        return len(self._snapshot[0])
 
     def reload(self) -> None:
         """Hot-reload all rules from disk (called by trainer after model refresh)."""
-        self._rules.clear()
         self._load_rules()

@@ -30,6 +30,7 @@ async function verify() {
     await (await download).saveAs(file);
     const digest = await page.locator('#digest').innerText();
     for (const row of JSON.parse(require("node:fs").readFileSync(file, "utf8"))) {
+      assert.match(row.rules_digest, /^[a-f0-9]{64}$/);
       assert.ok(!row.evidence.case_review.missing.includes("allowlist_lookup"));
     }
     execFileSync('python3',['scripts/security/verify_chain_of_custody.py','--bundle',file,'--root',digest],{stdio:'inherit'});

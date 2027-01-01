@@ -16,6 +16,7 @@ QUERY = """
 SELECT r.trace_id AS trace, toString(r.event_id) AS event_id, toString(r.timestamp) AS time,
        r.message AS message, t.adjusted_score AS score, t.model_version AS model,
        t.shap_top_features AS features, h.finding_type AS hypothesis,
+       JSONExtractString(h.evidence_json, 'rules_digest') AS rules_digest,
        v.verdict AS verdict, v.confidence AS confidence, v.evidence_json AS evidence
 FROM (SELECT * FROM raw_logs WHERE source={run:String} AND message IN {messages:Array(String)}) AS r
 ANY LEFT JOIN triage_scores AS t USING trace_id

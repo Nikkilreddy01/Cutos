@@ -8,6 +8,9 @@ import os
 import hashlib
 import json
 import math
+import re
+import base64
+from datetime import datetime, timedelta, timezone
 import urllib.request
 
 
@@ -127,13 +130,75 @@ def bundle_root(records):
     return sha256_hex(f"cutos-export-v1:{len(records)}:{root}")
 
 
-def verify_export(path, expected_root):
+def read_export(path):
     with path.open("rb") as stream:
         data = stream.read(16 * 1024 * 1024 + 1)
     if len(data) > 16 * 1024 * 1024:
         raise ValueError("Export exceeds 16 MiB")
-    records = json.loads(data)
-    return bundle_root(records) == expected_root
+    if data.startswith(b"PAR1"):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        parquet = pq.ParquetFile(pa.BufferReader(data))
+        info = parquet.metadata
+        if (not 1 <= info.num_rows <= 10000 or info.num_columns != 6
+                or sum(info.row_group(i).total_byte_size for i in range(info.num_row_groups)) > 32 << 20):
+            raise ValueError("Unexpected snapshot size")
+        table = parquet.read()
+        if table.column_names != ["event_id", "trace", "time", "model", "rules_digest", "record"]:
+            raise ValueError("Unexpected snapshot columns")
+        records = []
+        for projection in table.to_pylist():
+            row = json.loads(projection.pop("record"))
+            if any(row[k] != v for k, v in projection.items()):
+                raise ValueError("Snapshot projection mismatch")
+            records.append(row)
+        if (table.schema.metadata or {}).get(b"cutos-export-v1") != bundle_root(records).encode():
+            raise ValueError("Snapshot digest mismatch")
+        return records
+    return json.loads(data)
+
+
+def verify_export(path, expected_root):
+    return bundle_root(read_export(path)) == expected_root
+
+
+def snapshot(records, expected_root):
+    """Freeze the verified exported projection and validate its Parquet round trip."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    if bundle_root(records) != expected_root:
+        raise ValueError("Export root mismatch")
+    for row in records:
+        if not row.get("model") or not re.fullmatch("[a-f0-9]{64}", row.get("rules_digest") or ""):
+            raise ValueError("Missing active rules or model version")
+    columns = {k: [row[k] for row in records] for k in
+               ("event_id", "trace", "time", "model", "rules_digest")}
+    columns["record"] = [json.dumps(row, sort_keys=True, allow_nan=False) for row in records]
+    table = pa.table(columns).replace_schema_metadata({"cutos-export-v1": expected_root})
+    sink = pa.BufferOutputStream()
+    pq.write_table(table, sink, compression="zstd")
+    data = sink.getvalue()
+    restored = pq.read_table(pa.BufferReader(data))
+    if not restored.equals(table, check_metadata=True):
+        raise ValueError("Parquet round trip failed")
+    return data.to_pybytes()
+
+
+def archive(client, bucket, data, root, days):
+    """Write once. A missing retention confirmation is a failure even if PUT succeeded."""
+    checksum = base64.b64encode(hashlib.sha256(data).digest()).decode()
+    key = f"incidents/{root}.parquet"
+    until = datetime.now(timezone.utc) + timedelta(days=days)
+    response = client.put_object(Bucket=bucket, Key=key, Body=data, IfNoneMatch="*",
+                                 ChecksumSHA256=checksum, ObjectLockMode="COMPLIANCE",
+                                 ObjectLockRetainUntilDate=until)
+    version = response["VersionId"]
+    head = client.head_object(Bucket=bucket, Key=key, VersionId=version, ChecksumMode="ENABLED")
+    if (head.get("ObjectLockMode") != "COMPLIANCE" or head.get("ChecksumSHA256") != checksum
+            or head["ObjectLockRetainUntilDate"] < until - timedelta(seconds=1)):
+        raise ValueError("Storage did not confirm checksum and retention")
+    return version
 
 
 def verify_live():
@@ -190,9 +255,27 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--root", help="Export digest saved independently when creating the bundle")
+    parser.add_argument("--parquet", type=Path, help="Create a new verified incident snapshot")
+    parser.add_argument("--lock-bucket", help="Explicitly archive snapshot under S3 COMPLIANCE lock")
+    parser.add_argument("--lock-days", type=int, help="Irreversible retention period in days")
     args = parser.parse_args()
+    if args.parquet and not args.bundle:
+        parser.error("--parquet requires --bundle and --root")
+    if args.lock_bucket is not None or args.lock_days is not None:
+        if not args.lock_bucket or not args.parquet or not args.lock_days or not 1 <= args.lock_days <= 3650:
+            parser.error("locking requires --parquet, --lock-bucket and --lock-days (1 to 3650)")
     if (args.bundle is None) != (args.root is None):
         parser.error("--bundle and --root must be supplied together")
-    ok = verify_export(args.bundle, args.root) if args.bundle else verify_live()
+    if args.parquet:
+        data = snapshot(read_export(args.bundle), args.root)
+        with args.parquet.open("xb") as output:
+            output.write(data)
+        if args.lock_bucket:
+            import boto3
+            print("Confirmed version", archive(boto3.client("s3"), args.lock_bucket, data,
+                                               args.root, args.lock_days))
+        ok = True
+    else:
+        ok = verify_export(args.bundle, args.root) if args.bundle else verify_live()
     print("Verified" if ok else "Verification failed")
     raise SystemExit(0 if ok else 1)

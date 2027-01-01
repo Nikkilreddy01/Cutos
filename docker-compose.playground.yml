@@ -1,6 +1,7 @@
 name: cutos-playground
 x-env: &env
   CLICKHOUSE_HOST: clickhouse
+  no_proxy: "clickhouse,redpanda,vector,127.0.0.1,localhost"
   CLICKHOUSE_USER: playground
   CLICKHOUSE_PORT: "8123"
   KAFKA_BROKERS: redpanda:9092
@@ -50,9 +51,9 @@ services:
       CLICKHOUSE_USER: playground
       CLICKHOUSE_DB: clif_logs
     volumes: *keys
-    entrypoint: ["/bin/sh", "/start.sh", "/entrypoint.sh", "clickhouse-server"]
+    entrypoint: ["/bin/sh", "/start.sh", "/entrypoint.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8123/ping"]
+      test: ["CMD-SHELL", "wget --no-proxy -q -O- http://clickhouse:8123/ping"]
       interval: 3s
       retries: 30
   redpanda:
@@ -103,11 +104,13 @@ services:
     build: ./agents/verifier
     command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8500", "--loop", "asyncio"]
   viewer:
+    networks: [default, viewer_loopback]
     <<: [*view, *client]
     depends_on: [vector, consumer, triage, hunter, verifier]
     command: ["python", "-u", "viewer.py"]
     ports: ["127.0.0.1:8790:8790"]
 networks:
+  viewer_loopback: {}
   default:
     internal: true
 volumes:

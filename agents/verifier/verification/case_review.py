@@ -18,7 +18,7 @@ CITATIONS = " UNION ALL ".join(
 ALLOWLIST = """
 SELECT toString(entry_type), entry_value,
        if(reason IN ('deployment','bastion','ci_runner','scanner'), reason, 'exception')
-FROM allowlist FINAL
+FROM allowlist
 WHERE created_at <= now() AND active AND (expires_at IS NULL OR expires_at > now())
 AND entry_value NOT IN ('','0.0.0.0')
 AND ((entry_type='host' AND entry_value={host:String})

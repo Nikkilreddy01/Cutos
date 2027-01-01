@@ -4,7 +4,6 @@
 
 <p align="left">
   <a href="https://github.com/Nikkilreddy01/Cutos/actions/workflows/ci.yml"><img src="https://github.com/Nikkilreddy01/Cutos/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="docs/ARCHITECTURE.md#ai-agent-pipeline"><img src="https://img.shields.io/badge/MITRE_ATT%26CK-14%2F14_tactics-2ea44f" alt="MITRE ATT&CK Coverage" /></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/security-policy-blue" alt="Security Policy" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0" /></a>
 </p>
@@ -15,7 +14,7 @@
 
 - **Collect & store fast** — Ingests syslog, JSON, and CEF logs into **ClickHouse** via **Vector** and **Redpanda** (with tiered object storage and DLQ support).
 - **Investigate automatically** — Routes suspicious events through **Triage → Hunter → Verifier → XAI** agents so analysts get verified verdicts instead of raw noise.
-- **Detect across the kill chain** — Ships **19 Sigma rules** covering all **14 core MITRE ATT&CK tactics**, plus a backtesting CLI to test rules before rollout.
+- **Detect across the kill chain** — Backtest Sigma rules before rollout. ATT&CK tags describe the rule inventory and do not measure detection coverage.
 - **Respond safely** — Includes dry-run SOAR playbooks, approval gates, RBAC, hash-chained audit logs, and **Slack / Teams / PagerDuty / Jira** notifications.
 - **Stay audit-ready** — Maps detections directly to **SOC 2, ISO 27001, PCI-DSS, and NIST 800-53**, with Merkle-chained evidence integrity.
 - **Scale on your terms** — Deploy with Docker Compose, Kustomize, or Helm (with optional KEDA lag-based autoscaling and tenant isolation).

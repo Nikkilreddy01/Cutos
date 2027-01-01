@@ -1,0 +1,4 @@
+[
+  {"control": "process auditing", "source": "sysmon", "category": "1"},
+  {"control": "cluster access", "source": "k8s", "category": "get"}
+]

@@ -49,15 +49,19 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5) -
             if not raw:
                 continue
             event = json.loads(raw)
+            if not isinstance(event, dict):
+                raise ValueError("Each event must be a JSON object")
+            label = event.pop("is_attack", None)
+            if label is not None and type(label) is not bool:
+                raise ValueError("is_attack must be boolean or null")
             total += 1
             hit = node.matches(event) if node else _event_matches(event, keywords, condition)
             if hit:
                 matched += 1
                 if len(samples) < max_samples:
                     samples.append(event)
-            if "is_attack" in event:
+            if label is not None:
                 has_labels = True
-                label = bool(event["is_attack"])
                 if hit and label:
                     tp += 1
                 elif hit and not label:
@@ -81,6 +85,7 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5) -
         precision = tp / (tp + fp) if (tp + fp) else 0.0
         recall = tp / (tp + fn) if (tp + fn) else 0.0
         result["metrics"] = {
+            "labeled_events": tp + fp + fn + tn,
             "tp": tp,
             "fp": fp,
             "fn": fn,

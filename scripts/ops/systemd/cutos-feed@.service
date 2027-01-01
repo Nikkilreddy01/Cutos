@@ -1,0 +1,17 @@
+[Unit]
+Description=Cutos STIX snapshot for %i
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=true
+StateDirectory=cutos-feed-%i
+EnvironmentFile=/etc/cutos/feeds/%i.env
+WorkingDirectory=/opt/cutos
+ExecStart=/usr/bin/env /opt/cutos/.venv/bin/python scripts/security/poll_stix_feed.py --feed-url ${FEED_URL} --source %i --state /var/lib/cutos-feed-%i/state.sqlite
+TimeoutStartSec=100
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+ProtectHome=true
+UMask=0077

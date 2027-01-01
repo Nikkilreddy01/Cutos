@@ -1,0 +1,117 @@
+import json
+from io import BytesIO
+from scripts.ops.schema_proposal import propose
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import Mock, patch
+import urllib.error
+
+import chdb
+
+from scripts.ops.collect_exports import CATEGORY, collect, normalize
+from scripts.ops.control_drift import query, evaluate
+from scripts.ops.flight_recorder import Recorder
+from scripts.security import poll_stix_feed as feeds
+from scripts.security.backtest_sigma import backtest_rule
+
+
+class PhaseOne(unittest.TestCase):
+    def test_profile_is_bounded_and_redacted(self):
+        row = {"email": "test@example.org", "n": 1, "bad'": 1, **{f"x{i}": i for i in range(40)}}
+        proposal = propose(BytesIO(json.dumps(row).encode()), "json")
+        self.assertEqual(len(proposal["types"]), 32)
+        self.assertNotIn("bad'", proposal["ddl"])
+        self.assertNotIn("test@example.org", str(proposal))
+        self.assertIn("email", proposal["masked"])
+        self.assertIn("is_integer", proposal["vrl"])
+        self.assertIn("message", propose(BytesIO(b"<34>private"), "syslog")["masked"])
+        self.assertIn("user", propose(BytesIO(b"user,n\na,3"), "csv")["masked"])
+
+    def test_export_projection(self):
+        for source, field in CATEGORY.items():
+            row = normalize(source, {field: "login", "email": "private@example.com"}, "test")
+            self.assertEqual(row["metadata"]["category"], "login")
+            self.assertNotIn("private", json.dumps(row))
+        row = normalize("suricata", {"event_type": "tls", "tls": {"ja4": "abc_12"}}, "test")
+        self.assertEqual(row["metadata"]["ja4"], "abc_12")
+        with self.assertRaises(ValueError):
+            normalize("k8s", {"verb": ["get"]}, "test")
+
+    def test_checkpoint_and_repair(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "events"
+            state = Path(tmp) / "state"
+            path.write_bytes(b'{"verb":"get"}\n{"verb":"put"}')
+            producer = Mock()
+            producer.flush.return_value = 1
+            with path.open("rb") as stream:
+                with self.assertRaises(RuntimeError):
+                    collect(stream, "k8s", state, producer)
+                producer.flush.return_value = 0
+                producer.produce.side_effect = lambda *a, **kw: kw["on_delivery"](None, None)
+                self.assertEqual(collect(stream, "k8s", state, producer), 1)
+            with path.open("ab") as out:
+                out.write(b"\n")
+            with path.open("rb") as stream:
+                self.assertEqual(collect(stream, "k8s", state, producer), 1)
+                self.assertEqual(collect(stream, "k8s", state, producer), 0)
+                self.assertEqual(collect(stream, "raw-logs-dlq", state, producer), 2)
+                args, kw = producer.produce.call_args
+                self.assertEqual(args[0], "raw-logs")
+                self.assertEqual(kw["value"], b'{"verb":"put"}')
+            path.write_bytes(b'{}\n')
+            with path.open("rb") as stream, self.assertRaises(ValueError):
+                collect(stream, "k8s", state, producer)
+
+    def test_separate_trigger_and_expiry(self):
+        recorder = Recorder("host")
+        trigger = b'{"hostname":"host","final_score":0.95}'
+        self.assertEqual(recorder.accept(trigger, False, 0), [])
+        recorder.accept(b'{"pid":1}', False, 59)
+        self.assertFalse(recorder.accept(trigger.replace(b"host\"", b"peer\""), True, 59))
+        self.assertEqual(recorder.accept(trigger, True, 60), [b'{"pid":1}'])
+        self.assertFalse(recorder.accept(trigger, True, 60))
+        tiny = Recorder("host", budget=2)
+        tiny.accept(b"{}", False, 0)
+        tiny.accept(b"{}", False, 1)
+        self.assertEqual(tiny.accept(trigger, True, 2), [b"{}"])
+
+    def test_monitor_query_and_alerts(self):
+        controls = json.loads(Path("connectors/controls.example.json").read_text())
+        controls[0]["rule"] = "disabled"
+        sql = query(controls).replace("clif_logs.raw_logs", """(
+          SELECT 'sysmon' AS source, map('category','2') AS metadata,
+                 'file' AS message, now() AS timestamp)""")
+        rows = [json.loads(line) for line in str(chdb.query(sql, "JSONEachRow")).splitlines()]
+        self.assertEqual(int(rows[0]["message_bytes"]), 4)
+        alerts = evaluate(controls, rows, [{"id": "disabled", "status": "disabled"}])
+        self.assertEqual([a["reason"] for a in alerts],
+                         ["missing_category", "rule_missing_or_disabled", "silent_source"])
+        controls[0]["source"] = "x' OR 1"
+        with self.assertRaises(ValueError):
+            query(controls)
+
+    def test_feed_retry_and_conditional_request(self):
+        cursor = {"etag": "abc"}
+        unchanged = urllib.error.HTTPError("https://example.org", 304, "", {}, None)
+        with patch.object(feeds.urllib.request, "build_opener") as opener, patch.object(feeds.time, "sleep") as sleep:
+            send = opener.return_value.open
+            send.side_effect = [TimeoutError(), unchanged]
+            self.assertIsNone(feeds.fetch_bundle("https://example.org", cursor=cursor))
+            self.assertEqual(send.call_args.args[0].get_header("If-none-match"), "abc")
+            sleep.assert_called_once_with(1)
+            with self.assertRaises(ValueError):
+                feeds.fetch_bundle("http://example.org", token="fixture")
+
+    def test_labels_are_not_features(self):
+        with TemporaryDirectory() as tmp:
+            rule, events = Path(tmp) / "rule", Path(tmp) / "events"
+            rule.write_text("detection: {keywords: [is_attack]}")
+            events.write_text('{"is_attack":false}\n{}')
+            result = backtest_rule(rule, events)
+            self.assertEqual(result["matched_events"], 0)
+            self.assertEqual(result["metrics"]["labeled_events"], 1)
+            events.write_text('{"is_attack":"false"}')
+            with self.assertRaises(ValueError):
+                backtest_rule(rule, events)

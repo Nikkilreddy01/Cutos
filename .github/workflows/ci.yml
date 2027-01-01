@@ -63,6 +63,7 @@ jobs:
       - name: Run unit tests
         run: |
           python3 -m unittest \
+            tests/test_phase_one.py \
             tests/test_mitre_coverage.py \
             tests/test_compliance_report.py \
             tests/test_stix_feed.py \

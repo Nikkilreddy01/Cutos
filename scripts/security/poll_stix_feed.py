@@ -12,6 +12,10 @@ import json
 import os
 import sys
 import urllib.request
+import urllib.error
+import time
+import hashlib
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -21,16 +25,42 @@ sys.path.insert(0, str(ROOT / "agents" / "verifier" / "verification"))
 import stix_feed  # noqa: E402
 
 
-def fetch_bundle(url: str, *, token: str | None = None, timeout: int = 15) -> dict[str, Any]:
-    """Fetch a STIX 2.1 JSON bundle from an HTTPS/HTTP endpoint."""
-    if not url.startswith(("https://", "http://")):
-        raise ValueError("Feed URL must use http:// or https://")
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        # Never forward the feed credential to another endpoint.
+        return None
+
+
+def fetch_bundle(url: str, *, token: str | None = None, timeout: int = 15,
+                 cursor=None) -> dict[str, Any] | None:
+    if not url.startswith(("https://", "http://")) or (token and not url.startswith("https://")):
+        raise ValueError("Use HTTP(S) and HTTPS for authenticated feeds")
     headers = {"Accept": "application/taxii+json;version=2.1, application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, headers=headers, method="GET")
-    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-        return json.loads(resp.read().decode("utf-8"))
+    if cursor and cursor.get("etag"):
+        headers["If-None-Match"] = cursor["etag"]
+    req = urllib.request.Request(url, headers=headers)
+    opener = urllib.request.build_opener(NoRedirect())
+    for attempt in range(3):
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                data = resp.read(8 * 1024 * 1024 + 1)
+                if len(data) > 8 * 1024 * 1024:
+                    raise ValueError("feed exceeds 8 MiB")
+                if cursor is not None:
+                    cursor["etag"] = resp.headers.get("ETag")
+                return json.loads(data)
+        except urllib.error.HTTPError as exc:
+            exc.close()
+            if exc.code == 304 and headers.get("If-None-Match"):
+                return None
+            if exc.code not in (429, 500, 502, 503, 504) or attempt == 2:
+                raise
+        except (urllib.error.URLError, TimeoutError):
+            if attempt == 2:
+                raise
+        time.sleep(2 ** attempt)
 
 
 def format_json_each_row(items: list[stix_feed.NormalizedIOC]) -> str:
@@ -87,12 +117,25 @@ def main() -> int:
     parser.add_argument("--ch-url", default=os.getenv("CH_URL", "http://clickhouse:8123"))
     parser.add_argument("--database", default=os.getenv("CLICKHOUSE_DB", "clif_logs"))
     parser.add_argument("--dry-run", action="store_true", help="Print JSONEachRow payload instead of inserting")
+    parser.add_argument("--state", type=Path, help="SQLite checkpoint for scheduled HTTP snapshots")
     args = parser.parse_args()
+    cursor = {}
+    state = None
+    if args.state and args.feed_url and not args.dry_run:
+        key = hashlib.sha256(json.dumps([args.feed_url, args.source, args.min_confidence,
+                                        args.ttl_days, args.ch_url, args.database]).encode()).hexdigest()
+        state = sqlite3.connect(args.state)
+        state.execute("CREATE TABLE IF NOT EXISTS feeds (id TEXT PRIMARY KEY, etag TEXT)")
+        prior = state.execute("SELECT etag FROM feeds WHERE id=?", (key,)).fetchone()
+        if prior:
+            cursor["etag"] = prior[0]
 
     if args.input_file:
         bundle = json.loads(args.input_file.read_text(encoding="utf-8"))
     else:
-        bundle = fetch_bundle(args.feed_url, token=os.getenv("STIX_FEED_TOKEN"))
+        bundle = fetch_bundle(args.feed_url, token=os.getenv("STIX_FEED_TOKEN"), cursor=cursor)
+        if bundle is None:
+            return 0
 
     iocs = stix_feed.parse_stix_bundle(
         bundle,
@@ -113,6 +156,10 @@ def main() -> int:
         user=os.getenv("CLICKHOUSE_USER"),
         password=os.getenv("CLICKHOUSE_PASSWORD"),
     )
+    if state is not None:
+        with state:
+            state.execute("INSERT OR REPLACE INTO feeds VALUES (?,?)", (key, cursor.get("etag")))
+        state.close()
     print(f"Inserted {len(iocs)} IOC(s) (HTTP {status})")
     return 0
 

@@ -42,6 +42,9 @@ jobs:
             tests/test_dlq_config.py \
             tests/test_sizing_estimator.py \
             tests/test_connectors.py \
+            tests/test_gdpr_purge.py \
+            tests/test_backtest_sigma.py \
+            tests/test_trace_context.py \
             -v
 
   dashboard:

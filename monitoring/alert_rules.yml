@@ -178,3 +178,47 @@ groups:
         annotations:
           summary: "LanceDB search p95 latency > 2s"
           description: "Search latency is {{ $value }}s — consider scaling or optimizing embeddings."
+
+  # ── AI Agents & Drift Monitoring ──────────────────────────────────────────
+  - name: cutos_agents
+    interval: 60s
+    rules:
+      - alert: AgentServiceDown
+        expr: up{job=~"triage|hunter|verifier|xai-service"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AI agent {{ $labels.job }} is down"
+          description: "Agent {{ $labels.job }} on {{ $labels.instance }} has been unreachable for 2+ minutes."
+
+      - alert: HunterModelDriftDetected
+        expr: cutos_hunter_drift_detected > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Hunter model feature drift detected"
+          description: "PSI/KL divergence threshold exceeded — schedule model retraining and review drift report."
+
+      - alert: VerifierHighErrorRate
+        expr: rate(verifier_errors_total[5m]) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Verifier agent error rate elevated"
+          description: "Verifier is reporting {{ $value }} errors/s on {{ $labels.instance }}."
+
+  # ── Dashboard ─────────────────────────────────────────────────────────────
+  - name: cutos_dashboard
+    interval: 30s
+    rules:
+      - alert: DashboardHigh5xxRate
+        expr: rate(http_requests_total{job="dashboard",status=~"5.."}[5m]) / clamp_min(rate(http_requests_total{job="dashboard"}[5m]), 0.001) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Dashboard 5xx error rate > 5%"
+          description: "More than 5% of dashboard API requests are returning 5xx responses."

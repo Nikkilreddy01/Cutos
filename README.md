@@ -1417,7 +1417,7 @@ docker compose -f docker-compose.pc2.yml down
 
 ### Team
 
-Chrontinal was designed, built, and deployed by **Sai Kiran Reddy** — a solo developer who architected the entire system from infrastructure through AI agents to the analyst dashboard.
+Chrontinal was led, built, and deployed by **Ram Nikhil Reddy** (`@Nikkilreddy01`).
 
 ### Future Scope
 

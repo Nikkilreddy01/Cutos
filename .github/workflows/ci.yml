@@ -33,7 +33,7 @@ jobs:
           done
       - name: Exercise Vector transforms
         run: |
-          docker run --rm -v "$PWD/vector:/config:ro" timberio/vector:0.42.0-distroless test /config/vector.yaml
+          docker run --rm -v "$PWD/vector:/config:ro" timberio/vector:0.42.0-distroless-libc test /config/vector.yaml
 
   python:
     name: Python syntax & unit tests

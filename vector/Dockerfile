@@ -5,7 +5,7 @@
 # Includes health check, non-root user, and disk buffer directory.
 # =============================================================================
 
-FROM timberio/vector:0.42.0-distroless AS production
+FROM timberio/vector:0.42.0-distroless-libc AS production
 
 # Vector configuration
 COPY vector.yaml /etc/vector/vector.yaml

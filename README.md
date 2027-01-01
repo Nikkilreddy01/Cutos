@@ -8,6 +8,7 @@
   <a href="https://github.com/Nikkilreddy01/Cutos/actions/workflows/ci.yml"><img src="https://github.com/Nikkilreddy01/Cutos/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="#ai-agent-pipeline"><img src="https://img.shields.io/badge/MITRE_ATT%26CK-14%2F14_tactics-2ea44f" alt="MITRE ATT&CK Coverage" /></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/security-policy-blue" alt="Security Policy" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0" /></a>
 </p>
 
 <p align="center">

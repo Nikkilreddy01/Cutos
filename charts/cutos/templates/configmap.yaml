@@ -9,6 +9,10 @@ data:
   CH_HOST: {{ .Values.config.clickhouseHost | quote }}
   CH_PORT: {{ .Values.config.clickhousePort | quote }}
   CLICKHOUSE_DB: {{ .Values.config.clickhouseDatabase | quote }}
+  CLICKHOUSE_HOST: {{ .Values.config.clickhouseHost | quote }}
+  CLICKHOUSE_PORT: {{ .Values.config.clickhousePort | quote }}
+  CLICKHOUSE_DATABASE: {{ .Values.config.clickhouseDatabase | quote }}
+  KAFKA_BROKERS: {{ .Values.config.redpandaBrokers | quote }}
   REDPANDA_BROKERS: {{ .Values.config.redpandaBrokers | quote }}
   SOAR_WEBHOOK_URL: {{ .Values.config.soarWebhookUrl | quote }}
   STIX_FEED_URL: {{ .Values.config.stixFeedUrl | quote }}

@@ -28,7 +28,7 @@ spec:
           averageUtilization: {{ .Values.dashboard.hpa.targetMemoryUtilizationPercentage }}
 ---
 {{- end }}
-{{- if and .Values.hunter.enabled .Values.hunter.hpa.enabled }}
+{{- if and .Values.hunter.enabled .Values.hunter.hpa.enabled (not .Values.keda.enabled) }}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
@@ -52,7 +52,7 @@ spec:
           averageUtilization: {{ .Values.hunter.hpa.targetCPUUtilizationPercentage }}
 ---
 {{- end }}
-{{- if and .Values.verifier.enabled .Values.verifier.hpa.enabled }}
+{{- if and .Values.verifier.enabled .Values.verifier.hpa.enabled (not .Values.keda.enabled) }}
 apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:

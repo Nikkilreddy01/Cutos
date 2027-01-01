@@ -1032,7 +1032,7 @@ python tests/enterprise_benchmark.py
 
 ### Utility Scripts
 
-The `scripts/` directory contains operational utilities:
+See the [foundation rollout guide](PHASE_0.md) before upgrading. Run utilities from the repository root using their paths under `scripts/{ops,ml,bench,security}/`.
 
 | Category | Scripts |
 |---|---|
@@ -1049,7 +1049,7 @@ The `scripts/` directory contains operational utilities:
 ### Prerequisites
 
 - **Docker** ≥ 24.0 and **Docker Compose** v2
-- **Go** ≥ 1.21 (for consumer build)
+- **Go** ≥ 1.22 (for consumer build)
 - **Python** ≥ 3.11 (for agents and scripts)
 - **2 machines** recommended (one for data tier, one for AI compute)
 
@@ -1057,7 +1057,8 @@ The `scripts/` directory contains operational utilities:
 
 ```bash
 git clone <repository-url>
-cd CLIF
+cd Cutos
+cp .env.example .env
 # Edit .env with your passwords and IP addresses
 ```
 
@@ -1181,7 +1182,7 @@ curl http://<PC2_IP>:8200/health    # XAI
 ## File Layout
 
 ```
-CLIF/
+Cutos/
 ├── docker-compose.pc1.yml            # PC1 data tier (13 services)
 ├── docker-compose.pc2.yml            # PC2 AI compute (13 services)
 ├── docker-compose.mac.yml            # macOS deployment
@@ -1229,7 +1230,7 @@ CLIF/
 │   └── Data/                         # Training datasets
 │       └── Latest_Dataset/           # Current training corpus
 │
-├── consumer/                         # Python Kafka→ClickHouse Consumer (legacy)
+├── archive/consumer/                 # Retired Python consumer
 │   ├── app.py                        # Python consumer application
 │   ├── Dockerfile                    # Python service
 │   └── requirements.txt              # Python dependencies
@@ -1305,12 +1306,10 @@ CLIF/
 │   └── ... (35 test files total)
 │
 ├── scripts/                          # Operational Utilities
-│   ├── train_lgbm_v8.py              # LightGBM v8 training pipeline
-│   ├── train_autoencoder_v8.py       # Autoencoder v8 training (Optuna)
-│   ├── extract_features_v8.py        # 60-feature extraction from 18 datasets
-│   ├── calibrate_*.py                # Threshold calibration
-│   ├── bootstrap_*.py                # Data bootstrapping
-│   └── ...
+│   ├── ml/                           # Training, feature extraction and calibration
+│   ├── ops/                          # Operations, diagnostics and maintenance
+│   ├── bench/                        # Load tests and query benchmarks
+│   └── security/                     # Detection, compliance and secret checks
 │
 ├── k8s/                              # Kubernetes Deployment (Kustomize)
 │   ├── base/                         # Deployments, StatefulSets, Services, PVCs, RBAC, HPA
@@ -1390,9 +1389,8 @@ docker logs clif-hunter-agent -f --tail 100
 ```bash
 # Verify ClickHouse has data
 curl "http://localhost:8123/?query=SELECT+count()+FROM+clif_logs.security_events"
-# Check API response
-curl http://localhost:3001/api/metrics
-curl http://localhost:3001/api/alerts
+# Export CUTOS_AUTH_USER and CUTOS_AUTH_PASS first
+python3 scripts/ops/dashboard_verify.py
 ```
 
 ### Tear Down

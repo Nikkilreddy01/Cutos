@@ -1,4 +1,7 @@
 {{- if .Values.dashboard.enabled }}
+{{- if and (not .Values.dashboard.sharedState) (or (gt (int .Values.dashboard.replicas) 1) .Values.dashboard.hpa.enabled) }}
+{{- fail "Disable dashboard HPA and set one replica for local memory state" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -33,7 +36,32 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ include "cutos.fullname" . }}-config
+          readinessProbe:
+            httpGet: { path: /api/health, port: http }
           env:
+            - name: PORT
+              value: {{ .Values.dashboard.port | quote }}
+            - name: CH_DB
+              value: {{ .Values.config.clickhouseDatabase | quote }}
+            - name: CUTOS_STATE_NAMESPACE
+              value: {{ printf "%s/%s" (include "cutos.namespace" .) .Release.Name | quote }}
+            - name: CUTOS_AUTH_ROLE
+              value: {{ .Values.dashboard.authRole | quote }}
+            - name: CUTOS_HTTPS
+              value: {{ .Values.dashboard.secureCookie | quote }}
+            - name: CUTOS_TRUST_PROXY
+              value: {{ .Values.dashboard.trustProxy | quote }}
+            {{- $keys := list "CUTOS_AUTH_USER" "CUTOS_AUTH_PASS" "CUTOS_AUTH_SECRET" }}
+            {{- if .Values.dashboard.sharedState }}
+            {{- $keys = concat $keys (list "REDIS_REST_URL" "REDIS_REST_TOKEN") }}
+            {{- end }}
+            {{- range $keys }}
+            - name: {{ . }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cutos.secretName" $ }}
+                  key: {{ . }}
+            {{- end }}
             - name: CH_USER
               valueFrom:
                 secretKeyRef:

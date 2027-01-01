@@ -9,6 +9,12 @@ tenant:
 existingSecret: ""
 
 secrets:
+  agentHmacKey: ""
+  authUser: ""
+  authPass: ""
+  authSecret: ""
+  redisRestUrl: ""
+  redisRestToken: ""
   clickhouseUser: ""
   clickhousePassword: ""
   minioRootUser: ""
@@ -17,6 +23,7 @@ secrets:
   grafanaAdminPassword: ""
 
 config:
+  requireHmac: false
   clickhouseHost: "clickhouse"
   clickhousePort: "8123"
   clickhouseDatabase: "clif_logs"
@@ -27,6 +34,10 @@ config:
   enableLlmChat: "false"
 
 dashboard:
+  sharedState: true
+  authRole: admin
+  secureCookie: true
+  trustProxy: false
   enabled: true
   image: "cutos/dashboard:8.1.0"
   replicas: 2
@@ -88,13 +99,13 @@ keda:
   pollingInterval: 15
   cooldownPeriod: 120
   hunter:
-    consumerGroup: "cutos-hunter"
-    topic: "triage-results"
+    consumerGroup: "clif-hunter-agent"
+    topic: "hunter-tasks"
     lagThreshold: "500"
     minReplicas: 1
     maxReplicas: 10
   verifier:
-    consumerGroup: "cutos-verifier"
+    consumerGroup: "clif-verifier-agent"
     topic: "hunter-results"
     lagThreshold: "200"
     minReplicas: 1

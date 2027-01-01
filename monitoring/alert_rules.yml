@@ -1,9 +1,9 @@
 # =============================================================================
-# CLIF SIEM — Prometheus Alerting Rules (Production Grade)
+# Cutos SIEM — Prometheus Alerting Rules (Production Grade)
 # =============================================================================
 groups:
   # ── Infrastructure Health ─────────────────────────────────────────────────
-  - name: clif_infrastructure
+  - name: cutos_infrastructure
     interval: 30s
     rules:
       - alert: ServiceDown
@@ -34,7 +34,7 @@ groups:
           description: "Memory usage is {{ $value | humanize }}GB on {{ $labels.instance }}."
 
   # ── ClickHouse ────────────────────────────────────────────────────────────
-  - name: clif_clickhouse
+  - name: cutos_clickhouse
     interval: 30s
     rules:
       - alert: ClickHouseReplicationLag
@@ -83,7 +83,7 @@ groups:
           description: "Max parts per partition is {{ $value }} on {{ $labels.instance }}. Risk of 'too many parts' error."
 
   # ── Redpanda / Kafka ──────────────────────────────────────────────────────
-  - name: clif_redpanda
+  - name: cutos_redpanda
     interval: 30s
     rules:
       - alert: RedpandaConsumerLag
@@ -123,7 +123,7 @@ groups:
           description: "Storage utilization is high on {{ $labels.instance }}."
 
   # ── MinIO ─────────────────────────────────────────────────────────────────
-  - name: clif_minio
+  - name: cutos_minio
     interval: 60s
     rules:
       - alert: MinIODiskOffline
@@ -145,7 +145,7 @@ groups:
           description: "Less than 15% usable capacity remaining in MinIO cluster."
 
   # ── Vector Pipeline ──────────────────────────────────────────────────────
-  - name: clif_vector
+  - name: cutos_vector
     interval: 30s
     rules:
       - alert: VectorHighErrorRate
@@ -167,7 +167,7 @@ groups:
           description: "Buffer for {{ $labels.component_id }} has {{ $value }} events pending."
 
   # ── LanceDB Service ─────────────────────────────────────────────────────
-  - name: clif_lancedb
+  - name: cutos_lancedb
     interval: 60s
     rules:
       - alert: LanceDBSearchLatencyHigh

@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [master, main]
   pull_request:
     branches: [master, main]
 
@@ -10,19 +9,50 @@ permissions:
   contents: read
 
 jobs:
+  manifests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.17.3
+      - uses: azure/setup-kubectl@v4
+        with:
+          version: v1.32.4
+      - name: Validate Helm and Kustomize profiles
+        run: |
+          helm lint charts/cutos --strict --set existingSecret=ci
+          helm template ci charts/cutos --set existingSecret=ci > /dev/null
+          profile=existingSecret=ci,tenant.enabled=true,tenant.createNamespace=true,keda.enabled=true
+          helm lint charts/cutos --strict --set "$profile"
+          helm template ci charts/cutos --set "$profile" > "$RUNNER_TEMP/tenant.yaml"
+          test "$(grep -c '^kind: ScaledObject' "$RUNNER_TEMP/tenant.yaml")" = 2
+          test "$(grep -c '^kind: HorizontalPodAutoscaler' "$RUNNER_TEMP/tenant.yaml")" = 1
+          for dir in k8s/base k8s/overlays/*; do
+            kubectl kustomize "$dir" > /dev/null
+          done
+      - name: Exercise Vector transforms
+        run: |
+          docker run --rm -v "$PWD/vector:/config:ro" timberio/vector:0.42.0-distroless test /config/vector.yaml
+
   python:
     name: Python syntax & unit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          lfs: true
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Compile-check Python modules
         run: |
           python3 -m compileall -q agents scripts tests
-      - name: Install PyYAML for rule checks
-        run: python3 -m pip install --quiet pyyaml
+      - name: Verify model artifacts and pipeline serialization
+        run: |
+          sha256sum --check agents/models.sha256
+          python3 -m pip install --quiet pyyaml aiokafka chdb -r agents/triage/requirements.txt
+          python3 -m unittest tests/test_pipeline_trace.py tests/test_trace_migration.py -v
       - name: Validate Sigma rules, DLQ config, connectors, and scan tracked files
         run: |
           python3 scripts/security/validate_sigma_rules.py
@@ -66,6 +96,11 @@ jobs:
         continue-on-error: true
         run: npm run lint
       - run: npm run build
+      - name: Exercise API roles and shared replica state
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server redis-tools
+          node --test tests/foundation.mjs
 
   go-services:
     name: Go build & vet
@@ -78,7 +113,8 @@ jobs:
       - name: Build consumer-go
         working-directory: consumer-go
         run: |
-          go mod tidy
+          go mod verify
+          go test ./...
           go vet ./...
           go build ./...
       - name: Build tools/tcpblaster

@@ -31,6 +31,16 @@ spec:
             - configMapRef:
                 name: {{ include "cutos.fullname" . }}-config
           env:
+            - name: CLIF_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cutos.secretName" . }}
+                  key: CLIF_HMAC_KEY
+                  optional: {{ not .Values.config.requireHmac }}
+            - name: CONSUMER_GROUP_ID
+              value: {{ .Values.keda.hunter.consumerGroup | quote }}
+            - name: TOPIC_HUNTER_TASKS
+              value: {{ .Values.keda.hunter.topic | quote }}
             - name: CLICKHOUSE_USER
               valueFrom:
                 secretKeyRef:
@@ -85,6 +95,18 @@ spec:
             - configMapRef:
                 name: {{ include "cutos.fullname" . }}-config
           env:
+            - name: CLIF_HMAC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cutos.secretName" . }}
+                  key: CLIF_HMAC_KEY
+                  optional: {{ not .Values.config.requireHmac }}
+            - name: CONSUMER_GROUP_ID
+              value: {{ .Values.keda.verifier.consumerGroup | quote }}
+            - name: REQUIRE_HMAC
+              value: {{ .Values.config.requireHmac | quote }}
+            - name: TOPIC_INPUT
+              value: {{ .Values.keda.verifier.topic | quote }}
             - name: CLICKHOUSE_USER
               valueFrom:
                 secretKeyRef:

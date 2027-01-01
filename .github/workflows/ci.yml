@@ -85,8 +85,10 @@ jobs:
         working-directory: tools/tcpblaster
         run: |
           go mod tidy
-          go vet ./...
-          go build ./...
+          go vet main.go
+          go build -o /tmp/tcpblaster main.go
+          go vet oneshot.go
+          go build -o /tmp/tcpblaster-oneshot oneshot.go
 
   secret-scan:
     name: Secret scan (Gitleaks)

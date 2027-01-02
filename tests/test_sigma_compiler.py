@@ -82,3 +82,28 @@ class CompilerTests(unittest.TestCase):
                          "SELECT toDateTime('2027-01-01 " + timestamp + "'), {name:String}, 'privilege-escalation'",
                          params={"name": host})
                 self.assertEqual(backtest_rule(sequence, events, history=db)["metrics"]["tp"], expected)
+
+
+class CommunityTests(unittest.TestCase):
+    def test_pack(self):
+        from agents.hunter.sigma.community import load_pack, PACK
+        ids = [json.loads(line)["id"] for line in PACK.read_text().splitlines()]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertGreaterEqual(len(ids), 200)
+        self.assertFalse(load_pack([]))
+        with self.assertRaises(ValueError):
+            load_pack(["unknown"])
+        rules = load_pack(ids)
+        for rule in rules:
+            self.assertIn(rule["author"], rule["title"])
+            self.assertFalse(rule["_ast"].matches({}), rule["id"])
+        key = "arguments|contains|all"
+        rule = next(r for r in rules if r["detection"]["condition"] == "selection"
+                    and list(r["detection"]["selection"]) == [key])
+        args = " ".join(rule["detection"]["selection"][key])
+        with TemporaryDirectory() as tmp:
+            events = Path(tmp) / "events"
+            events.write_text("\n".join(json.dumps(dict(arguments=a, is_attack=b))
+                                        for a, b in [(args, True), ("", False)]))
+            m = backtest_rule(rule, events)["metrics"]
+            self.assertEqual((m["tp"], m["tn"]), (1, 1))

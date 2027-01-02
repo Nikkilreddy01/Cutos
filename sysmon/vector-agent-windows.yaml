@@ -85,6 +85,7 @@ transforms:
         .cwd = to_string(d.CurrentDirectory) ?? ""
         .exit_code = -1
         .syscall = "CreateProcess"
+        .original_filename = to_string(d.OriginalFileName) ?? ""
         .user_id = to_string(d.User) ?? ""
 
         # Hashes (SHA256,IMPHASH format)

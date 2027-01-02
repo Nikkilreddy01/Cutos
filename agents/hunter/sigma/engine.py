@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import os
+from .community import load_pack
 import hashlib
 import re
 from pathlib import Path
@@ -73,6 +75,12 @@ class SigmaEngine:
                 log.error("Failed to load sigma rule %s: %s", path, exc)
                 errors += 1
 
+        ids = os.getenv("CUTOS_SIGMA_IDS", "").split(",")
+        for rule in load_pack(i.strip() for i in ids if i.strip()):
+            rules.append(rule)
+            digest.update(hashlib.sha256(rule["_source"].encode()).digest())
+            loaded += 1
+
         # Swap a complete immutable sequence and its identity together for in-flight readers.
         if rules and not (errors and self._snapshot[0]):
             self._snapshot = (tuple(rules), digest.hexdigest())
@@ -132,7 +140,7 @@ class SigmaEngine:
         rules, version = self._snapshot
         hits: List[SigmaHit] = []
 
-        structured = [r for r in rules if "_ast" in r]
+        structured = [r for r in rules if "_ast" in r and not r.get("_community")]
         nodes = [r["_ast"] for r in structured]
         results = None
         if nodes and ch_client is not None:
@@ -143,6 +151,11 @@ class SigmaEngine:
         if results is None:
             results = [node.matches(triage_payload) for node in nodes]
         matches = dict(zip((r["id"] for r in structured), results))
+        process = triage_payload.get("sysmon_process")
+        for rule in rules:
+            if rule.get("_community"):
+                # Avoid sending sensitive command lines to a second service.
+                matches[rule["id"]] = isinstance(process, dict) and rule["_ast"].matches(process)
         grouped = [r for r in rules if "_aggregate" in r]
         aggregates = [r["_aggregate"] for r in grouped]
         flags = [False] * len(grouped)

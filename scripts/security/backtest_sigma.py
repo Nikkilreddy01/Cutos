@@ -29,7 +29,12 @@ def _event_matches(event: dict[str, Any], keywords: list[str], condition: str) -
 
 
 def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5, history=None, minutes=15) -> dict[str, Any]:
-    rule = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
+    if isinstance(rule_path, dict):
+        rule = rule_path
+        default_name = rule["id"]
+    else:
+        rule = yaml.safe_load(rule_path.read_text(encoding="utf-8"))
+        default_name = rule_path.stem
     if not isinstance(rule, dict):
         raise ValueError(f"Invalid Sigma rule YAML: {rule_path}")
 
@@ -86,8 +91,8 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5, h
                     tn += 1
 
     result: dict[str, Any] = {
-        "rule_id": rule.get("id", rule_path.stem),
-        "title": rule.get("title", rule_path.stem),
+        "rule_id": rule.get("id", default_name),
+        "title": rule.get("title", default_name),
         "condition": condition,
         "keywords": keywords,
         "total_events": total,
@@ -113,11 +118,20 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5, h
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Backtest a Sigma rule against JSONL logs.")
-    parser.add_argument("--rule", type=Path, required=True)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--rule", type=Path)
+    source.add_argument("--community-id", help="Backtest a reviewed SigmaHQ process rule")
     parser.add_argument("--events", type=Path, required=True)
     parser.add_argument("--history", type=Path, help="Existing local chDB snapshot directory")
     parser.add_argument("--minutes", type=int, default=15)
     args = parser.parse_args()
+    if args.community_id:
+        from agents.hunter.sigma.community import load_pack
+        rule, = load_pack([args.community_id])
+        report = backtest_rule(rule, args.events, max_samples=0)
+        report.update(author=rule["author"], source=rule["source"])
+        print(json.dumps(report, indent=2))
+        return 0
     if args.history:
         if not args.history.is_dir():
             parser.error("--history must be an existing directory")

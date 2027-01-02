@@ -451,6 +451,13 @@ class TriageProcessor:
             propagate(event, result)
             result["event_id"] = event.get("event_id", "")
             result["timestamp"] = event.get("timestamp", "")
+            if (os.getenv("CUTOS_SIGMA_IDS") and result.get("label") == "escalate"
+                    and event.get("clif_event_type") == "process" and event.get("syscall") == "CreateProcess"):
+                result["sysmon_process"] = {
+                    k: event[k][:8192] for k in ("binary_path", "arguments", "cwd", "parent_binary",
+                                                "parent_cmdline", "original_filename")
+                    if isinstance(event.get(k), str)
+                }
             result["model_version"] = self._ensemble.manifest.get("version", "v8")
             # Fields consumed by Hunter agent and stored in triage_scores
             source_ip = next((
@@ -749,6 +756,7 @@ class TriageAgent:
 
         for i, result in enumerate(results):
             headers = trace_headers(result)
+            process = result.pop("sysmon_process", None)
             payload = orjson.dumps(result)
 
             # Always publish to triage-scores
@@ -770,6 +778,8 @@ class TriageAgent:
 
                 # Enrich hunter-task with kill-chain context
                 hunter_payload = self._build_hunter_task(result)
+                if process:
+                    hunter_payload["sysmon_process"] = process
                 self._producer.produce(
                     topic=config.TOPIC_HUNTER_TASKS,
                     value=orjson.dumps(hunter_payload),

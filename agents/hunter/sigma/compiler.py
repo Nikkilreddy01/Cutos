@@ -4,7 +4,8 @@ import re
 
 import re2
 
-FIELDS = {"message", "hostname", "source_ip", "user_id", "source_type", "mitre_tactic", "mitre_technique"}
+PROCESS_FIELDS = {"binary_path", "arguments", "parent_binary", "parent_cmdline", "original_filename", "cwd"}
+FIELDS = PROCESS_FIELDS | {"message", "hostname", "source_ip", "user_id", "source_type", "mitre_tactic", "mitre_technique"}
 IDENT = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]{0,63}")
 
 
@@ -81,7 +82,8 @@ def compile_detection(detection):
             budget -= len(values)
             if not values or budget < 0:
                 raise ValueError("Expected 1 to 64 predicates across selections")
-            clauses.append(Boolean("or", tuple(predicate(field, modifier, v) for v in values)))
+            combine = "and" if modifier.endswith("|all") else "or"
+            clauses.append(Boolean(combine, tuple(predicate(field, modifier.removesuffix("|all"), v) for v in values)))
         selections[name] = Boolean("and", tuple(clauses))
 
     tokens = text.replace("(", " ( ").replace(")", " ) ").split()

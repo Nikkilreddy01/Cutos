@@ -46,6 +46,7 @@ x-logging: &default-logging
 # TRIAGE AGENT — Shared configuration (DRY anchor for all 4 instances)
 # ═══════════════════════════════════════════════════════════════════════════
 x-triage-env: &triage-env
+  CUTOS_SIGMA_IDS: ${CUTOS_SIGMA_IDS:-}
   # ── Kafka / Redpanda (3-broker cluster, Docker DNS)
   KAFKA_BROKERS: "redpanda01:9092,redpanda02:9092,redpanda03:9092"
   CONSUMER_GROUP_ID: "clif-triage-agent"
@@ -183,6 +184,7 @@ x-triage-deploy: &triage-deploy
 # HUNTER AGENT — Shared configuration (DRY anchor for both instances)
 # ═══════════════════════════════════════════════════════════════════════════
 x-hunter-env: &hunter-env
+  CUTOS_SIGMA_IDS: ${CUTOS_SIGMA_IDS:-}
   KAFKA_BROKERS: "redpanda01:9092,redpanda02:9092,redpanda03:9092"
   CONSUMER_GROUP_ID: "clif-hunter-agent"
   TOPIC_HUNTER_TASKS: "hunter-tasks"

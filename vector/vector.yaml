@@ -939,3 +939,24 @@ tests:
               assert!(match(string!(.traceparent), r'^00-[a-f0-9]{32}-[a-f0-9]{16}-01$'))
               assert_eq!(.kafka_headers.traceparent, .traceparent)
               assert!(int!(.ingest_ms) > 1)
+  - name: preserve Sysmon ancestry for reviewed process rules
+    inputs:
+      - insert_at: mega_transform
+        type: log
+        log_fields:
+          clif_event_type: process
+          syscall: CreateProcess
+          binary_path: example.exe
+          arguments: example.exe
+          parent_binary: parent.exe
+          parent_cmdline: parent.exe /test
+          original_filename: original.exe
+    outputs:
+      - extract_from: mega_transform
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.parent_binary, "parent.exe")
+              assert_eq!(.parent_cmdline, "parent.exe /test")
+              assert_eq!(.original_filename, "original.exe")
+              assert_eq!(.syscall, "CreateProcess")

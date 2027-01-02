@@ -670,7 +670,7 @@ transforms:
       sus = to_int(.is_suspicious) ?? 0
       dr = to_string(.detection_rule) ?? ""
       meta = if exists(.metadata) { .metadata } else { {} }
-      . = { "clif_event_type": "process", "timestamp": ts, "hostname": hn, "pid": p, "ppid": pp, "uid": u, "gid": g, "binary_path": bp, "arguments": args, "cwd": cwd_v, "exit_code": ec, "container_id": "", "pod_name": "", "namespace": "", "syscall": sc, "is_suspicious": sus, "detection_rule": dr, "metadata": meta }
+      . = { "clif_event_type": "process", "timestamp": ts, "hostname": hn, "pid": p, "ppid": pp, "uid": u, "gid": g, "binary_path": bp, "arguments": args, "cwd": cwd_v, "exit_code": ec, "container_id": "", "pod_name": "", "namespace": "", "syscall": sc, "parent_binary": .parent_binary, "parent_cmdline": .parent_cmdline, "original_filename": .original_filename, "is_suspicious": sus, "detection_rule": dr, "metadata": meta }
 
   format_windows_network:
     type: remap

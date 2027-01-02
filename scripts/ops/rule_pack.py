@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 from pathlib import Path
 from typing import Any
@@ -79,6 +80,38 @@ def diff_manifests(old: dict[str, Any], new: dict[str, Any]) -> dict[str, list[s
     removed = sorted(k for k in old_files if k not in new_files)
     modified = sorted(k for k in new_files if k in old_files and old_files[k] != new_files[k])
     return {"added": added, "removed": removed, "modified": modified}
+
+
+def _canonical_manifest_bytes(manifest: dict[str, Any]) -> bytes:
+    unsigned = {k: v for k, v in manifest.items() if k != "signature"}
+    return json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def sign_manifest(manifest: dict[str, Any], secret: str) -> dict[str, Any]:
+    """Attach an HMAC-SHA256 signature for symmetric pack verification.
+
+    Note: for public third-party distribution, pair this with Cosign/Ed25519 release signing.
+    """
+    if not secret or len(secret) < 16:
+        raise ValueError("signing secret must be at least 16 characters")
+    signed = dict(manifest)
+    digest = hmac.new(secret.encode("utf-8"), _canonical_manifest_bytes(signed), hashlib.sha256).hexdigest()
+    signed["signature"] = {"algorithm": "hmac-sha256", "value": digest}
+    return signed
+
+
+def verify_manifest_signature(manifest: dict[str, Any], secret: str) -> bool:
+    """Verify HMAC-SHA256 manifest signature using constant-time comparison."""
+    if not secret or len(secret) < 16:
+        return False
+    sig = manifest.get("signature")
+    if not isinstance(sig, dict) or sig.get("algorithm") != "hmac-sha256":
+        return False
+    value = sig.get("value")
+    if not isinstance(value, str) or len(value) != 64:
+        return False
+    expected = hmac.new(secret.encode("utf-8"), _canonical_manifest_bytes(manifest), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, value)
 
 
 def merge_overrides(

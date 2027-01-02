@@ -81,6 +81,7 @@ jobs:
             tests/test_platform_tools.py \
             tests/test_tier3_agent.py \
             tests/test_pii_redactor.py \
+            tests/test_batch_h.py \
             -v
 
       - name: Measure synthetic rule regressions

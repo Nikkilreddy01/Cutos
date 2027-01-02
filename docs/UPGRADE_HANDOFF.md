@@ -1,5 +1,7 @@
 # Cutos upgrade handoff · 2027-01-02
 
+> **Historical snapshot.** Work resumed after this pause. See [current status](UPGRADE_ROADMAP.md#pending-summary) and [verification results](PHASE_0.md#verification-after-resuming-work) before using these notes. The temporary test processes have been stopped.
+
 **Paused during dashboard integration testing.** The latest local code commit at the pause was `fa93aad` on `master`. The dashboard work below is still in the working tree. Preserve it, including the three untracked files. Start with the dashboard tests before adding more features.
 
 Read [Phase 0](PHASE_0.md) for the deployment checklist and [the roadmap](UPGRADE_ROADMAP.md) for scope and commit rules. Its pending summary still says all 13 areas are untouched. The progress log and this handoff describe the partial implementations more accurately.

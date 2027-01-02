@@ -296,3 +296,45 @@ class FeedbackShadow(unittest.TestCase):
                     self.assertFalse(output)
                 else:
                     self.assertEqual(json.loads(output)["outcome"], label)
+
+
+class ContainmentLeases(unittest.TestCase):
+    def test_worker_restart_renewal_and_expiry(self):
+        from demo.securebank.leases import Leases
+        with TemporaryDirectory() as tmp, patch("demo.securebank.leases.time.time") as clock:
+            path = Path(tmp) / "leases"
+            first = Leases(path, 60)
+            clock.return_value = 100
+            first.change("ip", "192.0.2.12", {"reason": "test"})
+            second = Leases(path, 60)
+            clock.return_value = 150
+            self.assertEqual(second.active("ip", "192.0.2.12")["expires_at"], 160)
+            second.change("ip", "192.0.2.12", {"reason": "renewed"})
+            clock.return_value = 160
+            self.assertEqual(first.active("ip", "192.0.2.12")["expires_at"], 210)
+            clock.return_value = 210
+            self.assertFalse(second.active("ip"))
+            self.assertFalse(first.active("ip", "192.0.2.12"))
+            with first.connection() as db:
+                self.assertEqual(db.execute("SELECT action FROM history ORDER BY id").fetchall(),
+                                 [("blocked",), ("renewed",), ("expired",)])
+
+    def test_adapter_auth_and_rollback(self):
+        import secrets
+        token = secrets.token_hex(32)
+        with TemporaryDirectory() as tmp, patch.dict("os.environ", CUTOS_RESPONSE_TOKEN=token,
+                                                    CUTOS_LEASE_DB=str(Path(tmp)/"leases")):
+            from demo.securebank import app as bank
+            client = bank.app.test_client()
+            headers = {"Authorization": "Bearer " + token}
+            with patch.object(bank, "log_security"), patch.object(bank, "send_log"):
+                for suffix, body in [("-ip", {"ip": "192.0.2.12"}), ("", {"username": "fixture"})]:
+                    endpoint = "/api/block" + suffix
+                    self.assertEqual(client.post(endpoint, json=body).status_code, 403)
+                    res = client.post(endpoint, headers=headers, json=body)
+                    self.assertEqual(res.status_code, 200)
+                    self.assertIn("expires_at", res.json)
+                    res = client.post("/api/unblock" + suffix, headers=headers, json=body)
+                    self.assertEqual(res.json["status"], "unblocked")
+                with bank._leases.connection() as db:
+                    self.assertEqual(db.execute("SELECT count() FROM history WHERE action='released'").fetchone()[0], 2)

@@ -37,7 +37,7 @@ async function verify() {
       env: { PATH: process.env.PATH, PORT: String(web), HOSTNAME: "127.0.0.1",
         CH_HOST: "127.0.0.1", CH_PORT: String(port), LANCEDB_URL: mock,
         CUTOS_AUTH_USER: "test", CUTOS_AUTH_PASS: password, CUTOS_AUTH_SECRET: randomUUID(),
-        CUTOS_AUTH_ROLE: "analyst", SECUREBANK_URL: mock, CUTOS_SOAR_EXECUTE: "true",
+        CUTOS_AUTH_ROLE: "analyst", SECUREBANK_URL: mock, CUTOS_RESPONSE_TOKEN: randomUUID(), CUTOS_SOAR_EXECUTE: "true",
         CUTOS_SOAR_LOW_RISK: "block_ip:192.0.2.12", SIGMA_RULES_DIR: resolve("../agents/hunter/sigma/rules") },
       stdio: ["ignore", "ignore", "inherit"],
     });

@@ -196,6 +196,7 @@ export async function dispatchWebhookWithRetry(
     try {
       const resp = await fetch(parsed.toString(), {
         method: "POST",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
         signal: controller.signal,

@@ -1,7 +1,10 @@
+import { responseAdapter } from "@/lib/response-adapter";
+import { approvalGate } from "@/lib/response-approval";
 import { NextRequest, NextResponse } from "next/server";
 import { emitAuditEvent } from "@/lib/audit";
 import { getSession, hasRole, requireRole } from "@/lib/auth";
 import {
+  containmentRisk,
   BUILTIN_PLAYBOOKS,
   dispatchWebhookWithRetry,
   getPlaybookById,
@@ -11,7 +14,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const SECUREBANK_URL = process.env.SECUREBANK_URL || "http://clif-securebank:5000";
 
 /**
  * GET /api/soar/playbooks — List available SOAR response playbooks.
@@ -67,6 +69,17 @@ export async function POST(req: NextRequest) {
 
     const plan = planPlaybookExecution(playbook, context, { dryRun, approved });
 
+    for (const step of plan) {
+      if (step.status !== "planned" || !["block_ip", "block_user"].includes(step.action)) continue;
+      const target = step.action === "block_ip" ? context.ip : context.username;
+      if (!target || containmentRisk(step.action, target)) continue;
+      const pending = await approvalGate(session, step.action, target, context.investigation_id, context.reason, dryRun);
+      if (pending) {
+        step.detail = pending;
+        if (!dryRun) step.status = "blocked_awaiting_approval";
+      }
+    }
+
     if (dryRun) {
       emitAuditEvent({
         actor: session.sub,
@@ -107,50 +120,18 @@ export async function POST(req: NextRequest) {
         continue;
       }
 
-      const targetMap: Record<string, { endpoint: string; payload: Record<string, unknown> }> = {
-        block_ip: {
-          endpoint: "/api/block-ip",
-          payload: {
-            ip: context.ip,
-            reason: context.reason,
-            investigation_id: context.investigation_id,
-            blocked_by: "cutos-soar",
-          },
-        },
-        unblock_ip: {
-          endpoint: "/api/unblock-ip",
-          payload: { ip: context.ip, reason: context.reason },
-        },
-        block_user: {
-          endpoint: "/api/block-user",
-          payload: {
-            username: context.username,
-            reason: context.reason,
-            investigation_id: context.investigation_id,
-            blocked_by: "cutos-soar",
-          },
-        },
-        unblock_user: {
-          endpoint: "/api/unblock-user",
-          payload: { username: context.username, reason: context.reason },
-        },
-      };
-
-      const target = targetMap[step.action];
-      if (!target) {
-        results.push({ ...step, status: "skipped", detail: "Unsupported action handler" });
-        continue;
-      }
-
-      const res = await dispatchWebhookWithRetry(
-        `${SECUREBANK_URL}${target.endpoint}`,
-        target.payload,
-        { timeoutMs: 5000, maxAttempts: 1 },
-      );
+      if (step.action === "notify_webhook") continue;
+      const target = step.action.endsWith("_ip") ? { ip: context.ip } : { username: context.username };
+      const res = await responseAdapter.request(step.action, { ...target, reason: context.reason,
+        investigation_id: context.investigation_id, blocked_by: session.sub })
+        .catch(() => ({ ok: false, status: 502 }));
+      emitAuditEvent({ actor: session.sub, role: session.role, action: "soar." + step.action,
+        target: String(target.ip ?? target.username), investigationId: context.investigation_id,
+        outcome: res.ok ? "executed" : "failed" });
       results.push({
         ...step,
         status: res.ok ? "executed" : "failed",
-        detail: res.ok ? `Action completed (HTTP ${res.status})` : res.error || "Action failed",
+        detail: res.ok ? `Action completed (HTTP ${res.status})` : "Action failed",
       });
     }
 

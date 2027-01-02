@@ -1,3 +1,5 @@
+import { responseAdapter } from "@/lib/response-adapter";
+import { approvalGate } from "@/lib/response-approval";
 import { containmentRisk } from "@/lib/soar";
 import { NextRequest, NextResponse } from "next/server";
 import { emitAuditEvent } from "@/lib/audit";
@@ -5,7 +7,6 @@ import { getSession, hasRole, requireRole } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
-const SECUREBANK_URL = process.env.SECUREBANK_URL || "http://clif-securebank:5000";
 
 /**
  * POST /api/block-ip — Block/unblock an IP on SecureBank (SOAR response action)
@@ -36,8 +37,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "ip required" }, { status: 400 });
     }
 
-    const risk = containmentRisk(action === "unblock" ? "unblock_ip" : "block_ip", ip);
+    const operation = action === "unblock" ? "unblock_ip" : "block_ip";
     const dryRun = body.dry_run !== false || process.env.CUTOS_SOAR_EXECUTE !== "true";
+    const risk = containmentRisk(operation, ip) ??
+      await approvalGate(session, operation, ip, investigation_id, reason, dryRun || body.approved !== true);
     if (risk || dryRun || body.approved !== true) {
       const denied = !!risk || !dryRun;
       emitAuditEvent({ actor: session.sub, role: session.role, action: "response.ip.preflight",
@@ -46,17 +49,9 @@ export async function POST(req: NextRequest) {
         reason: risk ?? (dryRun ? "Dry run" : "Approval required") }, { status: denied ? 403 : 200 });
     }
 
-    const endpoint = action === "unblock" ? "/api/unblock-ip" : "/api/block-ip";
-
-    const resp = await fetch(`${SECUREBANK_URL}${endpoint}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ip,
-        reason: reason || "Blocked by SIEM investigation",
-        investigation_id: investigation_id || "",
-        blocked_by: session.sub,
-      }),
+    const resp = await responseAdapter.request(operation, {
+      ip, reason: reason || "SIEM investigation", investigation_id: investigation_id || "",
+      blocked_by: session.sub,
     });
 
     const data = await resp.json();
@@ -68,7 +63,7 @@ export async function POST(req: NextRequest) {
       outcome: resp.ok ? "executed" : "failed",
       investigationId: investigation_id ? String(investigation_id) : undefined,
     });
-    return NextResponse.json(data);
+    return NextResponse.json(data, { status: resp.ok ? 200 : 502 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     return NextResponse.json(
@@ -85,9 +80,9 @@ export async function GET() {
   const access = await requireRole("auditor");
   if (access instanceof Response) return access;
   try {
-    const resp = await fetch(`${SECUREBANK_URL}/api/blocked-ips`);
+    const resp = await responseAdapter.request("list_ip");
     const data = await resp.json();
-    return NextResponse.json(data);
+    return NextResponse.json(data, { status: resp.ok ? 200 : 502 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     return NextResponse.json(

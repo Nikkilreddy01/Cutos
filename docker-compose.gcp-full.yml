@@ -232,6 +232,7 @@ networks:
     driver: bridge
 
 volumes:
+  response_leases:
   clickhouse01_data:
   clickhouse02_data:
   clickhouse_keeper_data:
@@ -1207,7 +1208,12 @@ services:
       CH_PORT: "8123"
       CH_USER: ${CLICKHOUSE_USER:-clif_admin}
       CH_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
-      SECUREBANK_URL: http://securebank-web01:5000
+      SECUREBANK_URL: http://clif-securebank:5000
+      CUTOS_RESPONSE_TOKEN: ${CUTOS_RESPONSE_TOKEN:-}
+      CUTOS_SOAR_DUAL: ${CUTOS_SOAR_DUAL:-}
+      CUTOS_SOAR_TRAFFIC: ${CUTOS_SOAR_TRAFFIC:-false}
+      CUTOS_SOAR_LOW_RISK: ${CUTOS_SOAR_LOW_RISK:-}
+      CUTOS_SOAR_EXECUTE: ${CUTOS_SOAR_EXECUTE:-false}
       REDPANDA_ADMIN_URL: http://redpanda01:9644
       PROMETHEUS_URL: http://prometheus:9090
       LANCEDB_URL: http://lancedb:8100
@@ -1244,6 +1250,8 @@ services:
       dockerfile: Dockerfile
     container_name: clif-securebank
     hostname: securebank-web01
+    volumes:
+      - response_leases:/leases
     ports:
       - "5000:5000"
     environment:
@@ -1254,6 +1262,9 @@ services:
       VECTOR_HOST: clif-vector
       VECTOR_PORT: "9514"
       BANK_HOSTNAME: securebank-web01
+      CUTOS_RESPONSE_TOKEN: ${CUTOS_RESPONSE_TOKEN:-}
+      CUTOS_LEASE_DB: /leases/containment.sqlite
+      CUTOS_LEASE_SECONDS: ${CUTOS_LEASE_SECONDS:-7200}
       PORT: "5000"
     depends_on:
       clif-vector:

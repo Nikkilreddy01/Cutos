@@ -78,6 +78,20 @@ export class RestRedisStateStore implements StateStore {
     return data.result as unknown;
   }
 
+  async approvePair(key: string, actor: string) {
+    const result = await this.call(["EVAL", `
+      local first = redis.call("GET", KEYS[1])
+      if not first then
+        redis.call("SET", KEYS[1], ARGV[1], "EX", 300)
+        return 0
+      end
+      if first == ARGV[1] or first == "consumed" then return 0 end
+      redis.call("SET", KEYS[1], "consumed", "EX", 300)
+      return 1
+    `, 1, key, actor]);
+    return result === 1;
+  }
+
   async get(key: string) {
     const result = await this.call(["GET", key]);
     return typeof result === "string" ? result : null;

@@ -29,11 +29,18 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
 
   let offline = false, queries = 0;
   const statements = [];
+  let dispatched = 0;
   const bridge = createServer(async (req, res) => {
+    if (req.url === "/api/block-ip") {
+      assert.equal(req.headers.authorization, "Bearer " + secret);
+      dispatched++;
+      return res.end(JSON.stringify({ success: true }));
+    }
     if (req.url.startsWith("/?database=")) {
       let sql = "";
       for await (const chunk of req) sql += chunk;
       statements.push(sql);
+      if (sql.includes("AS healthy, countIf")) return res.end(JSON.stringify({ data: [{ healthy: "10", affected: "4" }] }));
       if (sql.startsWith("SELECT toString(alert_id) AS event")) {
         return res.end(JSON.stringify({ data: [{ event: "00000000-0000-0000-0000-000000000001", score: 0.8 }] }));
       }
@@ -80,7 +87,9 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
         CUTOS_AUTH_USER: credentials.username, CUTOS_AUTH_PASS: credentials.password,
         CUTOS_AUTH_SECRET: secret, CUTOS_AUTH_ROLE: "auditor", CUTOS_TENANT_ID: tenant,
         CH_HOST: "127.0.0.1", CH_PORT: new URL(url).port, LANCEDB_URL: url,
-        CUTOS_SOAR_EXECUTE: "false", AI_SERVICE_URL: url, REDIS_REST_URL: url, REDIS_REST_TOKEN: "local-test" },
+        CUTOS_SOAR_EXECUTE: String(tenant === "response"), SECUREBANK_URL: url, CUTOS_RESPONSE_TOKEN: secret,
+        CUTOS_SOAR_TRAFFIC: String(tenant === "response"), CUTOS_SOAR_LOW_RISK: "block_ip:192.0.2.12",
+        CUTOS_OIDC_ISSUER: tenant === "response" ? "https://issuer.test" : "", AI_SERVICE_URL: url, REDIS_REST_URL: url, REDIS_REST_TOKEN: "local-test" },
       stdio: ["ignore", "ignore", "inherit"],
     });
     t.after(() => child.kill());
@@ -98,9 +107,9 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
   const login = base => request(base, "/api/auth", "", "POST", credentials);
   const cookie = (await login(a)).headers.get("set-cookie").split(";")[0];
   assert.match(cookie, /^cutos_session=/);
-  function signed(role, lifetime = 600) {
+  function signed(role, lifetime = 600, tenant = "first", sub = "test") {
     const iat = Math.floor(Date.now() / 1000);
-    const payload = Buffer.from(JSON.stringify({ sub: "test", tenant: "first", role, iat, exp: iat + lifetime })).toString("base64url");
+    const payload = Buffer.from(JSON.stringify({ sub, tenant, issuer: tenant === "response" ? "https://issuer.test" : undefined, role, iat, exp: iat + lifetime })).toString("base64url");
     return "cutos_session=" + payload + "." + createHmac("sha256", secret).update(payload).digest("base64url");
   }
 
@@ -178,9 +187,37 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
     assert.equal((await plan.json()).mode, "dry_run");
   });
 
+  await t.test("dual approval binds the incident and consumes once across replicas", async () => {
+    const [left, right] = await Promise.all([replica("response"), replica("response")]);
+    const id = "00000000-0000-0000-0000-000000000003";
+    const first = signed("analyst", 600, "response", "oidc:one");
+    const second = signed("analyst", 600, "response", "oidc:two");
+    const act = (server, who, incident = id, ip = "192.0.2.12") =>
+      request(server, "/api/block-ip", who, "POST", { ip, approved: true, dry_run: false,
+        investigation_id: incident, reason: "reviewed" });
+    assert.equal((await act(left, first)).status, 403);
+    assert.equal((await act(right, first)).status, 403);
+    assert.equal((await act(right, second, id.replace(/3$/, "4"))).status, 403);
+    assert.equal((await act(right, second, id, "10.0.0.1")).status, 403);
+    assert.equal(dispatched, 0);
+    const responses = await Promise.all([act(left, second), act(right, second)]);
+    assert.deepEqual(responses.map(r => r.status).sort(), [200, 403]);
+    assert.equal(dispatched, 1);
+    const play = async (server, who) => {
+      const res = await request(server, "/api/soar/playbooks", who, "POST", {
+        playbook_id: "contain-malicious-ip", approved: true, dry_run: false,
+        context: { ip: "192.0.2.12", investigation_id: id, reason: "different action" } });
+      return (await res.json()).steps[0].status;
+    };
+    assert.equal(await play(left, first), "blocked_awaiting_approval");
+    assert.equal(await play(right, second), "executed");
+    assert.equal(dispatched, 2);
+  });
+
   await t.test("one atomic login budget across replicas", async () => {
-    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => login(i % 2 ? a : b)));
-    assert.equal(results.filter(r => r.status === 429).length, 3);
+    const peers = await Promise.all([replica("budget"), replica("budget")]);
+    const results = await Promise.all(Array.from({ length: 12 }, (_, i) => login(peers[i % 2])));
+    assert.equal(results.filter(r => r.status === 429).length, 2);
     assert.equal((await login(other)).status, 200);
     offline = true;
     assert.equal((await login(a)).status, 503);

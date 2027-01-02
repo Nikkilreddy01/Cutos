@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, FormEvent } from "react";
+import { useState, useEffect, FormEvent } from "react";
 import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
@@ -9,6 +9,8 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+  const [sso, setSso] = useState({ enabled: false, required: false });
+  useEffect(() => { fetch("/api/auth").then(r => r.json()).then(setSso).catch(() => setError("Could not load sign-in options")); }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -103,7 +105,8 @@ export default function LoginPage() {
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit}>
+        {sso.enabled && <a href="/api/auth?start=1" className="block text-center mb-5 font-semibold text-blue-500">Sign in with SSO</a>}
+        {!sso.required && <form onSubmit={handleSubmit}>
           <div style={{ marginBottom: "1.25rem" }}>
             <label
               htmlFor="username"
@@ -226,7 +229,7 @@ export default function LoginPage() {
           >
             {loading ? "Signing in..." : "Sign In"}
           </button>
-        </form>
+        </form>}
 
         <p
           style={{

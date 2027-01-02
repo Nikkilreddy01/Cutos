@@ -5,7 +5,7 @@ import { AUTH_COOKIE, LEGACY_COOKIE, TOKEN_MAX_AGE, getSecret, isRole, parseSess
   type SessionPayload, type UserRole } from "./session";
 export { AUTH_COOKIE, LEGACY_COOKIE, TOKEN_MAX_AGE, type SessionPayload, type UserRole };
 
-const ROLE_RANK: Record<UserRole, number> = { auditor: 1, analyst: 2, admin: 3 };
+const ROLE_RANK: Record<UserRole, number> = { read_only: 0, auditor: 1, analyst: 2, admin: 3 };
 
 function isProduction(): boolean {
   return process.env.NODE_ENV === "production";
@@ -38,13 +38,16 @@ function timingSafeEqualString(a: string, b: string): boolean {
 export function createSessionToken(
   subject: string,
   role: UserRole,
+  lifetime = TOKEN_MAX_AGE,
+  issuer?: string,
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionPayload = {
     iat: now,
-    exp: now + TOKEN_MAX_AGE,
+    exp: now + Math.min(lifetime, TOKEN_MAX_AGE),
     sub: subject,
     tenant: process.env.CUTOS_TENANT_ID || "default",
+    issuer,
     role,
   };
   const b64 = Buffer.from(JSON.stringify(payload)).toString("base64url");

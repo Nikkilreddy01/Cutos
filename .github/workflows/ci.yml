@@ -136,6 +136,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y redis-server redis-tools
           node --test tests/foundation.mjs
+          node --test tests/oidc.mjs
           npm install --prefix "$RUNNER_TEMP" playwright-core@1.51.1
           NODE_PATH="$RUNNER_TEMP/node_modules" CHROMIUM="$(command -v google-chrome)" node tests/browser.cjs
 

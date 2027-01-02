@@ -2,7 +2,7 @@
 export const AUTH_COOKIE = "cutos_session";
 export const LEGACY_COOKIE = "clif_session";
 export const TOKEN_MAX_AGE = 86_400;
-export type UserRole = "admin" | "analyst" | "auditor";
+export type UserRole = "admin" | "analyst" | "auditor" | "read_only";
 
 export interface SessionPayload {
   iat: number;
@@ -10,10 +10,11 @@ export interface SessionPayload {
   sub: string;
   role: UserRole;
   tenant?: string;
+  issuer?: string;
 }
 
 export function isRole(role: unknown): role is UserRole {
-  return role === "admin" || role === "analyst" || role === "auditor";
+  return role === "admin" || role === "analyst" || role === "auditor" || role === "read_only";
 }
 
 export function getSecret(): string {
@@ -39,6 +40,8 @@ export async function parseSessionToken(token?: string): Promise<SessionPayload 
     if (!await crypto.subtle.verify("HMAC", key, decode(signature), encoder.encode(body))) return null;
     const data = JSON.parse(new TextDecoder().decode(decode(body)));
     const now = Math.floor(Date.now() / 1000);
+    if ((data.issuer || process.env.CUTOS_OIDC_REQUIRED === "true") &&
+        (!data.issuer || data.issuer !== process.env.CUTOS_OIDC_ISSUER)) return null;
     if ((data.tenant ?? "default") !== (process.env.CUTOS_TENANT_ID || "default")) return null;
     if (!Number.isSafeInteger(data.exp) || data.exp <= now ||
         !Number.isSafeInteger(data.iat) || data.iat > now + 60 ||

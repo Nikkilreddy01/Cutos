@@ -37,7 +37,7 @@ async function fetchUptime(): Promise<string> {
 }
 
 export async function GET(request: Request) {
-  const access = await requireRole("auditor");
+  const access = await requireRole("read_only");
   if (access instanceof Response) return access;
   // Rate limiting
   const rateLimited = await checkRateLimit(access.sub, { maxTokens: 30, refillRate: 2 }, "/api/metrics");

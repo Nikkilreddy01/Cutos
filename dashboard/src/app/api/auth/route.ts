@@ -1,3 +1,4 @@
+import { federation } from "@/lib/federation";
 import { checkRateLimit, getClientId } from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -8,7 +9,14 @@ import {
   TOKEN_MAX_AGE,
 } from "@/lib/auth";
 
+export async function GET(req: NextRequest) {
+  if (!req.nextUrl.search) return NextResponse.json({ enabled: !!process.env.CUTOS_OIDC_ISSUER, required: process.env.CUTOS_OIDC_REQUIRED === "true" });
+  const limited = await checkRateLimit(getClientId(req), { maxTokens: 12, refillRate: 0.2 }, "/api/auth/oidc");
+  return limited || federation(req);
+}
+
 export async function POST(req: NextRequest) {
+  if (process.env.CUTOS_OIDC_REQUIRED === "true") return NextResponse.json({ error: "SSO required" }, { status: 403 });
   const limited = await checkRateLimit(getClientId(req), { maxTokens: 10, refillRate: 0.2 }, "/api/auth");
   if (limited) return limited;
   try {

@@ -119,7 +119,7 @@ async function collectYamlFiles(dir: string): Promise<string[]> {
  * GET /api/mitre/coverage — Live MITRE ATT&CK coverage derived from Sigma rules.
  */
 export async function GET() {
-  const access = await requireRole("auditor");
+  const access = await requireRole("read_only");
   if (access instanceof Response) return access;
   try {
     const rulesRoot =

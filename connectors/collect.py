@@ -177,14 +177,26 @@ def collect(path, db, source, host, send, batch_size=100):
 
 
 def main():
-    from confluent_kafka import Producer
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", choices=[k for k,v in CATALOG.items() if v.get("jsonl")])
+    parser.add_argument("source", choices=["profile"] + [k for k,v in CATALOG.items() if v.get("jsonl")])
     parser.add_argument("path", type=Path)
-    parser.add_argument("--host", required=True, type=token)
-    parser.add_argument("--checkpoint", required=True, type=Path)
+    parser.add_argument("--format", choices=("jsonl", "csv", "syslog"), help="Sample format for offline profile")
+    parser.add_argument("--host", type=token)
+    parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--follow", action="store_true")
     args = parser.parse_args()
+    if args.source == "profile":
+        from connectors.profile import profile
+        if args.follow or args.host or args.checkpoint:
+            parser.error("profile only accepts a sample path and --format")
+        try:
+            print(json.dumps(profile(args.path, args.format or "jsonl"), indent=2))
+        except ValueError as exc:
+            parser.error(str(exc))
+        return
+    if args.format or not args.host or not args.checkpoint:
+        parser.error("Collection requires --host and --checkpoint and only accepts JSONL")
+    from confluent_kafka import Producer
     settings = json.loads(os.getenv("CUTOS_KAFKA_CONFIG", "{}"))
     producer = Producer({**settings,"bootstrap.servers":os.environ["KAFKA_BROKERS"],
                          "enable.idempotence":True,"acks":"all","message.timeout.ms":12000})

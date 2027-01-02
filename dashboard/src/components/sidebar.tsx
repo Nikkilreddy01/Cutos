@@ -66,6 +66,7 @@ const NAV_SECTIONS: NavSection[] = [
     items: [
       { label: "Investigations", href: "/investigations", icon: FileSearch },
       { label: "Search", href: "/search", icon: Search },
+      { label: "Rules", href: "/rules", icon: Shield },
       { label: "Threat Intel", href: "/threat-intel", icon: Globe },
     ],
   },

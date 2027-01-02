@@ -1,6 +1,6 @@
+import { respond } from "@/lib/containment";
 import { NextRequest, NextResponse } from "next/server";
-import { emitAuditEvent } from "@/lib/audit";
-import { getSession, hasRole, requireRole } from "@/lib/auth";
+import { requireRole } from "@/lib/auth";
 import {
   BUILTIN_PLAYBOOKS,
   dispatchWebhookWithRetry,
@@ -11,8 +11,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const SECUREBANK_URL = process.env.SECUREBANK_URL || "http://clif-securebank:5000";
-
 /**
  * GET /api/soar/playbooks — List available SOAR response playbooks.
  */
@@ -22,148 +20,83 @@ export async function GET() {
   return NextResponse.json({ playbooks: BUILTIN_PLAYBOOKS });
 }
 
-/**
- * POST /api/soar/playbooks — Plan (dry_run) or execute a SOAR playbook.
- *
- * Body: { playbook_id, context?, dry_run?: boolean, approved?: boolean }
- */
 export async function POST(req: NextRequest) {
+  const session = await requireRole("analyst");
+  if (session instanceof Response) return session;
+  const body = await req.json().catch(() => null);
+  const playbook = getPlaybookById(body?.playbook_id);
+  if (!playbook)
+    return NextResponse.json({ error: "Unknown playbook" }, { status: 404 });
+  const raw = body.context || {};
+  const context: PlaybookContext = {
+    ip: raw.ip,
+    username: raw.username,
+    reason: raw.reason,
+    investigation_id: raw.investigation_id,
+    webhook_url: process.env.SOAR_WEBHOOK_URL,
+  };
+  const rollback = playbook.id === "rollback-containment";
+  if (rollback && Boolean(raw.ip) === Boolean(raw.username)) {
+    return NextResponse.json(
+      { error: "Specify one rollback target per approval" },
+      { status: 400 },
+    );
+  }
+  const kind =
+    playbook.id === "contain-malicious-ip" || (rollback && raw.ip)
+      ? "ip"
+      : "user";
+  if (kind === "ip") delete context.username;
+  else delete context.ip;
   try {
-    const session = await getSession();
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
-    if (!hasRole(session, "analyst")) {
-      emitAuditEvent({
-        actor: session.sub,
-        role: session.role,
-        action: "soar.playbook.execute",
-        target: "unknown",
-        outcome: "denied",
-      });
-      return NextResponse.json({ error: "Insufficient role (analyst required)" }, { status: 403 });
-    }
-
-    const body = await req.json();
-    const playbookId = typeof body?.playbook_id === "string" ? body.playbook_id : "";
-    const playbook = getPlaybookById(playbookId);
-    if (!playbook) {
-      return NextResponse.json({ error: "Unknown playbook_id" }, { status: 404 });
-    }
-
-    const dryRun = body?.dry_run !== false;
-    const approved = body?.approved === true;
-    const rawContext = (body?.context && typeof body.context === "object"
-      ? body.context
-      : {}) as PlaybookContext;
-
-    const context: PlaybookContext = {
-      investigation_id: rawContext.investigation_id || "",
-      ip: rawContext.ip,
-      username: rawContext.username,
-      reason: rawContext.reason || `Executed playbook ${playbook.id}`,
-      webhook_url: rawContext.webhook_url || process.env.SOAR_WEBHOOK_URL,
-    };
-
-    const plan = planPlaybookExecution(playbook, context, { dryRun, approved });
-
-    if (dryRun) {
-      emitAuditEvent({
-        actor: session.sub,
-        role: session.role,
-        action: "soar.playbook.dry_run",
-        target: playbook.id,
-        outcome: "dry_run",
-        investigationId: context.investigation_id,
-      });
-      return NextResponse.json({
-        playbook_id: playbook.id,
-        mode: "dry_run",
-        steps: plan,
-      });
-    }
-
-    const results = [];
-    for (const step of plan) {
-      if (step.status !== "planned") {
-        results.push(step);
-        continue;
-      }
-
+    const result = await respond(
+      kind,
+      {
+        ...context,
+        action: rollback ? "unblock" : "block",
+        dry_run: body.dry_run,
+        approval_id: body.approval_id,
+        decision: body.decision,
+        lease_seconds: body.lease_seconds,
+      },
+      session,
+      playbook.id,
+    );
+    const executed = result.mode === "execute";
+    const steps = planPlaybookExecution(playbook, context, {
+      dryRun: result.mode === "dry_run",
+      approved: executed,
+    });
+    for (const step of steps) {
+      if (!executed || step.status !== "planned") continue;
       if (step.action === "notify_webhook" && context.webhook_url) {
-        const res = await dispatchWebhookWithRetry(context.webhook_url, {
+        const delivery = await dispatchWebhookWithRetry(context.webhook_url, {
           playbook_id: playbook.id,
-          investigation_id: context.investigation_id,
           ip: context.ip,
           username: context.username,
-          reason: context.reason,
-          timestamp: new Date().toISOString(),
+          investigation_id: context.investigation_id,
+          expires_at: result.expires_at,
         });
-        results.push({
-          ...step,
-          status: res.ok ? "executed" : "failed",
-          detail: res.ok ? `Webhook delivered (HTTP ${res.status})` : res.error || "Webhook failed",
-        });
-        continue;
-      }
-
-      const targetMap: Record<string, { endpoint: string; payload: Record<string, unknown> }> = {
-        block_ip: {
-          endpoint: "/api/block-ip",
-          payload: {
-            ip: context.ip,
-            reason: context.reason,
-            investigation_id: context.investigation_id,
-            blocked_by: "cutos-soar",
-          },
-        },
-        unblock_ip: {
-          endpoint: "/api/unblock-ip",
-          payload: { ip: context.ip, reason: context.reason },
-        },
-        block_user: {
-          endpoint: "/api/block-user",
-          payload: {
-            username: context.username,
-            reason: context.reason,
-            investigation_id: context.investigation_id,
-            blocked_by: "cutos-soar",
-          },
-        },
-        unblock_user: {
-          endpoint: "/api/unblock-user",
-          payload: { username: context.username, reason: context.reason },
-        },
-      };
-
-      const target = targetMap[step.action];
-      if (!target) {
-        results.push({ ...step, status: "skipped", detail: "Unsupported action handler" });
-        continue;
-      }
-
-      const res = await dispatchWebhookWithRetry(
-        `${SECUREBANK_URL}${target.endpoint}`,
-        target.payload,
-        { timeoutMs: 5000, maxAttempts: 1 },
-      );
-      results.push({
-        ...step,
-        status: res.ok ? "executed" : "failed",
-        detail: res.ok ? `Action completed (HTTP ${res.status})` : res.error || "Action failed",
-      });
+        step.status = delivery.ok ? "executed" : "failed";
+      } else step.status = "executed";
     }
-
-    return NextResponse.json({
-      playbook_id: playbook.id,
-      mode: "execute",
-      steps: results,
-    });
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
     return NextResponse.json(
-      { error: "Failed to run SOAR playbook", detail: message },
-      { status: 400 },
+      { ...result, playbook_id: playbook.id, steps },
+      {
+        status:
+          result.mode === "invalid"
+            ? 400
+            : result.mode === "denied"
+              ? 403
+              : result.mode === "failed"
+                ? 502
+                : 200,
+      },
+    );
+  } catch {
+    return NextResponse.json(
+      { error: "Approval store unavailable" },
+      { status: 503 },
     );
   }
 }

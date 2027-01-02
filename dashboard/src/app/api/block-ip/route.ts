@@ -1,87 +1,44 @@
 import { NextRequest, NextResponse } from "next/server";
-import { emitAuditEvent } from "@/lib/audit";
-import { getSession, hasRole, requireRole } from "@/lib/auth";
+import { requireRole } from "@/lib/auth";
+import { listBlocks, respond } from "@/lib/containment";
 
 export const dynamic = "force-dynamic";
 
-const SECUREBANK_URL = process.env.SECUREBANK_URL || "http://clif-securebank:5000";
-
-/**
- * POST /api/block-ip — Block/unblock an IP on SecureBank (SOAR response action)
- *
- * Body: { ip, reason?, investigation_id?, action: "block" | "unblock" }
- */
 export async function POST(req: NextRequest) {
+  const session = await requireRole("analyst");
+  if (session instanceof Response) return session;
+  const body = await req.json().catch(() => null);
+  if (!body)
+    return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   try {
-    const session = await getSession();
-    if (!session) {
-      return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    }
-    if (!hasRole(session, "analyst")) {
-      emitAuditEvent({
-        actor: session.sub,
-        role: session.role,
-        action: "response.ip.block",
-        target: "unauthorized",
-        outcome: "denied",
-      });
-      return NextResponse.json({ error: "Insufficient role (analyst required)" }, { status: 403 });
-    }
-
-    const body = await req.json();
-    const { ip, reason, investigation_id, action } = body;
-
-    if (!ip) {
-      return NextResponse.json({ error: "ip required" }, { status: 400 });
-    }
-
-    const endpoint = action === "unblock" ? "/api/unblock-ip" : "/api/block-ip";
-
-    const resp = await fetch(`${SECUREBANK_URL}${endpoint}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        ip,
-        reason: reason || "Blocked by SIEM investigation",
-        investigation_id: investigation_id || "",
-        blocked_by: session.sub,
-      }),
+    const result = await respond("ip", body, session);
+    return NextResponse.json(result, {
+      status:
+        result.mode === "invalid"
+          ? 400
+          : result.mode === "denied"
+            ? 403
+            : result.mode === "failed"
+              ? 502
+              : 200,
     });
-
-    const data = await resp.json();
-    emitAuditEvent({
-      actor: session.sub,
-      role: session.role,
-      action: action === "unblock" ? "response.ip.unblock" : "response.ip.block",
-      target: String(ip),
-      outcome: resp.ok ? "executed" : "failed",
-      investigationId: investigation_id ? String(investigation_id) : undefined,
-    });
-    return NextResponse.json(data);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
+  } catch {
     return NextResponse.json(
-      { error: "Failed to reach SecureBank", detail: message },
-      { status: 502 },
+      { error: "Approval store unavailable" },
+      { status: 503 },
     );
   }
 }
 
-/**
- * GET /api/block-ip — List blocked IPs
- */
 export async function GET() {
-  const access = await requireRole("auditor");
-  if (access instanceof Response) return access;
+  const session = await requireRole("auditor");
+  if (session instanceof Response) return session;
   try {
-    const resp = await fetch(`${SECUREBANK_URL}/api/blocked-ips`);
-    const data = await resp.json();
-    return NextResponse.json(data);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown error";
+    return NextResponse.json(await listBlocks("ip"));
+  } catch {
     return NextResponse.json(
-      { error: "Failed to reach SecureBank", detail: message },
-      { status: 502 },
+      { error: "Response adapter unavailable" },
+      { status: 503 },
     );
   }
 }

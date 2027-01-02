@@ -1206,6 +1206,9 @@ services:
       CH_USER: ${CLICKHOUSE_USER:-clif_admin}
       CH_PASSWORD: ${CLICKHOUSE_PASSWORD:-clif_secure_password_change_me}
       SECUREBANK_URL: http://securebank-web01:5000
+      CUTOS_SOAR_DEMO_EXECUTION: ${CUTOS_SOAR_DEMO_EXECUTION:-false}
+      CUTOS_SOAR_TOKEN: ${CUTOS_SOAR_TOKEN:-}
+      CUTOS_PROTECTED_TARGETS: ${CUTOS_PROTECTED_TARGETS:-}
       REDPANDA_ADMIN_URL: http://redpanda01:9644
       PROMETHEUS_URL: http://prometheus:9090
       LANCEDB_URL: http://lancedb:8100
@@ -1252,6 +1255,7 @@ services:
       VECTOR_HOST: clif-vector
       VECTOR_PORT: "9514"
       BANK_HOSTNAME: securebank-web01
+      CUTOS_SOAR_TOKEN: ${CUTOS_SOAR_TOKEN:-}
       PORT: "5000"
     depends_on:
       clif-vector:

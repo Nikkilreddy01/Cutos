@@ -1,5 +1,6 @@
 export interface StateStore {
   get(key: string): Promise<string | null>;
+  take(key: string): Promise<string | null>;
   set(key: string, value: string, ttlSeconds: number): Promise<void>;
   /** Consume one token and return retry delay in seconds (zero if allowed). */
   consume(key: string, capacity: number, rate: number): Promise<number>;
@@ -18,6 +19,12 @@ export class MemoryStateStore implements StateStore {
 
   async get(key: string) {
     return this.read(key);
+  }
+
+  async take(key: string) {
+    const result = this.read(key);
+    this.entries.delete(key);
+    return result;
   }
 
   async set(key: string, value: string, ttlSeconds: number) {
@@ -83,6 +90,11 @@ export class RestRedisStateStore implements StateStore {
     return typeof result === "string" ? result : null;
   }
 
+  async take(key: string) {
+    const result = await this.call(["GETDEL", key]);
+    return typeof result === "string" ? result : null;
+  }
+
   async set(key: string, value: string, ttlSeconds: number) {
     await this.call(["SET", key, value, "EX", Math.max(1, Math.ceil(ttlSeconds))]);
   }
@@ -105,6 +117,6 @@ export function getStateStore(): StateStore {
   return singleton;
 }
 
-export function stateKey(kind: "cache" | "rate", key: string) {
+export function stateKey(kind: "cache" | "rate" | "approval", key: string) {
   return JSON.stringify(["cutos", process.env.CUTOS_STATE_NAMESPACE, process.env.CUTOS_TENANT_ID, kind, key]);
 }

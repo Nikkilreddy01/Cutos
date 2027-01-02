@@ -195,6 +195,7 @@ export async function dispatchWebhookWithRetry(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
         signal: controller.signal,
+        redirect: "error",
       });
       if (resp.ok) {
         return { ok: true, status: resp.status };

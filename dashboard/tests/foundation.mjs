@@ -28,8 +28,18 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
   // Warm up the CLI outside the rate limiter's 500 ms request budget.
   assert.equal(execFileSync("redis-cli", ["-s", socket, "PING"], {encoding:"utf8"}).trim(), "PONG");
 
-  let offline = false, queries = 0;
+  const adapterKey = randomBytes(32).toString("hex");
+  let offline = false, queries = 0, dispatched = 0, share = 1;
   const bridge = createServer(async (req, res) => {
+    if (req.url.startsWith("/?database=")) {
+      if (share === null) return res.end(JSON.stringify({data:[]}));
+      return res.end(JSON.stringify({data:[{allowed:"0", total:"100", affected:String(share)}]}));
+    }
+    if (req.url === "/api/block-ip") {
+      assert.ok(req.headers.authorization === "Bearer " + adapterKey);
+      dispatched++;
+      return res.end(JSON.stringify({status:"blocked", expires_at:new Date(Date.now()+60000).toISOString()}));
+    }
     if (req.url === "/xai/status") {
       queries++;
       return res.end(JSON.stringify({ model_version: "fixture" }));
@@ -56,6 +66,8 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
       env: { ...process.env, PORT: String(port), HOSTNAME: "127.0.0.1",
         CUTOS_AUTH_USER: credentials.username, CUTOS_AUTH_PASS: credentials.password,
         CUTOS_AUTH_SECRET: secret, CUTOS_AUTH_ROLE: "auditor", CUTOS_TENANT_ID: tenant,
+        CH_HOST:"127.0.0.1", CH_PORT:String(bridge.address().port), CUTOS_SOAR_TOKEN:adapterKey,
+        SECUREBANK_URL:url, CUTOS_SOAR_DEMO_EXECUTION:"true",
         AI_SERVICE_URL: url, REDIS_REST_URL: url, REDIS_REST_TOKEN: "local-test" },
       stdio: ["ignore", "ignore", "inherit"],
     });
@@ -81,9 +93,9 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
   }
   const cookie = await loginCookie(a);
   assert.match(cookie, /^cutos_session=/);
-  function signed(role, lifetime = 600) {
+  function signed(role, lifetime = 600, sub = "test") {
     const iat = Math.floor(Date.now() / 1000);
-    const payload = Buffer.from(JSON.stringify({ sub: "test", tenant: "first", role, iat, exp: iat + lifetime })).toString("base64url");
+    const payload = Buffer.from(JSON.stringify({ sub, tenant: "first", role, iat, exp: iat + lifetime })).toString("base64url");
     return "cutos_session=" + payload + "." + createHmac("sha256", secret).update(payload).digest("base64url");
   }
 
@@ -116,6 +128,33 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
     for (const role of ["admin", "analyst"]) {
       assert.equal((await request(a, "/api/ai/chat", signed(role), "POST")).status, 200);
     }
+  });
+
+  await t.test("two distinct analysts can authorize one lease across replicas", async () => {
+    const first = signed("analyst", 600, "first-user");
+    const second = signed("analyst", 600, "second-user");
+    const attempt = {ip:"192.0.2.9", lease_seconds:60, approved:true, dry_run:false};
+    const send = (host,user,options={}) => request(host,"/api/block-ip",user,"POST",{...attempt,...options});
+    for (const value of [null, 40]) {
+      share = value;
+      assert.equal((await (await send(a,first)).json()).mode,"dry_run");
+    }
+    share = 1;
+    assert.equal((await (await send(a,first,{ip:"10.0.0.1"})).json()).mode,"dry_run");
+    const pending = await (await send(a,first)).json();
+    assert.equal(pending.mode,"awaiting_approval");
+    const decision = {approval_id:pending.approval_id, decision:"approve"};
+    assert.equal((await send(a,first,decision)).status,403);
+    assert.equal((await send(b,second,{...decision,lease_seconds:300})).status,403);
+    assert.equal(dispatched,0);
+    const race = await Promise.all([a,b].map(host=>send(host,second,decision)));
+    assert.deepEqual(race.map(r=>r.status).sort(),[200,403]);
+    assert.equal(dispatched,1);
+    const another = await (await send(a,first)).json();
+    const denial = {approval_id:another.approval_id, decision:"deny"};
+    assert.equal((await send(b,second,denial)).status,403);
+    assert.equal((await send(a,second,{...denial,decision:"approve"})).status,403);
+    assert.equal(dispatched,1);
   });
 
   await t.test("cache crosses replicas and separates tenants", async () => {

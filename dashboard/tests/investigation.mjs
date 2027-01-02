@@ -147,6 +147,27 @@ test(
         assert.ok(result.elapsedMs >= 0);
       }
     });
-    assert.equal(dispatches, 0);
+    await t.test(
+      "no dispatch through direct or playbook routes by default",
+      async () => {
+        const attempt = { approved: true, dry_run: false };
+        for (const [route, body] of [
+          ["block-ip", { ip: "127.0.0.1" }],
+          ["block-user", { username: "admin" }],
+          [
+            "soar/playbooks",
+            {
+              playbook_id: "contain-malicious-ip",
+              context: { ip: "192.0.2.1", webhook_url: db + "/untrusted" },
+            },
+          ],
+        ]) {
+          const result = await api(route, { ...attempt, ...body });
+          assert.equal(result.mode, "dry_run");
+          assert.equal(result.impact.blocked, true);
+        }
+        assert.equal(dispatches, 0);
+      },
+    );
   },
 );

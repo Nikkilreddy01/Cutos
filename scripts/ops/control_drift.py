@@ -1,5 +1,8 @@
 """Scheduled ClickHouse check for missing audit categories and disabled Sigma controls."""
 import argparse
+import hashlib
+import sqlite3
+import urllib.parse
 import json
 import os
 from pathlib import Path
@@ -103,12 +106,52 @@ def fetch_rows(sql):
     return [json.loads(line) for line in payload.splitlines()]
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def notify(alerts, state):
+    """Send the current alert set on change. Never forward raw observations."""
+    endpoint = os.environ["CUTOS_DRIFT_URL"]
+    parsed = urllib.parse.urlsplit(endpoint)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username is not None or parsed.fragment:
+        raise ValueError("Expected HTTPS drift endpoint")
+    fields = ("control", "source", "category", "rule", "reason")
+    items = [{k: str(a[k])[:128] for k in fields if k in a} for a in alerts]
+    items.sort(key=lambda item: json.dumps(item, sort_keys=True))
+    body = json.dumps(dict(status="firing" if items else "resolved", alerts=items[:256],
+                           total=len(items), window_minutes=15), sort_keys=True).encode()
+    digest = hashlib.sha256(json.dumps(items, sort_keys=True).encode()).hexdigest()
+    destination = hashlib.sha256(endpoint.encode()).hexdigest()
+    db = sqlite3.connect(state)
+    try:
+        with db:
+            db.execute("CREATE TABLE IF NOT EXISTS notifications (target TEXT PRIMARY KEY, digest TEXT)")
+            db.execute("BEGIN IMMEDIATE")
+            prior = db.execute("SELECT digest FROM notifications WHERE target=?", (destination,)).fetchone()
+            if prior == (digest,) or (not prior and not items):
+                return False
+            headers = {"Content-Type": "application/json"}
+            if os.getenv("CUTOS_DRIFT_TOKEN"):
+                headers["Authorization"] = "Bearer " + os.environ["CUTOS_DRIFT_TOKEN"]
+            request = urllib.request.Request(endpoint, data=body, headers=headers)
+            with urllib.request.build_opener(NoRedirect()).open(request, timeout=10) as response:
+                if not 200 <= response.status < 300:
+                    raise RuntimeError("Drift webhook was not acknowledged")
+            db.execute("INSERT OR REPLACE INTO notifications VALUES (?,?)", (destination, digest))
+            return True
+    finally:
+        db.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("controls", type=Path)
     parser.add_argument("--rule-noise", action="store_true", help="Include eight-day rule analysis")
     parser.add_argument("--cost", type=float, nargs=2, metavar=("USD_PER_GB_MONTH", "USD_PER_SCAN_GB"),
                         help="Include rule noise and local cost estimates with supplied decimal GB rates")
+    parser.add_argument("--notify-state", type=Path, help="Enable change notifications with SQLite state")
     args = parser.parse_args()
     controls = json.loads(args.controls.read_text())
     rows = fetch_rows(query(controls))
@@ -125,6 +168,8 @@ def main():
         else:
             from cost_report import estimate
         report["cost"] = estimate(fetch_rows, *args.cost, report["rule_noise"])
+    if args.notify_state:
+        report["notified"] = notify(alerts, args.notify_state)
     print(json.dumps(report))
     return 2 if alerts else 0
 

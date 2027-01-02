@@ -212,3 +212,25 @@ class AuditCollectors(unittest.TestCase):
             self.assertEqual(collect_pages(*args), (0, True))
             self.assertEqual([c.args[0] for c in fetch.call_args_list], [None, None, "page2"])
             self.assertNotIn(b"hidden", producer.produce.call_args.kwargs["value"])
+
+
+class DriftDelivery(unittest.TestCase):
+    def test_retry_change_and_recovery(self):
+        from scripts.ops.control_drift import notify
+        alerts = [{"control": "auth", "reason": "silent_source", "secret": "omit"}]
+        with TemporaryDirectory() as tmp, patch.dict("os.environ", CUTOS_DRIFT_URL="https://example.org/alerts"), \
+                patch("urllib.request.build_opener") as build:
+            state = Path(tmp)/"drift.sqlite"
+            send = build.return_value.open
+            response = send.return_value.__enter__.return_value
+            self.assertFalse(notify([], state))
+            response.status = 503
+            with self.assertRaises(RuntimeError):
+                notify(alerts, state)
+            response.status = 204
+            self.assertTrue(notify(alerts, state))
+            self.assertNotIn(b"omit", send.call_args.args[0].data)
+            self.assertFalse(notify(alerts, state))
+            self.assertTrue(notify([], state))
+            self.assertEqual(json.loads(send.call_args.args[0].data)["status"], "resolved")
+            self.assertEqual(send.call_count, 3)

@@ -1,0 +1,18 @@
+[Unit]
+Description=Check Cutos audit coverage and deliver changes
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=true
+StateDirectory=cutos-drift
+EnvironmentFile=/etc/cutos/drift.env
+WorkingDirectory=/opt/cutos
+ExecStart=/usr/bin/env /opt/cutos/.venv/bin/python scripts/ops/control_drift.py /etc/cutos/controls.json --notify-state /var/lib/cutos-drift/state.sqlite
+SuccessExitStatus=2
+TimeoutStartSec=45
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+ProtectHome=true
+UMask=0077

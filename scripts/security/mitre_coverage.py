@@ -79,7 +79,15 @@ def parse_sigma_rule(path: Path) -> dict[str, Any]:
             if key in ("id", "title", "status", "severity", "category") and val:
                 rule[key] = val
             elif key == "tags":
-                in_tags = True
+                # ATT&CK tags are simple scalars in both block and flow lists.
+                inline = re.fullmatch(r"\[(.*?)\]\s*(?:#.*)?", val)
+                if inline:
+                    rule["tags"].extend(
+                        _strip_quotes(tag).lower()
+                        for tag in inline.group(1).split(",") if tag.strip()
+                    )
+                else:
+                    in_tags = True
             elif key == "detection":
                 break
             continue
@@ -90,15 +98,17 @@ def parse_sigma_rule(path: Path) -> dict[str, Any]:
                 continue
             tag = _strip_quotes(item_match.group(1)).lower()
             rule["tags"].append(tag)
-            tech_match = _TECHNIQUE_RE.match(tag)
-            if tech_match:
-                tech = tech_match.group(1).upper()
-                if tech not in rule["techniques"]:
-                    rule["techniques"].append(tech)
-            elif tag.startswith("attack."):
-                tactic = tag[len("attack.") :].replace("-", "_")
-                if tactic not in rule["tactics"]:
-                    rule["tactics"].append(tactic)
+
+    for tag in rule["tags"]:
+        tech_match = _TECHNIQUE_RE.match(tag)
+        if tech_match:
+            tech = tech_match.group(1).upper()
+            if tech not in rule["techniques"]:
+                rule["techniques"].append(tech)
+        elif tag.startswith("attack."):
+            tactic = tag[len("attack.") :].replace("-", "_")
+            if tactic not in rule["tactics"]:
+                rule["tactics"].append(tactic)
 
     return rule
 

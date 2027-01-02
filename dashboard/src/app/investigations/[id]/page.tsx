@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import { FeatureReplay, type Driver } from "@/components/feature-replay";
 import { ContainmentReview } from "@/components/containment-review";
 import { useParams, useRouter } from "next/navigation";
 import { usePolling } from "@/hooks/use-polling";
@@ -528,7 +529,6 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
       lines.push(""); lines.push(sr); lines.push("  TRIAGE AGENT SCORING"); lines.push(sr);
       lines.push(`Combined Score  : ${tri.combined_score}`);
       lines.push(`LightGBM Score  : ${tri.lgbm_score}`);
-      lines.push(`Auto Encoder    : ${tri.autoencoder_score ?? 0}`);
       lines.push(`Adjusted Score  : ${tri.adjusted_score}`);
       lines.push(`Action          : ${tri.action}`);
       lines.push(`Agreement       : ${tri.agreement}`);
@@ -590,11 +590,18 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
 
     lines.push(""); lines.push(hr); lines.push("  END OF REPORT"); lines.push(hr);
 
-    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    // Indent every untrusted evidence line as a literal Markdown code block.
+    const markdown = ["# Incident summary", "", "## Decision and evidence", "",
+      ...[inv.finding_type, ver?.verdict ?? "Unverified", ver?.recommended_action || inv.recommended_action,
+          "Hunter row " + inv.investigation_id, "Triage row " + (tri?.event_id || "unverified"),
+          "Verifier row " + (ver?.verification_id || "unverified"),
+          "Anchor hash " + (raw?.anchor_batch_hash || "unverified")].map(value => "    " + String(value).replace(/[\r\n]/g, " ")),
+      "", "## Timeline and supporting records", "", ...lines.join("\n").split(/\r?\n|\r/).map(line => "    " + line)];
+    const blob = new Blob([markdown.join("\n")], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `Chrontinal_Report_${inv.investigation_id.slice(0, 8)}_${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `Chrontinal_Report_${inv.investigation_id.slice(0, 8)}_${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
     URL.revokeObjectURL(url);
     setGenerating(false);
@@ -620,44 +627,19 @@ export default function InvestigationDetailPage() {
     `/api/investigations/${encodeURIComponent(id)}`, 20_000,
   );
 
-  const [xaiFeatures, setXaiFeatures] = useState<Array<{ feature: string; display_name?: string; importance: number }>>([]);
-  const [perEventShap, setPerEventShap] = useState<Array<{ feature: string; display_name: string; shap_value: number; feature_value: number; impact: string }> | null>(null);
-  const [shapLoading, setShapLoading] = useState(false);
-  useEffect(() => {
-    fetch("/api/ai/xai")
-      .then((r) => r.json())
-      .then((d) => {
-        const feats = d.globalFeatures ?? d.features ?? [];
-        if (Array.isArray(feats)) {
-          setXaiFeatures(
-            feats
-              .filter((f: Record<string, unknown>) => typeof f.importance === "number")
-              .sort((a: { importance: number }, b: { importance: number }) => b.importance - a.importance)
-              .slice(0, 8),
-          );
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  // Parse real per-event SHAP from triage_scores.shap_top_features
-  const shapRaw = (data as any)?.triage?.shap_top_features;
-  useEffect(() => {
-    if (shapRaw && typeof shapRaw === "string" && shapRaw.length > 2) {
-      try {
-        const parsed = JSON.parse(shapRaw);
-        // Format: { "feature_name": { "contribution": 0.023, "value": 4.7 }, ... }
-        const features = Object.entries(parsed).map(([name, data]: [string, any]) => ({
-          feature: name,
-          display_name: name.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-          shap_value: data.contribution ?? data.shap_value ?? 0,
-          feature_value: data.value ?? data.raw_value ?? data.feature_value ?? 0,
-          impact: (data.contribution ?? data.shap_value ?? 0) > 0 ? "positive" : "negative",
-        }));
-        features.sort((a, b) => Math.abs(b.shap_value) - Math.abs(a.shap_value));
-        setPerEventShap(features);
-      } catch { /* not valid JSON, ignore */ }
-    }
+  const shapRaw = data?.triage?.shap_top_features;
+  const perEventShap = useMemo(() => {
+    if (!shapRaw) return [];
+    try {
+      const raw = JSON.parse(shapRaw) as Record<string, Record<string, number>>;
+      return Object.entries(raw).flatMap(([feature, detail]): Driver[] => {
+        const value = detail.value ?? detail.feature_value;
+        const delta = detail.contribution ?? detail.shap_value;
+        if (!Number.isFinite(value) || !Number.isFinite(delta)) return [];
+        return [{feature, display_name: feature.replace(/_/g, " "), feature_value: value, shap_value: delta,
+          original_score: detail.original_score, zero_score: detail.zero_score}];
+      }).sort((a,b) => Math.abs(b.shap_value)-Math.abs(a.shap_value));
+    } catch { return []; }
   }, [shapRaw]);
 
   if (!data) {
@@ -815,7 +797,7 @@ export default function InvestigationDetailPage() {
                     <span className="text-xs text-gray-500">adjusted</span>
                   </div>
                   <div className="text-xs text-gray-600">
-                    LGB: {fmtS(tri.lgbm_score,3)} &middot; Auto Encoder: {fmtS(tri.autoencoder_score,3)}
+                    LGB: {fmtS(tri.lgbm_score,3)}
                   </div>
                   <div className={`text-xs font-bold uppercase ${tri.action === "escalate" ? "text-red-600" : tri.action === "investigate" ? "text-orange-600" : "text-green-600"}`}>
                     Action: {tri.action}
@@ -950,14 +932,12 @@ export default function InvestigationDetailPage() {
                   <div className="flex flex-wrap gap-3 justify-center py-1">
                     <Ring score={tri.combined_score} label="Combined" size={56} />
                     <Ring score={tri.lgbm_score} label="LightGBM" size={56} />
-                    <Ring score={tri.autoencoder_score ?? 0} label="Auto Encoder" size={56} />
                     <Ring score={tri.adjusted_score} label="Adjusted" size={56} />
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide">Model Scores</h4>
                       <Bar value={tri.lgbm_score} label="LightGBM" color="bg-blue-500" />
-                      <Bar value={tri.autoencoder_score ?? 0} label="Auto Encoder" color="bg-teal-500" />
                       <Bar value={tri.combined_score} label="Combined (ensemble)" color="bg-cyan-500" />
                       <Bar value={tri.adjusted_score} label="Adjusted (final)" color="bg-amber-500" />
                     </div>
@@ -983,7 +963,7 @@ export default function InvestigationDetailPage() {
                   )}
                   {tri.shap_top_features && tri.shap_top_features !== "" && (
                     <div>
-                      <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">SHAP Top Features</h4>
+                      <h4 className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Feature perturbations</h4>
                       <pre className="rounded-md bg-gray-50 p-3 text-xs text-gray-700 font-mono whitespace-pre-wrap overflow-x-auto">
                         {typeof tri.shap_top_features === "string" ? tri.shap_top_features : JSON.stringify(tri.shap_top_features, null, 2)}
                       </pre>
@@ -1149,7 +1129,6 @@ export default function InvestigationDetailPage() {
                   <>
                     <Bar value={tri.combined_score} label="Combined Score" color="bg-amber-500" />
                     <Bar value={tri.lgbm_score} label="LightGBM" color="bg-blue-500" />
-                    <Bar value={tri.autoencoder_score ?? 0} label="Auto Encoder" color="bg-teal-500" />
                     <Bar value={tri.adjusted_score} label="Adjusted (final)" color="bg-cyan-500" />
                   </>
                 ) : (
@@ -1168,20 +1147,20 @@ export default function InvestigationDetailPage() {
             </Sec>
           </div>
 
-          {/* SHAP Feature Contributions — Per-Event (real) or Global (proxy) */}
+
           {perEventShap && perEventShap.length > 0 ? (
-            <Sec title="Per-Event SHAP Feature Contributions" icon={<Fingerprint className="h-3.5 w-3.5 text-green-600" />}
-              badge={<span className="rounded bg-green-100 px-2 py-0.5 text-[10px] text-green-700">Real Per-Event SHAP</span>}
+            <Sec title="Model input sensitivity" icon={<Fingerprint className="h-3.5 w-3.5 text-green-600" />}
+              badge={<span className="rounded bg-green-100 px-2 py-0.5 text-[10px] text-green-700">Single-feature replay</span>}
               accent="border-green-200">
               <div className="mt-3 space-y-2.5">
                 <p className="text-xs text-gray-500">
-                  Perturbation-based SHAP computed for this specific event.
-                  Each bar shows how much this feature pushed the anomaly score up (anomalous) or down (normal).
+                  Each bar compares the original model score with one feature set to zero.
                 </p>
                 {(() => {
                   const maxC = Math.max(...perEventShap.map((f) => Math.abs(f.shap_value)), 0.0001);
                   return (
                     <div className="space-y-2">
+                      {tri && <FeatureReplay key={tri.event_id} eventId={tri.event_id} features={perEventShap}/>}
                       {perEventShap.map((f) => {
                         const pct = (Math.abs(f.shap_value) / maxC) * 100;
                         return (
@@ -1214,59 +1193,11 @@ export default function InvestigationDetailPage() {
                 })()}
               </div>
             </Sec>
-          ) : xaiFeatures.length > 0 ? (
-            <Sec title="SHAP Feature Contributions" icon={<Fingerprint className="h-3.5 w-3.5 text-amber-600" />}
-              badge={<span className="rounded bg-amber-100 px-2 py-0.5 text-[10px] text-amber-700">Global × Event Score</span>}
-              accent="border-amber-200">
-              <div className="mt-3 space-y-2.5">
-                <p className="text-xs text-gray-500">
-                  Global SHAP feature importance weighted by this event&apos;s combined score ({tri ? (tri.combined_score * 100).toFixed(0) : (inv.trigger_score * 100).toFixed(0)}%).
-                  Higher contribution = stronger push towards anomalous classification.
-                </p>
-                {(() => {
-                  const eventScore = tri?.combined_score ?? inv.trigger_score ?? 0;
-                  const features = xaiFeatures.map((f) => ({
-                    name: f.display_name ?? f.feature,
-                    importance: f.importance,
-                    contribution: f.importance * eventScore,
-                  }));
-                  const maxC = Math.max(...features.map((f) => Math.abs(f.contribution)), 0.001);
-                  return (
-                    <div className="space-y-2">
-                      {features.map((f) => {
-                        const pct = (Math.abs(f.contribution) / maxC) * 100;
-                        return (
-                          <div key={f.name} className="flex items-center gap-3">
-                            <span className="w-44 truncate font-mono text-xs text-gray-500 font-semibold">{f.name}</span>
-                            <div className="flex-1 h-3 rounded-full bg-gray-200 dark:bg-gray-700/50 overflow-hidden">
-                              <div
-                                className="h-full rounded-full transition-all duration-500"
-                                style={{
-                                  width: `${Math.min(pct, 100)}%`,
-                                  background: f.contribution >= 0 ? "rgba(239,68,68,0.6)" : "rgba(6,182,212,0.6)",
-                                }}
-                              />
-                            </div>
-                            <span className={`text-xs font-bold w-16 text-right ${f.contribution >= 0 ? "text-red-500" : "text-cyan-500"}`}>
-                              {f.contribution >= 0 ? "+" : ""}{f.contribution.toFixed(4)}
-                            </span>
-                          </div>
-                        );
-                      })}
-                      <div className="flex gap-6 text-[10px] text-gray-500 pt-2 border-t border-gray-200 mt-2">
-                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-red-500/60" /> Pushes towards anomalous</span>
-                        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full bg-cyan-500/60" /> Pushes towards normal</span>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-            </Sec>
-          ) : null}
+          ) : <p className="text-sm text-gray-500">No feature measurements for this event.</p>}
 
           {/* Raw SHAP data from triage pipeline (collapsible) */}
           {tri?.shap_top_features && tri.shap_top_features !== "" && (
-            <Sec title="Raw SHAP Top Features (from Triage)" icon={<Hash className="h-3.5 w-3.5 text-gray-500" />}
+            <Sec title="Raw Feature perturbations (from Triage)" icon={<Hash className="h-3.5 w-3.5 text-gray-500" />}
               open={false} accent="border-gray-200">
               <pre className="mt-2 rounded-md bg-gray-50 p-3 text-xs text-gray-700 font-mono whitespace-pre-wrap overflow-x-auto max-h-[200px] overflow-y-auto">
                 {typeof tri.shap_top_features === "string" ? tri.shap_top_features : JSON.stringify(tri.shap_top_features, null, 2)}
@@ -1282,7 +1213,7 @@ export default function InvestigationDetailPage() {
                 <span className="text-sm font-bold text-gray-900">Triage XAI</span>
               </div>
               <div className="space-y-1.5 text-xs text-gray-600">
-                <div className="flex justify-between"><span className="text-gray-500">Explainer</span><span className="font-semibold">Perturbation SHAP</span></div>
+                <div className="flex justify-between"><span className="text-gray-500">Explainer</span><span className="font-semibold">Zero-input perturbation</span></div>
                 <div className="flex justify-between"><span className="text-gray-500">Features</span><span className="font-semibold">60 (7 layers)</span></div>
                 <div className="flex justify-between"><span className="text-gray-500">Model</span><span className="font-semibold">{tri?.model_version ?? "LightGBM"}</span></div>
               </div>

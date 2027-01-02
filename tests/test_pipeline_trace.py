@@ -46,6 +46,12 @@ class PipelineTraceTests(unittest.TestCase):
                 records = {call.kwargs["topic"]: call.kwargs
                            for call in agent._producer.produce.call_args_list}
                 self.assertEqual(set(records), {"triage-scores", "anomaly-alerts", "hunter-tasks"})
+                scored = json.loads(records["triage-scores"]["value"])
+                drivers = json.loads(scored["shap_top_features"])
+                self.assertEqual(len(drivers), 5)
+                for driver in drivers.values():
+                    self.assertAlmostEqual(driver["original_score"] - driver["zero_score"],
+                                           driver["contribution"], places=5)
                 payload = json.loads(records["hunter-tasks"]["value"])
                 for record in records.values():
                     self.assertEqual(dict(record["headers"])["traceparent"].decode(), payload["traceparent"])

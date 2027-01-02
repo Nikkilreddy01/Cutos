@@ -66,25 +66,27 @@ class FeatureAttributor:
             base_score = float(scores[0])
 
             # Feature contributions
-            contributions: List[Tuple[str, float, float]] = []
+            contributions: List[Tuple[str, float, float, float]] = []
             for i in range(n_feat):
                 delta = base_score - float(scores[i + 1])
                 contributions.append((
                     FEATURE_NAMES[i],
                     round(delta, 6),
                     round(float(X_single[0, i]), 4),
+                    round(float(scores[i + 1]), 6),
                 ))
 
             contributions.sort(key=lambda x: abs(x[1]), reverse=True)
             top_5 = contributions[:5]
 
             shap_json = json.dumps(
-                {name: {"contribution": delta, "value": val} for name, delta, val in top_5},
+                {name: {"contribution": delta, "value": val, "original_score": round(base_score, 6),
+                        "zero_score": changed} for name, delta, val, changed in top_5},
                 default=str,
             )
 
             parts = []
-            for name, delta, val in top_5:
+            for name, delta, val, _ in top_5:
                 direction = "+" if delta > 0 else ""
                 parts.append(f"{name}={val} ({direction}{delta:.4f})")
             summary = f"Score {base_score:.4f} driven by: {', '.join(parts)}"

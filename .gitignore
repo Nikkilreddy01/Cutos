@@ -73,3 +73,6 @@ vector/*.backup*
 vector/*.optimized*
 
 __teammate_repo/
+
+# Disposable containment leases (SQLite)
+containment.sqlite3*

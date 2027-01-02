@@ -63,6 +63,28 @@ async function verify() {
     const investigation = await page.goto(base + "/investigations");
     assert.equal(investigation.status(), 200);
     assert.equal(new URL(page.url()).pathname, "/investigations");
+    const timestamp = new Date().toISOString();
+    for (const cited of [true, false]) {
+      const id = randomUUID();
+      await page.route("**/api/investigations/" + id, route => route.fulfill({ json: {
+        investigation: { investigation_id: id, alert_id: randomUUID(), severity: "high", status: "completed",
+          finding_type: "Fixture", hostname: "test", started_at: timestamp, recommended_action: "Review owner",
+          confidence: 0.6, trigger_score: 0.5, mitre_tactics: [], mitre_techniques: [], correlated_events: [] },
+        verification: null, evidence: {}, attack_graph: null, triage: null, security_event: null,
+        timeline: [{ source: "triage", timestamp, label: "Flagged fixture" }],
+        raw_log: cited ? { event_id: id, timestamp, anchor_batch_hash: "a".repeat(64),
+          message: "sample\n# injected heading" } : null,
+      } }));
+      await page.goto(base + "/investigations/" + id);
+      const [download] = await Promise.all([page.waitForEvent("download"),
+        page.getByRole("button", { name: "Download Markdown" }).click()]);
+      assert.ok(download.suggestedFilename().endsWith(".md"));
+      const content = require("node:fs").readFileSync(await download.path(), "utf8");
+      assert.ok(content.includes("Flagged fixture") && content.includes("Review owner"));
+      assert.ok(content.includes(cited ? "raw_logs / " + id : "Unverified — no source rows"));
+      assert.ok(content.includes(cited ? "a".repeat(64) : "Unverified — hash unavailable"));
+      assert.ok(!content.includes("\n# injected heading"));
+    }
     for (const [ip, approved, expected] of [["192.0.2.12", false, "blocked_awaiting_approval"],
         ["10.0.0.1", true, "blocked_awaiting_approval"], ["192.0.2.12", true, "executed"]]) {
       const result = await page.request.post(base + "/api/soar/playbooks", { data: {

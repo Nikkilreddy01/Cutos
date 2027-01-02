@@ -169,16 +169,16 @@ export async function GET(request: Request) {
       computedRoot = sha256Hex(prevRoot + computedRoot);
     }
 
-    const verified = computedRoot === storedRoot;
     const countMismatch = leafHashes.length !== Number(anchor.event_count);
 
+    const verified = !countMismatch && computedRoot === storedRoot;
     let status: string;
     if (verified) {
       status = "PASS";
     } else if (countMismatch) {
-      status = `FAIL — EVENT COUNT CHANGED (${anchor.event_count} anchored, ${leafHashes.length} current). Data was added to this time window after anchoring.`;
+      status = `FAIL — EVENT COUNT CHANGED (${anchor.event_count} anchored, ${leafHashes.length} current). Integrity unverified.`;
     } else {
-      status = "FAIL — TAMPERING DETECTED";
+      status = "FAIL — ROOT MISMATCH";
     }
 
     return NextResponse.json({

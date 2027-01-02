@@ -318,20 +318,6 @@ function MerkleProof({ batchIds, rawLog, secEvent }: {
     setLoading(true); setError(null); setResults([]); setVerified(null);
     try {
       const ids = batchIds && batchIds.length > 0 ? [...batchIds] : [];
-      if (ids.length === 0) {
-        // Fallback: find batches for verifiable tables only (raw_logs, security_events)
-        const chainRes = await fetch("/api/evidence/chain");
-        if (chainRes.ok) {
-          const chain = await chainRes.json();
-          const verifiable = (chain.batches || []).filter(
-            (b: { tableName?: string }) =>
-              ["raw_logs", "security_events", "process_events", "network_events"].includes(b.tableName || ""),
-          );
-          if (verifiable.length > 0) {
-            ids.push(verifiable[0].id);
-          }
-        }
-      }
       if (ids.length === 0) { setError("No Merkle batches found for this investigation"); setLoading(false); return; }
       const all: MerkleResult[] = [];
       for (const bid of ids) {
@@ -357,26 +343,24 @@ function MerkleProof({ batchIds, rawLog, secEvent }: {
         </button>
         {verified === true && (
           <span className="flex items-center gap-1.5 rounded-lg bg-green-50 dark:bg-green-950/30 border border-green-200 dark:border-green-800/50 px-3 py-1.5 text-sm font-bold text-green-700 dark:text-green-400">
-            <CheckCircle2 className="h-4 w-4" /> INTEGRITY VERIFIED - No Tampering Detected
+            <CheckCircle2 className="h-4 w-4" /> BATCH ROOTS MATCH
           </span>
         )}
         {verified === false && (
           <span className="flex items-center gap-1.5 rounded-lg bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800/50 px-3 py-1.5 text-sm font-bold text-red-700 dark:text-red-400">
-            <XCircle className="h-4 w-4" /> TAMPERING DETECTED
+            <XCircle className="h-4 w-4" /> BATCH VERIFICATION FAILED
           </span>
         )}
         {verified === null && results.length > 0 && (
           <span className="flex items-center gap-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800/50 px-3 py-1.5 text-sm font-bold text-blue-700 dark:text-blue-400">
-            <CheckCircle2 className="h-4 w-4" /> LOG INTEGRITY INTACT - New data ingested after anchoring
+            <ShieldQuestion className="h-4 w-4" /> EVENT COUNT CHANGED
           </span>
         )}
       </div>
 
       {verified === null && results.length > 0 && (
         <div className="rounded-lg bg-blue-50 dark:bg-blue-950/20 border border-blue-200 dark:border-blue-800/40 px-4 py-3 text-sm text-blue-800 dark:text-blue-300">
-          <strong>Not tampered.</strong> The Merkle tree was anchored when fewer events existed in this time window.
-          Your pipeline continued ingesting new data afterward, increasing the event count. The original log data is still intact
-          — the root hash simply cannot match because the tree now covers more events than when it was first anchored.
+          Integrity remains unverified. Compare the original snapshot with current rows before drawing conclusions.
         </div>
       )}
 
@@ -387,15 +371,15 @@ function MerkleProof({ batchIds, rawLog, secEvent }: {
           {results.map((r, i) => (
             <div key={i} className={`rounded-lg border p-4 ${r.verified ? "border-green-200 dark:border-green-800/50 bg-green-50/50 dark:bg-green-950/20" : r.countMismatch ? "border-blue-200 dark:border-blue-800/50 bg-blue-50/50 dark:bg-blue-950/20" : "border-red-200 dark:border-red-800/50 bg-red-50/50 dark:bg-red-950/20"}`}>
               <div className="flex items-center gap-2 mb-3">
-                {r.verified ? <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" /> : r.countMismatch ? <CheckCircle2 className="h-5 w-5 text-blue-600 dark:text-blue-400" /> : <XCircle className="h-5 w-5 text-red-600 dark:text-red-400" />}
-                <span className={`text-sm font-bold ${r.verified ? "text-green-700 dark:text-green-400" : r.countMismatch ? "text-blue-700 dark:text-blue-400" : "text-red-700 dark:text-red-400"}`}>{r.countMismatch ? `${r.storedCount} events anchored → ${r.actualCount} current (new data ingested)` : r.status}</span>
+                {r.verified ? <CheckCircle2 className="h-5 w-5 text-green-600 dark:text-green-400" /> : r.countMismatch ? <ShieldQuestion className="h-5 w-5 text-blue-600 dark:text-blue-400" /> : <XCircle className="h-5 w-5 text-red-600 dark:text-red-400" />}
+                <span className={`text-sm font-bold ${r.verified ? "text-green-700 dark:text-green-400" : r.countMismatch ? "text-blue-700 dark:text-blue-400" : "text-red-700 dark:text-red-400"}`}>{r.countMismatch ? `${r.storedCount} events anchored → ${r.actualCount} current (unverified)` : r.status}</span>
                 <span className="text-xs text-gray-500 font-mono ml-auto">{r.batchId}</span>
               </div>
               <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 <div><div className="text-[11px] text-gray-500 uppercase tracking-wider">Table</div><div className="text-sm font-mono text-gray-800 dark:text-gray-200">{r.table}</div></div>
                 <div><div className="text-[11px] text-gray-500 uppercase tracking-wider">Events</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.storedCount} stored / {r.actualCount} actual</div></div>
                 <div><div className="text-[11px] text-gray-500 uppercase tracking-wider">Tree Depth</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.depth}</div></div>
-                <div><div className="text-[11px] text-gray-500 uppercase tracking-wider">Root Match</div><div className="text-sm text-gray-800 dark:text-gray-200">{r.storedRoot === r.computedRoot ? "Match" : "MISMATCH"}</div></div>
+                <div><div className="text-[11px] text-gray-500 uppercase tracking-wider">Root Match</div><div className="text-sm text-gray-800 dark:text-gray-200">{!r.storedRoot ? "Unavailable" : r.storedRoot === r.computedRoot ? "Match" : "MISMATCH"}</div></div>
               </div>
               <details className="mt-3">
                 <summary className="cursor-pointer text-xs text-gray-500 hover:text-gray-700 dark:hover:text-gray-300">Show roots</summary>
@@ -489,7 +473,7 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
     const hr = "=".repeat(80);
     const sr = "-".repeat(80);
     lines.push(hr);
-    lines.push("  Chrontinal SIEM - INVESTIGATION REPORT");
+    lines.push("  Cutos investigation report");
     lines.push(`  Generated: ${new Date().toISOString()}`);
     lines.push(hr);
     lines.push("");
@@ -571,7 +555,7 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
     }
 
     lines.push(""); lines.push(sr); lines.push("  EVIDENCE CHAIN / MERKLE PROOF"); lines.push(sr);
-    lines.push("Log integrity is verified using SHA-256 Merkle trees anchored to immutable storage.");
+    lines.push("Batch hashes are references. This export does not independently verify inclusion or storage retention.");
     lines.push(`Raw Log Anchor TX    : ${raw?.anchor_tx_id || "N/A"}`);
     lines.push(`Raw Log Batch Hash   : ${raw?.anchor_batch_hash || "N/A"}`);
     lines.push(`Security Event Anchor: ${sec?.anchor_tx_id || "N/A"}`);
@@ -589,11 +573,26 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
 
     lines.push(""); lines.push(hr); lines.push("  END OF REPORT"); lines.push(hr);
 
-    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    // Indent all event-derived text as Markdown code, including embedded newlines.
+    const block = (text: string) => text.replace(/\r\n?/g, "\n").split("\n").map(line => "    " + line).join("\n");
+    const citations = [
+      raw?.event_id && "raw_logs / " + raw.event_id,
+      sec?.event_id && "security_events / " + sec.event_id,
+    ].filter(Boolean);
+    const story = [
+      "# Cutos incident storyboard", "",
+      "## Finding", "", block([inv.finding_type, inv.severity, inv.hostname, inv.summary].join("\n")), "",
+      "## Evidence rows", "", block(citations.join("\n") || "Unverified — no source rows returned."), "",
+      "## Recorded batch hash", "", block(raw?.anchor_batch_hash || "Unverified — hash unavailable."), "",
+      "## Timeline", "", block(timeline?.map(e => [e.timestamp, e.source, e.label].join(" | ")).join("\n") || "Unavailable"), "",
+      "## Recommended containment", "", block(inv.recommended_action || "Review the source rows and asset owner before containment."), "",
+      "## Investigation record", "", block(lines.join("\n")), "",
+    ];
+    const blob = new Blob([story.join("\n")], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `Chrontinal_Report_${inv.investigation_id.slice(0, 8)}_${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `Cutos_Report_${inv.investigation_id.slice(0, 8)}_${new Date().toISOString().slice(0, 10)}.md`;
     a.click();
     URL.revokeObjectURL(url);
     setGenerating(false);
@@ -603,7 +602,7 @@ function ReportGenerator({ data }: { data: InvestigationDetail }) {
     <button onClick={generate} disabled={generating}
       className="flex items-center gap-2 rounded-lg bg-gray-800 dark:bg-gray-200 hover:bg-gray-700 dark:hover:bg-gray-300 px-4 py-2 text-sm font-semibold text-white dark:text-gray-900 transition-colors shadow-sm disabled:opacity-50">
       {generating ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
-      Download Report
+      Download Markdown
     </button>
   );
 }

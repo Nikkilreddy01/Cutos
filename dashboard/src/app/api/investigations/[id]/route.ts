@@ -249,22 +249,8 @@ export async function GET(
     const verifierEvidence = ver ? parseJson(ver.evidence_json) : null;
     const iocCorrelations = ver ? parseJson(ver.ioc_correlations) : null;
 
-    // Find relevant Merkle batches for this event's time window
-    // Only look for verifiable tables (raw_logs, security_events)
-    let merkleBatchIds: string[] = ver?.merkle_batch_ids as string[] || [];
-    if (!merkleBatchIds || merkleBatchIds.length === 0) {
-      const eventTimestamp = sec ? String(sec.timestamp) : String(inv.started_at);
-      const merkleBatches = await queryClickHouse<{ batch_id: string }>(
-        `SELECT batch_id FROM evidence_anchors
-         WHERE table_name IN ('raw_logs', 'security_events')
-           AND time_from <= {ts:String} AND time_to >= {ts2:String}
-         ORDER BY created_at DESC LIMIT 5`,
-        { ts: eventTimestamp, ts2: eventTimestamp },
-      );
-      if (merkleBatches.data.length > 0) {
-        merkleBatchIds = merkleBatches.data.map(b => b.batch_id);
-      }
-    }
+    // Time overlap alone does not establish membership in an anchored batch.
+    const merkleBatchIds = Array.isArray(ver?.merkle_batch_ids) ? ver.merkle_batch_ids : [];
 
     return NextResponse.json({
       investigation: {

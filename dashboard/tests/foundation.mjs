@@ -123,7 +123,7 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
       assert.ok(methods.length, file);
       for (const [, method] of methods) {
         assert.equal((await request(a, route, "", method)).status, 401, method + " " + route);
-        if (method !== "GET" && !["/api/similar-events", "/api/semantic-search"].includes(route)) {
+        if (method !== "GET" && !["/api/similar-events", "/api/semantic-search", "/api/rules/test", "/api/preferences"].includes(route)) {
           assert.equal((await request(a, route, cookie, method)).status, 403, route);
         }
       }

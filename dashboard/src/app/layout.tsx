@@ -6,6 +6,7 @@ import { Sidebar } from "@/components/sidebar";
 import { TopBar } from "@/components/top-bar";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { ChatWidget } from "@/components/chat-widget";
+import { CommandPalette } from "@/components/command-palette";
 import { isAuthenticated } from "@/lib/auth";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
@@ -41,6 +42,7 @@ export default async function RootLayout({
                 </ErrorBoundary>
               </main>
             </div>
+            <CommandPalette />
             <ChatWidget />
             <DynamicToaster />
           </ThemeProvider>

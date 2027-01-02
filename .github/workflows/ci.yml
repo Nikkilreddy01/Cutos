@@ -94,11 +94,25 @@ jobs:
           node-version: "24"
       - name: Exercise synthetic incident and offline export
         run: |
+          # Only the disposable CI runner needs a dashboard connection to the database.
+          echo 'services: {clickhouse: {ports: ["127.0.0.1:18126:8123"]}}' > "$RUNNER_TEMP/browser.yml"
+          export COMPOSE_FILE="$COMPOSE_FILE:$RUNNER_TEMP/browser.yml"
           docker compose up -d --build
           npm install --prefix "$RUNNER_TEMP" playwright-core@1.51.1
           curl --retry 60 --retry-delay 2 --retry-connrefused -fsS http://127.0.0.1:8790/ -o /dev/null
           NODE_PATH="$RUNNER_TEMP/node_modules" CHROMIUM="$(command -v google-chrome)" OUTPUT_DIR="$RUNNER_TEMP" node demo/playground/browser.cjs
           docker compose run --rm --no-deps viewer python replay.py --count 10000
+      - name: Open the exported investigation in the production dashboard
+        run: |
+          export TEST_INVESTIGATION="$(node -p 'require(process.env.RUNNER_TEMP + "/incident.json")[0].investigation_id')"
+          (cd dashboard && npm ci && npm run build && cp -R .next/static .next/standalone/.next/)
+          export CH_USER=playground
+          CH_PASSWORD="$(docker compose exec -T viewer cat /run/demo/password)"
+          test -n "$CH_PASSWORD"
+          echo "::add-mask::$CH_PASSWORD"
+          export CH_PASSWORD
+          cd dashboard
+          NODE_PATH="$RUNNER_TEMP/node_modules" CHROMIUM="$(command -v google-chrome)" node tests/investigation-browser.cjs
       - if: failure()
         run: docker compose logs --tail 30 viewer triage hunter verifier consumer
       - if: always()

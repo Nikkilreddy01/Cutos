@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import sys
 import unittest
+import uuid
 from unittest.mock import AsyncMock, Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,11 +72,15 @@ class PipelineTraceTests(unittest.TestCase):
                             "fixture", "", "", 0.9, "high", "SIGMA_MATCH", "", "{}", [], [], [], "", 0.9)
                         publisher = writer.OutputWriter(producer, None)
                     else:
-                        verdict = writer.VerifierVerdict(alert_id=payload["alert_id"])
+                        verdict = writer.VerifierVerdict(alert_id=payload["alert_id"], investigation_id=investigation)
                         publisher = writer.OutputWriter(producer)
                     asyncio.run(publisher.publish_verdict(stage + "-results", verdict, payload))
                     record = producer.send_and_wait.await_args.kwargs
                     payload = json.loads(record["value"])
+                    if stage == "hunter":
+                        investigation = payload["investigation_id"]
+                        self.assertEqual(uuid.UUID(investigation).version, 4)
+                    self.assertEqual(payload["investigation_id"], investigation)
                     self.assertTrue(writer.message_signer.extract_and_verify(record["value"], record["headers"]))
                     self.assertEqual(dict(record["headers"])["traceparent"].decode(), payload["traceparent"])
                     self.assertEqual(payload["traceparent"][3:35], parent[3:35])

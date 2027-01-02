@@ -7,6 +7,7 @@ use as dict keys and in sets.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from uuid import uuid4
 from typing import Any, Dict, List, Optional
 
 
@@ -260,6 +261,8 @@ class HunterVerdict:
     mitre_techniques: List[str]
     recommended_action: str
     confidence: float          # 0.0–1.0
+
+    investigation_id: str = field(default_factory=lambda: str(uuid4()), kw_only=True)
 
     # Internal (not forwarded to consumer, used for training data)
     hunter_score: float = 0.0

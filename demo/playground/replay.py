@@ -47,15 +47,23 @@ def measure(client, run):
     return next(client.query("""
         WITH ingress AS (SELECT trace_id FROM raw_logs WHERE source={run:String}),
              scored AS (SELECT trace_id, action FROM triage_scores WHERE trace_id IN ingress),
-             escalated AS (SELECT trace_id FROM scored WHERE action='escalate')
+             escalated AS (SELECT trace_id FROM scored WHERE action='escalate'),
+             cases AS (SELECT trace_id, alert_id, investigation_id FROM hunter_investigations
+                       WHERE trace_id IN escalated),
+             reviews AS (SELECT trace_id, alert_id, investigation_id, evidence_json FROM verifier_results
+                         WHERE trace_id IN escalated)
         SELECT
             (SELECT count() FROM ingress) AS stored,
             (SELECT uniqExact(trace_id) FROM ingress) AS unique_traces,
             (SELECT uniqExact(trace_id) FROM scored) AS scored_count,
             (SELECT uniqExact(trace_id) FROM escalated) AS escalated_count,
-            (SELECT uniqExact(trace_id) FROM hunter_investigations WHERE trace_id IN escalated) AS investigated,
-            (SELECT uniqExact(trace_id) FROM verifier_results WHERE trace_id IN escalated
-                AND JSONExtractRaw(evidence_json,'case_review','citations') NOT IN ('','[]')) AS cited,
+            (SELECT count() FROM cases) AS investigated,
+            (SELECT count() FROM reviews) AS reviewed,
+            (SELECT uniqExact(trace_id) FROM reviews
+                WHERE (trace_id, alert_id, investigation_id) IN cases
+                AND JSONExtractString(evidence_json,'case_review','citations',1,'table')='raw_logs'
+                AND JSONExtractString(evidence_json,'case_review','citations',1,'trace_id')=trace_id
+                AND JSONExtractString(evidence_json,'case_review','citations',1,'event_id')=toString(alert_id)) AS cited,
             uniqExact(trace_id) AS completed,
             quantilesExact(0.5,0.95,0.99)(latency_ms) AS latency_ms
         FROM ingest_to_verdict WHERE trace_id IN escalated
@@ -70,7 +78,7 @@ def check(count, timeout):
         stats = measure(client, run)
         elapsed = time.monotonic() - start
         if (stats["stored"] == stats["unique_traces"] == stats["scored_count"] == count + len(SCENARIO)
-                and stats["investigated"] == stats["completed"] == stats["cited"]
+                and stats["investigated"] == stats["reviewed"] == stats["completed"] == stats["cited"]
                 == stats["escalated_count"] == len(SCENARIO)):
             print(json.dumps(dict(stats, elapsed_seconds=round(elapsed, 2))))
             return run

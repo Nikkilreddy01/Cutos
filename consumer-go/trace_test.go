@@ -49,3 +49,18 @@ func BenchmarkTraceID(b *testing.B) {
 		_ = traceID(v)
 	}
 }
+
+func TestInvestigationLink(t *testing.T) {
+	const id = "83d5836f-4aae-47d1-8316-4ad3f70db0ef"
+	v := fastjson.MustParse(`{"investigation_id":"` + id + `"}`)
+	for _, table := range []string{"hunter_investigations", "verifier_results"} {
+		meta := tableMeta[table]
+		if meta.Columns[0] != "investigation_id" || meta.Builder(v)[0] != id {
+			t.Fatalf("%s lost the signed investigation ID", table)
+		}
+	}
+	legacy := fastjson.MustParse(`{}`)
+	if buildHunterInvestigationRow(legacy)[0] == buildHunterInvestigationRow(legacy)[0] {
+		t.Fatal("legacy investigations need distinct generated IDs")
+	}
+}

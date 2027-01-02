@@ -99,6 +99,7 @@ def _verdict_to_dict(verdict: HunterVerdict) -> Dict[str, Any]:
     Only includes fields that buildHunterInvestigationRow() uses.
     """
     return {
+        "investigation_id": verdict.investigation_id,
         "alert_id": str(verdict.alert_id),
         "started_at": verdict.started_at,
         "completed_at": verdict.completed_at,

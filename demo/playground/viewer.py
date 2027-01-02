@@ -17,11 +17,12 @@ QUERY = """
 SELECT r.trace_id AS trace, toString(r.event_id) AS event_id, toString(r.timestamp) AS time,
        r.message AS message, t.adjusted_score AS score, t.model_version AS model,
        t.shap_top_features AS features, h.finding_type AS hypothesis,
+       toString(h.investigation_id) AS investigation_id,
        v.verdict AS verdict, v.confidence AS confidence, v.evidence_json AS evidence
 FROM (SELECT * FROM raw_logs WHERE source={run:String} AND message IN {messages:Array(String)}) AS r
 ANY LEFT JOIN triage_scores AS t USING trace_id
 ANY LEFT JOIN hunter_investigations AS h USING trace_id
-ANY LEFT JOIN verifier_results AS v USING trace_id
+ANY LEFT JOIN verifier_results AS v ON v.trace_id=r.trace_id AND v.investigation_id=h.investigation_id
 ORDER BY r.timestamp, r.event_id LIMIT 4
 """
 
@@ -51,7 +52,7 @@ def run():
                 for field in ("features", "evidence"):
                     record[field] = json.loads(record[field] or "{}")
                 record["dry_run"] = plan
-            complete = len(records) == stats["cited"] == stats["completed"] == 4 and all(
+            complete = len(records) == stats["investigated"] == stats["reviewed"] == stats["cited"] == stats["completed"] == 4 and all(
                 row["verdict"] and row["hypothesis"] and row["model"] for row in records)
             state = dict(status="Replay complete" if complete else "Processing", run=identity,
                          records=records, stats=stats, digest=bundle_root(records) if complete else "")

@@ -24,8 +24,13 @@ class ReviewTests(unittest.IsolatedAsyncioTestCase):
             ch.query.side_effect = [empty, rows, SimpleNamespace(result_rows=[("host", "fixture")]), rows]
             self.assertFalse(needs_review(await review(*args)))
             self.assertTrue(needs_review(await review(*args)))
-            ch.query.side_effect = [empty, empty, empty]
-            self.assertIn("trigger_row", (await review(*args))["missing"])
+            with patch("verification.case_review.asyncio.sleep") as sleep:
+                ch.query.side_effect = [empty, empty, empty, empty, rows]
+                self.assertFalse(needs_review(await review(*args)))
+                self.assertEqual(sleep.await_count, 4)
+                self.assertLessEqual(sum(c.args[0] for c in sleep.await_args_list), 3)
+                ch.query.side_effect = [empty] * 5
+                self.assertIn("trigger_row", (await review(*args))["missing"])
             payload.pop("traceparent")
             self.assertTrue(needs_review(await review(*args)))
             ch.reset_mock()

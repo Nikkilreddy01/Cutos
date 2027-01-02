@@ -108,7 +108,7 @@ var triageScoresCols = []string{
 }
 
 var hunterInvestigationsCols = []string{
-	"alert_id", "started_at", "completed_at", "status",
+	"investigation_id", "alert_id", "started_at", "completed_at", "status",
 	"hostname", "source_ip", "user_id", "trigger_score",
 	"severity", "finding_type", "summary", "evidence_json",
 	"correlated_events", "mitre_tactics", "mitre_techniques",
@@ -277,7 +277,13 @@ func buildTriageScoreRow(v *fastjson.Value) []any {
 }
 
 func buildHunterInvestigationRow(v *fastjson.Value) []any {
+	investigationID, err := uuid.Parse(safeUUID(v, "investigation_id"))
+	if err != nil || investigationID == uuid.Nil {
+		// Legacy Hunter messages used a database-generated UUID.
+		investigationID = uuid.New()
+	}
 	return []any{
+		investigationID.String(),                // investigation_id
 		safeUUID(v, "alert_id"),                // alert_id
 		parseTimestamp(v, "started_at"),         // started_at
 		parseNullableTimestamp(v, "completed_at"), // completed_at (Nullable)

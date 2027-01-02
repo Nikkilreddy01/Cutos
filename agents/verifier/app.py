@@ -346,7 +346,11 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     """Full verification pipeline for one HunterResult message."""
 
     alert_id = str(payload.get("alert_id") or str(uuid.uuid4()))
-    investigation_id = str(uuid.uuid4())
+    # Older Hunter messages omitted this field and used an alert_id lookup.
+    try:
+        investigation_id = str(uuid.UUID(str(payload.get("investigation_id", ""))))
+    except ValueError:
+        investigation_id = str(uuid.uuid4())
     finding_type = str(payload.get("finding_type", ""))
     started_at = datetime.now(tz=timezone.utc).isoformat()
 

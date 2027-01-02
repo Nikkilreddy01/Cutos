@@ -50,8 +50,8 @@ async def review(ch, payload, fp, evidence, ioc):
         case["missing"].append("allowlist_lookup")
         log.warning("Could not check active exceptions")
     try:
-        # Go inserts independently. Allow one bounded retry for an in-flight batch.
-        for delay in (0, 0.4):
+        # Go inserts independently. Back off on empty results while a batch is in flight.
+        for delay in (0, 0.4, 0.9, 1.7):
             await asyncio.sleep(delay)
             result = await asyncio.to_thread(ch.query, CITATIONS, parameters=params, settings=settings)
             if result.result_rows:

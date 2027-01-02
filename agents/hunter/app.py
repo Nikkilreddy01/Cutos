@@ -13,7 +13,7 @@ Investigation flow per message:
     1. Secondary score gate (adjusted_score > HUNTER_SCORE_GATE)
     2. Parallel L1 threads: Sigma, SPC, Graph, Temporal, Similarity
     3. Parallel L2 threads: MITRE, Campaign
-    4. Sigma fast-path check → if high severity hit, bypass ML
+    4. Check for high-severity Sigma hits
     5. Scorer (heuristic → CatBoost auto-switch)
     6. FusionEngine → finding_type + hunter_score + feature_vector
     7. NarrativeBuilder → summary + severity + recommended_action
@@ -31,7 +31,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Any, AsyncGenerator, Dict, Optional
+from typing import Any, AsyncGenerator, Dict
 
 import httpx
 
@@ -104,7 +104,8 @@ _stats: Dict[str, Any] = {
     "messages_processed": 0,
     "messages_skipped_gate": 0,
     "messages_skipped_dedup": 0,
-    "fast_path_count": 0,
+    "fast_path_count": 0,  # Legacy metric. Only complete investigations are published.
+    "high_severity_sigma_count": 0,
     "errors": 0,
     "started_at": None,
 }
@@ -435,26 +436,11 @@ async def _process_message(payload: Dict[str, Any]) -> None:
             sigma_hits, sigma_hit_count, sigma_max_severity = [], 0, 0
 
         # -------------------------------------------------------------------
-        # Sigma fast-path: high-severity hit → fire immediately in background,
-        # continue with L2 + ML for feature vector completeness
-        # -------------------------------------------------------------------
-        is_fast_path = sigma.should_fast_path(sigma_hits)
-        fast_path_task: Optional[asyncio.Task] = None
+        # Triage already publishes the immediate anomaly alert. A second, preliminary
+        # completion here can win Verifier deduplication and discard the full evidence.
+        if sigma_max_severity >= 3:
+            _stats["high_severity_sigma_count"] += 1
 
-        if is_fast_path:
-            _stats["fast_path_count"] += 1
-            log.info("Fast-path triggered for alert_id=%s", alert_id)
-            fast_path_task = asyncio.create_task(
-                _publish_fast_path_verdict(
-                    payload=payload,
-                    alert_id=alert_id,
-                    started_at=started_at,
-                    sigma_hits=sigma_hits,
-                    writer=writer,
-                )
-            )
-
-        # -------------------------------------------------------------------
         # L2 threads – run concurrently (always, for feature vector)
         # -------------------------------------------------------------------
         mitre_result, campaign_result = await asyncio.gather(
@@ -592,68 +578,3 @@ async def _process_message(payload: Dict[str, Any]) -> None:
     # H1: Run blocking CH INSERT in executor instead of blocking the event loop
     loop = asyncio.get_running_loop()
     await loop.run_in_executor(None, writer.write_training_data, verdict)
-
-    # Ensure fast-path task completed cleanly
-    if fast_path_task is not None:
-        try:
-            await fast_path_task
-        except Exception as exc:  # noqa: BLE001
-            log.warning("Fast-path task error: %s", exc)
-
-
-async def _publish_fast_path_verdict(
-    payload: Dict[str, Any],
-    alert_id: str,
-    started_at: str,
-    sigma_hits: list,
-    writer: OutputWriter,
-) -> None:
-    """
-    Publish a lightweight fast-path verdict immediately for high-severity
-    Sigma hits, without waiting for ML scoring.
-    """
-    completed_at = datetime.now(tz=timezone.utc).isoformat()
-
-    verdict = HunterVerdict(
-        alert_id=alert_id,
-        started_at=started_at,
-        completed_at=completed_at,
-        status="completed",
-        hostname=str(payload.get("hostname", "")),
-        source_ip=str(payload.get("source_ip", "")),
-        user_id=str(payload.get("user_id", "")),
-        trigger_score=float(
-            payload.get("adjusted_score")
-            or payload.get("trigger_score")
-            or 0.0
-        ),
-        severity="critical",
-        finding_type="CONFIRMED_ATTACK",
-        summary=(
-            f"High-severity Sigma rule hit on {payload.get('hostname')} – "
-            f"immediate escalation. "
-            + "; ".join(h.rule_title for h in sigma_hits[:3])
-        ),
-        evidence_json=json.dumps(
-            {
-                "fast_path": True,
-                "sigma_hits": [
-                    {"rule_id": h.rule_id, "title": h.rule_title, "severity": h.severity}
-                    for h in sigma_hits
-                ],
-            },
-            default=str,
-        ),
-        correlated_events=[],
-        mitre_tactics=[],
-        mitre_techniques=[],
-        recommended_action=(
-            "Immediately isolate the host and escalate to Incident Response."
-        ),
-        confidence=0.95,
-        hunter_score=0.95,
-        feature_vector=[],
-        is_fast_path=True,
-        sigma_hits=sigma_hits,
-    )
-    await writer.publish_verdict(TOPIC_HUNTER_RESULTS, verdict, payload)

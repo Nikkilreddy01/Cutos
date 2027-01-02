@@ -114,17 +114,6 @@ class SigmaEngine:
         return True
 
     # ------------------------------------------------------------------
-    # Fast-path detection
-    # ------------------------------------------------------------------
-
-    def should_fast_path(self, hits: List[SigmaHit]) -> bool:
-        """
-        Return True if any hit with severity >= 3 (high/critical) warrants
-        immediate escalation without waiting for ML scoring.
-        """
-        return any(h.severity >= 3 for h in hits)
-
-    # ------------------------------------------------------------------
     # Rule evaluation
     # ------------------------------------------------------------------
 

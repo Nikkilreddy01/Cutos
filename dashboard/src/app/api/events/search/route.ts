@@ -34,6 +34,10 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = req.nextUrl;
   const query = searchParams.get("q") || "";
+  const hybrid = searchParams.get("mode") === "hybrid";
+  if (query.length > 512 || (hybrid && !query.trim())) {
+    return NextResponse.json({ error: "Invalid search text" }, { status: 400 });
+  }
   const table = searchParams.get("table") || "raw_logs";
   const limit = Math.min(Math.max(1, Number(searchParams.get("limit") || 50) || 50), MAX_LIMIT);
   const offset = Math.min(Math.max(0, Number(searchParams.get("offset") || 0) || 0), MAX_OFFSET);
@@ -51,6 +55,7 @@ export async function GET(req: NextRequest) {
   try {
     const conditions: string[] = [];
     const params: Record<string, string | number> = {};
+    let degraded = false;
     if (query) {
       // Use ilike for case-insensitive search — compatible with tokenbf_v1 index
       const searchCols: Record<string, string> = {
@@ -60,7 +65,26 @@ export async function GET(req: NextRequest) {
         network_events: "concat(hostname, ' ', protocol, ' ', dns_query, ' ', direction)",
       };
       const haystack = searchCols[safeTable] ?? "source";
-      conditions.push(`${haystack} ilike {q:String}`);
+      let match = `${haystack} ilike {q:String}`;
+      if (hybrid) {
+        try {
+          const url = new URL("/search", process.env.LANCEDB_URL || "http://localhost:8100");
+          url.search = new URLSearchParams({q:query, table:"attack_embeddings", limit:"50"}).toString();
+          const res = await fetch(url, {signal:AbortSignal.timeout(1500), redirect:"error", cache:"no-store"});
+          if (!res.ok) throw new Error();
+          const {results} = await res.json();
+          if (!Array.isArray(results)) throw new Error();
+          const ids = results.slice(0, 50).map(row => row?.attack_id)
+            .filter(id => typeof id === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id));
+          if (ids.length) {
+            params.candidates = Array.from(new Set(ids.map(id => id.toLowerCase()))).join(",");
+            match = `(${match} OR has(splitByChar(',', {candidates:String}), toString(event_id)))`;
+          }
+        } catch {
+          degraded = true;
+        }
+      }
+      conditions.push(match);
       params.q = `%${query}%`;
     }
     // Only apply severity filter to tables that actually have the column
@@ -107,7 +131,7 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json(result);
+    return NextResponse.json({...result, degraded});
   } catch (err) {
     log.error("Event search failed", { table: safeTable, error: err instanceof Error ? err.message : "unknown", component: "api/events/search" });
     return NextResponse.json(

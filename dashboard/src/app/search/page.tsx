@@ -28,9 +28,10 @@ import type { EventRow } from "@/lib/types";
 
 export default function SearchPage() {
   const [query, setQuery] = useState("");
-  const [searchType, setSearchType] = useState<"text" | "semantic">("text");
+  const [searchType, setSearchType] = useState<"text" | "semantic" | "hybrid">("text");
   const [results, setResults] = useState<EventRow[]>([]);
   const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState("");
   const [searched, setSearched] = useState(false);
   const [expanded, setExpanded] = useState<number | null>(null);
   const [searchHistory, setSearchHistory] = useState<Array<{ query: string; type: string; count: number; time: Date }>>([]);
@@ -45,23 +46,23 @@ export default function SearchPage() {
     setLoading(true);
     setSearched(true);
     try {
-      const endpoint =
-        searchType === "semantic" ? "/api/semantic-search" : "/api/events/search";
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: query.trim(), limit: 100 }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        const items = data.events || data.results || [];
-        setResults(items);
-        setSearchHistory((prev) => [
-          { query: query.trim(), type: searchType, count: items.length, time: new Date() },
-          ...prev.slice(0, 9),
-        ]);
-      }
+      setNotice("");
+      const semantic = searchType === "semantic";
+      const params = new URLSearchParams({ q: query.trim(), limit: "100", mode: searchType });
+      const res = await fetch((semantic ? "/api/semantic-search?" : "/api/events/search?") + params);
+      if (!res.ok) throw new Error("Search unavailable");
+      const data = await res.json();
+      if (data.degraded) setNotice("Vector search unavailable. Showing text matches.");
+      const items = semantic
+        ? (data.results || []).map((row: EventRow) => ({...row, raw: row.raw || row.text}))
+        : data.data || [];
+      setResults(items);
+      setSearchHistory((prev) => [
+        { query: query.trim(), type: searchType, count: items.length, time: new Date() },
+        ...prev.slice(0, 9),
+      ]);
     } catch {
+      setNotice("Search unavailable. Check the search service.");
       setResults([]);
     } finally {
       setLoading(false);
@@ -75,7 +76,7 @@ export default function SearchPage() {
 
   const handleLoadSearch = (q: string, t: string) => {
     setQuery(q);
-    setSearchType(t as "text" | "semantic");
+    setSearchType(t as "text" | "semantic" | "hybrid");
   };
 
   const getSevVariant = (sev?: number) => {
@@ -113,11 +114,12 @@ export default function SearchPage() {
       {/* Search Bar */}
       <Card>
         <CardContent className="p-4">
-          <div className="flex gap-2">
-            <Tabs value={searchType} onValueChange={(v) => setSearchType(v as "text" | "semantic")}>
+          <div className="flex flex-wrap gap-2">
+            <Tabs value={searchType} onValueChange={(v) => setSearchType(v as "text" | "semantic" | "hybrid")}>
               <TabsList>
                 <TabsTrigger value="text">Text</TabsTrigger>
                 <TabsTrigger value="semantic">Semantic</TabsTrigger>
+                <TabsTrigger value="hybrid">Hybrid</TabsTrigger>
               </TabsList>
             </Tabs>
             <div className="relative flex-1">
@@ -143,6 +145,7 @@ export default function SearchPage() {
               Search
             </Button>
           </div>
+          {notice && <p role="status">{notice}</p>}
           {searchType === "semantic" && (
             <p className="mt-2 text-2xs text-muted-foreground">
               Powered by LanceDB vector search — describe suspicious behavior in natural language

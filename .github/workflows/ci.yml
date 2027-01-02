@@ -52,7 +52,7 @@ jobs:
       - name: Verify model artifacts and pipeline serialization
         run: |
           sha256sum --check agents/models.sha256
-          python3 -m pip install --quiet pyyaml aiokafka chdb pyarrow google-re2 -r agents/triage/requirements.txt
+          python3 -m pip install --quiet pyyaml cryptography aiokafka chdb pyarrow google-re2 -r agents/triage/requirements.txt
           python3 -m unittest tests/test_batch_consumer.py tests/test_sigma_compiler.py tests/test_offline_export.py tests/test_case_review.py tests/test_pipeline_trace.py tests/test_trace_migration.py -v
       - name: Validate Sigma rules, DLQ config, connectors, and scan tracked files
         run: |
@@ -82,6 +82,8 @@ jobs:
             tests/test_tier3_agent.py \
             tests/test_pii_redactor.py \
             tests/test_batch_h.py \
+            tests/test_integrations.py \
+            tests/test_cloud_and_security_adapters.py \
             -v
 
       - name: Measure synthetic rule regressions

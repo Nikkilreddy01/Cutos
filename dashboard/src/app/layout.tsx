@@ -34,9 +34,15 @@ export default async function RootLayout({
             disableTransitionOnChange
           >
             <div className="clif-shell" id="clif-shell">
+              <a
+                href="#main-content"
+                className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-primary focus:px-3 focus:py-1.5 focus:text-xs focus:text-primary-foreground"
+              >
+                Skip to main content
+              </a>
               <TopBar />
               <Sidebar />
-              <main className="clif-main overflow-y-auto">
+              <main id="main-content" className="clif-main overflow-y-auto" tabIndex={-1}>
                 <ErrorBoundary>
                   <div className="page-enter p-4 lg:p-6">{children}</div>
                 </ErrorBoundary>

@@ -89,6 +89,7 @@ const NAV_SECTIONS: NavSection[] = [
     title: "PLATFORM",
     items: [
       { label: "Platform Ops", href: "/platform", icon: Activity },
+      { label: "Studio & Sensors", href: "/studio", icon: Activity },
       { label: "Tools & Audit", href: "/tools", icon: Activity },
       { label: "System Health", href: "/system", icon: Activity },
       { label: "Settings", href: "/settings", icon: Settings },

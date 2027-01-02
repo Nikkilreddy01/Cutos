@@ -59,6 +59,7 @@ export function CommandPalette() {
       { id: "evidence", label: "Chain of Custody", group: "Navigate", keywords: "merkle integrity anchor", icon: Shield, run: go("/evidence") },
       { id: "reports", label: "Reports", group: "Navigate", keywords: "compliance pdf markdown", icon: FileText, run: go("/reports") },
       { id: "platform", label: "Platform Ops & Storage", group: "Navigate", keywords: "clickhouse partitions connectors decoders syslog dlq backup handoff watchlist", icon: Database, run: go("/platform") },
+      { id: "studio", label: "Studio & Sensor Integrations", group: "Navigate", keywords: "sql devtools builder users dls fls fim cve yara suricata zeek ja4 merge i18n", icon: Wrench, run: go("/studio") },
       { id: "tools", label: "Tools & Audit", group: "Navigate", keywords: "decoder base64 jwt audit api keys rbac saved searches", icon: Wrench, run: go("/tools") },
       { id: "system", label: "System Health", group: "Navigate", keywords: "redpanda clickhouse vector prometheus", icon: Activity, run: go("/system") },
       { id: "settings", label: "Settings", group: "Navigate", keywords: "config auth oidc", icon: Settings, run: go("/settings") },

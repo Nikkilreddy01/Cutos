@@ -102,6 +102,31 @@ export async function PATCH(req: NextRequest) {
         new Set([...target.linkedAlertIds, ...body.merge_alert_ids.map((x: unknown) => String(x).trim()).filter(Boolean)]),
       ).slice(0, 100);
     }
+    if (typeof body?.merge_from_case_id === "string" && body.merge_from_case_id.trim()) {
+      const sourceId = body.merge_from_case_id.trim();
+      if (sourceId === target.id) {
+        return NextResponse.json({ error: "Cannot merge a case into itself" }, { status: 400 });
+      }
+      const source = cases.find((c) => c.id === sourceId);
+      if (!source) {
+        return NextResponse.json({ error: "Source case not found" }, { status: 404 });
+      }
+      target.linkedAlertIds = Array.from(new Set([...target.linkedAlertIds, ...source.linkedAlertIds])).slice(0, 100);
+      target.comments.push({
+        id: `cmt-${crypto.randomBytes(4).toString("hex")}`,
+        author: auth.sub,
+        body: `Merged duplicate case ${source.id} (${source.title})`,
+        createdAt: new Date().toISOString(),
+      });
+      source.status = "closed";
+      source.updatedAt = new Date().toISOString();
+      source.comments.push({
+        id: `cmt-${crypto.randomBytes(4).toString("hex")}`,
+        author: auth.sub,
+        body: `Closed and merged into ${target.id}`,
+        createdAt: new Date().toISOString(),
+      });
+    }
     if (typeof body?.comment === "string" && body.comment.trim()) {
       target.comments.push({
         id: `cmt-${crypto.randomBytes(4).toString("hex")}`,

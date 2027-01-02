@@ -37,6 +37,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/cases": "Cases & Routing",
   "/tools": "Tools & Audit",
   "/platform": "Platform Ops & Storage",
+  "/studio": "Studio, Integrations & Security",
   "/system": "System Health",
   "/settings": "Settings",
   "/attack-graph": "Attack Graph",

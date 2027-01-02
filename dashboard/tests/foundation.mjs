@@ -34,6 +34,16 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
       let sql = "";
       for await (const chunk of req) sql += chunk;
       statements.push(sql);
+      if (sql.startsWith("SELECT toString(alert_id) AS event")) {
+        return res.end(JSON.stringify({ data: [{ event: "00000000-0000-0000-0000-000000000001", score: 0.8 }] }));
+      }
+      if (sql.startsWith("INSERT INTO feedback_labels")) {
+        const params = new URL(req.url, "http://localhost").searchParams;
+        assert.equal(params.get("param_score"), "0.8");
+        assert.equal(params.get("param_actor"), "test");
+        assert.equal(params.get("param_label"), "false_positive");
+        return res.end();
+      }
       return res.end(JSON.stringify({ data: [{ cnt: "1", category: "fixture" }] }));
     }
     if (req.url === "/search") {
@@ -150,6 +160,10 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
     assert.equal((await request(a, path + "login&severity=3", cookie)).status, 400);
     assert.equal((await request(a, "/api/semantic-search?q=a&table=private", cookie)).status, 400);
     const post = (route, data) => request(a, route, signed("analyst"), "POST", data);
+    const investigation = "/api/investigations/00000000-0000-0000-0000-000000000002";
+    assert.equal((await post(investigation, { label: "unexpected" })).status, 400);
+    assert.equal((await post(investigation, { label: "false_positive", actor: "fake", score: 0 })).status, 200);
+    assert.match(statements.at(-1), /^INSERT INTO feedback_labels/);
     const chat = message => post("/api/ai/chat", { message }).then(r => r.json());
     const answer = await chat("Top threats");
     assert.equal(answer.sql, statements.at(-1));

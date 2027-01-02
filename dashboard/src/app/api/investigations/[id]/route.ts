@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { emitAuditEvent } from "@/lib/audit";
 import { requireRole } from "@/lib/auth";
 import { NextRequest, NextResponse } from "next/server";
 import { queryClickHouse } from "@/lib/clickhouse";
@@ -307,5 +309,40 @@ export async function GET(
   } catch (e: any) {
     log.error("Investigation detail error", { error: e.message, id, component: "api.investigations" });
     return NextResponse.json({ error: e.message || "Failed to fetch investigation" }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
+  const access = await requireRole("analyst");
+  if (access instanceof Response) return access;
+  const limited = await checkRateLimit(access.sub, { maxTokens: 20, refillRate: 1 }, "/api/investigations/feedback");
+  if (limited) return limited;
+  const id = params.id;
+  const body = req.headers.get("content-type")?.split(";")[0] === "application/json"
+    ? await req.json().catch(() => null) : null;
+  if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ||
+      !["true_positive", "false_positive", "unknown"].includes(body?.label)) {
+    return NextResponse.json({ error: "Invalid review" }, { status: 400 });
+  }
+  const feedback = randomUUID();
+  const audit = { actor: access.sub, role: access.role, action: "investigation.feedback", target: id,
+    investigationId: id, metadata: { feedback, label: body.label } };
+  try {
+    // Read identity and scores from the investigation. A retry retains the same feedback ID.
+    const result = await queryClickHouse<{ event: string; score: number }>(
+      "SELECT toString(alert_id) AS event, trigger_score AS score FROM hunter_investigations WHERE investigation_id={id:UUID} ORDER BY started_at DESC LIMIT 1",
+      { id });
+    if (!result.data.length) return NextResponse.json({ error: "Unknown investigation" }, { status: 404 });
+    const { event, score } = result.data[0];
+    if (!event || !Number.isFinite(score) || score < 0 || score > 1) throw new Error("Missing trigger");
+    await queryClickHouse(
+      `INSERT INTO feedback_labels (feedback_id, event_id, label, confidence, analyst_id, original_combined)
+       SELECT {feedback:UUID}, {event:UUID}, {label:String}, 'medium', {actor:String}, {score:Float32}`,
+      { feedback, event, label: body.label, actor: access.sub, score });
+    emitAuditEvent({ ...audit, outcome: "executed" });
+    return NextResponse.json({ feedback, label: body.label });
+  } catch {
+    emitAuditEvent({ ...audit, outcome: "failed" });
+    return NextResponse.json({ error: "Feedback could not be confirmed" }, { status: 503 });
   }
 }

@@ -76,6 +76,13 @@ async function verify() {
           message: "sample\n# injected heading" } : null,
       } }));
       await page.goto(base + "/investigations/" + id);
+      await page.route("**/api/investigations/" + id, route => {
+        if (route.request().method() !== "POST") return route.fallback();
+        assert.deepEqual(route.request().postDataJSON(), { label: "false_positive" });
+        return route.fulfill({ json: { label: "false_positive" } });
+      });
+      await page.getByRole("button", { name: /^false positive$/i }).click();
+      await page.getByText("Recorded false positive").waitFor();
       const [download] = await Promise.all([page.waitForEvent("download"),
         page.getByRole("button", { name: "Download Markdown" }).click()]);
       assert.ok(download.suggestedFilename().endsWith(".md"));

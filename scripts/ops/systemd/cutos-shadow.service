@@ -1,0 +1,15 @@
+[Unit]
+Description=Evaluate candidate calibration on reviewed Cutos alerts
+After=network-online.target
+
+[Service]
+Type=oneshot
+DynamicUser=true
+EnvironmentFile=/etc/cutos/shadow.env
+WorkingDirectory=/opt/cutos
+ExecStart=/usr/bin/env /opt/cutos/.venv/bin/python -m scripts.ops.shadow_feedback
+TimeoutStartSec=45
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+ProtectHome=true

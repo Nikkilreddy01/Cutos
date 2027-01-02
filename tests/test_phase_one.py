@@ -259,3 +259,40 @@ class QueueCapture(unittest.TestCase):
             with target.open("rb") as stream, self.assertRaises(ValueError):
                 collect(stream, position.topic, None)
             broker.commit.assert_not_called()
+
+
+class FeedbackShadow(unittest.TestCase):
+    def test_temporal_holdout(self):
+        from scripts.ops.shadow_feedback import evaluate
+        rows = [dict(reviewed_ms=i, outcome="true_positive" if i%2 else "false_positive",
+                     score=0.9 if i%2 else 0.7) for i in range(200)]
+        self.assertEqual(evaluate(rows[:-1])["status"], "insufficient_labels")
+        result = evaluate(rows)
+        self.assertEqual(result["holdout"], 50)
+        self.assertEqual(result["candidate_brier"], 0)
+        for row in rows[150:]:
+            row["score"] = 0.7 if row["score"] == 0.9 else 0.9
+        self.assertGreater(evaluate(rows)["candidate_brier"], 0.9)
+
+    def test_feedback_insert_and_latest_label(self):
+        from chdb.session import Session
+        from demo.playground.schema import local_schema
+        from scripts.ops.shadow_feedback import QUERY
+        import re
+        import uuid
+        route = Path("dashboard/src/app/api/investigations/[id]/route.ts").read_text()
+        sql = re.search(r"`(INSERT INTO feedback_labels [^`]+)`", route).group(1)
+        with Session() as db:
+            for ddl in local_schema():
+                if ddl.startswith(("CREATE DATABASE", "CREATE TABLE IF NOT EXISTS clif_logs.feedback_labels\n")):
+                    db.query(ddl)
+            db.query("USE clif_logs")
+            event = str(uuid.uuid4())
+            for label in ("true_positive", "unknown"):
+                db.query(sql, params=dict(feedback=str(uuid.uuid4()), event=event, label=label,
+                                          actor="analyst", score=0.75))
+                output = str(db.query(QUERY, "JSONEachRow")).strip()
+                if label == "unknown":
+                    self.assertFalse(output)
+                else:
+                    self.assertEqual(json.loads(output)["outcome"], label)

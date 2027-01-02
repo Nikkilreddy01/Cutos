@@ -462,6 +462,29 @@ function TimelineSection({ timeline }: { timeline: Array<{ source: string; times
 /*  Report Generation                                               */
 /* ================================================================ */
 
+function AnalystReview({ id }: { id: string }) {
+  const [status, setStatus] = useState("");
+  async function submit(label: string) {
+    setStatus("Saving…");
+    try {
+      const response = await fetch("/api/investigations/" + encodeURIComponent(id), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label }),
+      });
+      if (!response.ok) throw new Error();
+      setStatus("Recorded " + label.replace("_", " "));
+    } catch {
+      setStatus("Review could not be confirmed. Analyst access is required.");
+    }
+  }
+  return <div className="flex flex-wrap gap-2 items-center text-sm mt-4">
+    <strong>Analyst review</strong>
+    {["true_positive", "false_positive", "unknown"].map(label =>
+      <button key={label} type="button" disabled={status === "Saving…"} onClick={() => submit(label)}
+        className="rounded border px-3 py-1 capitalize hover:bg-gray-100">{label.replace("_", " ")}</button>)}
+    <span aria-live="polite">{status}</span>
+  </div>;
+}
+
 function ReportGenerator({ data }: { data: InvestigationDetail }) {
   const reportRef = useRef<HTMLDivElement>(null);
   const [generating, setGenerating] = useState(false);
@@ -873,6 +896,7 @@ export default function InvestigationDetailPage() {
               <BlockIPButton ip={inv.source_ip} investigationId={inv.investigation_id} />
             </div>
           </div>
+          <AnalystReview key={inv.investigation_id} id={inv.investigation_id} />
         </div>
       </div>
 

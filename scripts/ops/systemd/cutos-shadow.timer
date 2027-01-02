@@ -1,0 +1,10 @@
+[Unit]
+Description=Check reviewed alert distributions hourly
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=1h
+RandomizedDelaySec=60s
+
+[Install]
+WantedBy=timers.target

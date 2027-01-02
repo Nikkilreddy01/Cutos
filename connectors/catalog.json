@@ -8,16 +8,28 @@
       "target_topic": "raw-logs",
       "format": "json",
       "auth_method": "iam_role",
-      "default_tactics": ["initial_access", "persistence", "privilege_escalation", "defense_evasion"]
+      "default_tactics": [
+        "initial_access",
+        "persistence",
+        "privilege_escalation",
+        "defense_evasion"
+      ],
+      "jsonl": true
     },
     {
       "id": "aws-vpc-flow",
       "name": "AWS VPC Flow Logs",
       "category": "network",
-      "target_topic": "raw-logs",
-      "format": "tsv_or_json",
+      "target_topic": "network-events",
+      "format": "json",
       "auth_method": "iam_role",
-      "default_tactics": ["reconnaissance", "lateral_movement", "command_and_control", "exfiltration"]
+      "default_tactics": [
+        "reconnaissance",
+        "lateral_movement",
+        "command_and_control",
+        "exfiltration"
+      ],
+      "jsonl": true
     },
     {
       "id": "entra-id",
@@ -26,7 +38,12 @@
       "target_topic": "raw-logs",
       "format": "json",
       "auth_method": "oauth2_client_credentials",
-      "default_tactics": ["initial_access", "credential_access", "privilege_escalation"]
+      "default_tactics": [
+        "initial_access",
+        "credential_access",
+        "privilege_escalation"
+      ],
+      "jsonl": true
     },
     {
       "id": "google-workspace",
@@ -35,7 +52,12 @@
       "target_topic": "raw-logs",
       "format": "json",
       "auth_method": "service_account",
-      "default_tactics": ["initial_access", "collection", "exfiltration"]
+      "default_tactics": [
+        "initial_access",
+        "collection",
+        "exfiltration"
+      ],
+      "jsonl": true
     },
     {
       "id": "okta-system-log",
@@ -44,7 +66,12 @@
       "target_topic": "raw-logs",
       "format": "json",
       "auth_method": "api_token",
-      "default_tactics": ["initial_access", "credential_access", "persistence"]
+      "default_tactics": [
+        "initial_access",
+        "credential_access",
+        "persistence"
+      ],
+      "jsonl": true
     },
     {
       "id": "github-audit",
@@ -53,7 +80,12 @@
       "target_topic": "raw-logs",
       "format": "json",
       "auth_method": "github_app",
-      "default_tactics": ["persistence", "defense_evasion", "exfiltration"]
+      "default_tactics": [
+        "persistence",
+        "defense_evasion",
+        "exfiltration"
+      ],
+      "jsonl": true
     },
     {
       "id": "crowdstrike-falcon",
@@ -62,7 +94,12 @@
       "target_topic": "raw-logs",
       "format": "json",
       "auth_method": "oauth2_client_credentials",
-      "default_tactics": ["execution", "persistence", "lateral_movement", "impact"]
+      "default_tactics": [
+        "execution",
+        "persistence",
+        "lateral_movement",
+        "impact"
+      ]
     },
     {
       "id": "microsoft-defender",
@@ -71,7 +108,11 @@
       "target_topic": "raw-logs",
       "format": "json",
       "auth_method": "oauth2_client_credentials",
-      "default_tactics": ["execution", "credential_access", "defense_evasion"]
+      "default_tactics": [
+        "execution",
+        "credential_access",
+        "defense_evasion"
+      ]
     },
     {
       "id": "kubernetes-audit",
@@ -80,7 +121,61 @@
       "target_topic": "raw-logs",
       "format": "json",
       "auth_method": "webhook_mtls",
-      "default_tactics": ["privilege_escalation", "persistence", "discovery", "impact"]
+      "default_tactics": [
+        "privilege_escalation",
+        "persistence",
+        "discovery",
+        "impact"
+      ],
+      "jsonl": true
+    },
+    {
+      "id": "zeek",
+      "name": "Zeek",
+      "category": "network",
+      "target_topic": "network-events",
+      "format": "json",
+      "auth_method": "local_file",
+      "default_tactics": [
+        "command_and_control"
+      ],
+      "jsonl": true
+    },
+    {
+      "id": "suricata",
+      "name": "Suricata EVE",
+      "category": "network",
+      "target_topic": "network-events",
+      "format": "json",
+      "auth_method": "local_file",
+      "default_tactics": [
+        "command_and_control"
+      ],
+      "jsonl": true
+    },
+    {
+      "id": "tetragon",
+      "name": "Tetragon exec",
+      "category": "edr",
+      "target_topic": "process-events",
+      "format": "json",
+      "auth_method": "local_file",
+      "default_tactics": [
+        "execution"
+      ],
+      "jsonl": true
+    },
+    {
+      "id": "sysmon",
+      "name": "Sysmon process creation",
+      "category": "edr",
+      "target_topic": "process-events",
+      "format": "json",
+      "auth_method": "local_file",
+      "default_tactics": [
+        "execution"
+      ],
+      "jsonl": true
     }
   ]
 }

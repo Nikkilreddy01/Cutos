@@ -55,7 +55,7 @@ jobs:
         run: |
           sha256sum --check agents/models.sha256
           python3 -m pip install --quiet pyyaml aiokafka chdb google-re2 -r agents/triage/requirements.txt
-          python3 -m unittest tests/test_containment.py tests/test_batch_consumer.py tests/test_sigma_compiler.py tests/test_offline_export.py tests/test_case_review.py tests/test_pipeline_trace.py tests/test_trace_migration.py -v
+          python3 -m unittest tests/test_collection.py tests/test_containment.py tests/test_batch_consumer.py tests/test_sigma_compiler.py tests/test_offline_export.py tests/test_case_review.py tests/test_pipeline_trace.py tests/test_trace_migration.py -v
       - name: Validate Sigma rules, DLQ config, connectors, and scan tracked files
         run: |
           python3 scripts/security/validate_sigma_rules.py

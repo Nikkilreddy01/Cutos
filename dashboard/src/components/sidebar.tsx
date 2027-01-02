@@ -59,6 +59,7 @@ const NAV_SECTIONS: NavSection[] = [
       { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
       { label: "Live Feed", href: "/live-feed", icon: Radio },
       { label: "Alerts", href: "/alerts", icon: Bell },
+      { label: "Cases", href: "/cases", icon: FileText },
     ],
   },
   {

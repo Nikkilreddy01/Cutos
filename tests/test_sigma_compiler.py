@@ -75,6 +75,8 @@ class CompilerTests(unittest.TestCase):
                          params={"name": event["hostname"]})
                 result = backtest_rule(rule, events, history=db)
                 self.assertEqual(result["metrics"]["tp"], expected)
+                self.assertEqual(result["matched_events"], expected)
+                self.assertEqual(result["hit_rate"], float(expected))
             sequence = rule.with_name("execution_then_escalation.yml")
             for host, timestamp, expected in [("different", "09:50:00", 0), (event["hostname"], "09:44:59", 0),
                                               (event["hostname"], "09:45:00", 0), (event["hostname"], "09:45:01", 1)]:

@@ -39,6 +39,8 @@ def run():
             events.write_text("\n".join(json.dumps(dict(row, timestamp=TIME, is_attack=i == 0))
                                         for i, row in enumerate(pair)))
             report = backtest_rule(RULES / (name + ".yml"), events, history=db, max_samples=0)
+            if report["matched_events"] != report["metrics"]["tp"] + report["metrics"]["fp"]:
+                raise ValueError("Unexpected match count")
             yield {"dataset": "synthetic-regression", "rule_id": report["rule_id"], **report["metrics"]}
 
 

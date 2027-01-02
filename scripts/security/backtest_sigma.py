@@ -69,10 +69,10 @@ def backtest_rule(rule_path: Path, events_path: Path, *, max_samples: int = 5, h
             if aggregate:
                 if not event.get("timestamp"):
                     raise ValueError("Window replay requires event timestamps")
-                matched = False
+                window_hit = False
                 for _, sql, params in queries([aggregate], event, "clif_logs", minutes):
-                    matched = bool(int(str(history.query(sql, "TabSeparated", params=params))))
-                hit = aggregate.combine(event, matched)
+                    window_hit = bool(int(str(history.query(sql, "TabSeparated", params=params))))
+                hit = aggregate.combine(event, window_hit)
             else:
                 hit = node.matches(event) if node else _event_matches(event, keywords, condition)
             if hit:

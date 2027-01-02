@@ -66,6 +66,18 @@ Before implementing **any** item below, complete these 6 steps in order:
 | 2027-01-01 | #4 | `658a045` | 21 rules validated. Embedded ClickHouse executed the two aggregate batches. Seven labeled synthetic examples across three rules passed. Four local replay citations and the Chromium export verified. Real corpus evaluation remains open. |
 | 2027-01-01 | #4 | `260e5e1` | Rule noise query ran on the local ClickHouse service. Embedded tests checked duplicate alerts, latest labels, missing baselines and spike suggestions. Deployment correlation is still open. |
 | 2027-01-01 | #12 | `4a2a717` | 50 Python tests passed. The single-node cost report found nine raw-log sources and twenty tagged window rules. Production price validation and multi-node accounting **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #4 | `c7666f4` | Compiled 200 attributed SigmaHQ detections, checked empty events and replayed one synthetic pair. Independent labels and live Windows workloads **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #3–4 | `ae59990` | Two Vector 0.42 tests passed including Sysmon ancestry at central ingest. Windows agent execution **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #11 | `d5021ac` | Production dashboard build, six foundation tests and local TLS provider test passed. Enterprise issuer configuration **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #6 | `745a20d` | 55 Python tests passed including native snapshot adapters and invalid continuation handling. Live provider limits and credentials **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #2 | `278f998` | Connector validator and 58 Python tests passed including six API fixtures and broker failure recovery. Live AWS and SaaS windows **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #8, #10 | `6727310` | Production build, seven Node tests and two Chromium case downloads passed. Live incident proof reconciliation **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #2, #10 | `9797235` | 59 Python tests passed including failed delivery, retry, deduplication and recovery. Timer and receiver validation **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #1 | `24fc20d` | Embedded ClickHouse selected idx_message and returned the same five matches on both test tables. Dashboard build, seven Node tests and Chromium passed. Representative workload **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #12 | `1d0f733` | 60 Python tests passed including incomplete broker ranges, private capture and the repair gate. Live offset selection **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #7–8 | `fe3818e` | 62 Python tests passed including ClickHouse feedback writes and held-out scoring. Dashboard build, seven Node tests and Chromium review passed. Independent calibration **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #4 | `a3209d1` | Five compiler tests and the synthetic replay benchmark passed. CI checks aggregate hit counts against labeled predictions. Independent data **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #9 | `b5c7bac` | 64 Python tests, dashboard build, eight Node tests and Chromium passed. Two replicas consumed one approval. Demo leases survived reopening, renewed, expired and rolled back. Real adapters and traffic coverage **NEEDS DEPLOYMENT**. |
 | Open | Phase 0 (`0.5` history) | — | **Blocked / NEEDS DEPLOYMENT:** requires live credential rotation, confirmed LFS remote capacity/permissions, and explicit owner approval before any Git history rewrite. |
 | Open | Live staging & load tests | — | **NEEDS DEPLOYMENT (skipped for now):** local Kafka and ClickHouse passed a bounded burst and Hunter pause test. No authorized Kubernetes staging target, distributed ClickHouse or Redpanda deployment is available. See [Phase 0](PHASE_0.md) for scope and measurements. |
 

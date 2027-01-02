@@ -33,6 +33,18 @@ These decisions apply to the checkout at 68efa87. Each row identifies a failure 
 | 2027-01-01 | #4 | `658a045` | 21 rules validated. Embedded ClickHouse executed the two aggregate batches. Seven labeled synthetic examples across three rules passed. Four local replay citations and the Chromium export verified. Real corpus evaluation remains open. |
 | 2027-01-01 | #4 | `260e5e1` | Rule noise query ran on the local ClickHouse service. Embedded tests checked duplicate alerts, latest labels, missing baselines and spike suggestions. Deployment correlation is still open. |
 | 2027-01-01 | #12 | `4a2a717` | 50 Python tests passed. The single-node cost report found nine raw-log sources and twenty tagged window rules. Production price validation and multi-node accounting **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #4 | `c7666f4` | Compiled 200 attributed SigmaHQ detections, checked empty events and replayed one synthetic pair. Independent labels and live Windows workloads **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #3–4 | `ae59990` | Two Vector 0.42 tests passed including Sysmon ancestry at central ingest. Windows agent execution **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #11 | `d5021ac` | Production dashboard build, six foundation tests and local TLS provider test passed. Enterprise issuer configuration **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #6 | `745a20d` | 55 Python tests passed including native snapshot adapters and invalid continuation handling. Live provider limits and credentials **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #2 | `278f998` | Connector validator and 58 Python tests passed including six API fixtures and broker failure recovery. Live AWS and SaaS windows **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #8, #10 | `6727310` | Production build, seven Node tests and two Chromium case downloads passed. Live incident proof reconciliation **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #2, #10 | `9797235` | 59 Python tests passed including failed delivery, retry, deduplication and recovery. Timer and receiver validation **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #1 | `24fc20d` | Embedded ClickHouse selected idx_message and returned the same five matches on both test tables. Dashboard build, seven Node tests and Chromium passed. Representative workload **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #12 | `1d0f733` | 60 Python tests passed including incomplete broker ranges, private capture and the repair gate. Live offset selection **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #7–8 | `fe3818e` | 62 Python tests passed including ClickHouse feedback writes and held-out scoring. Dashboard build, seven Node tests and Chromium review passed. Independent calibration **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #4 | `a3209d1` | Five compiler tests and the synthetic replay benchmark passed. CI checks aggregate hit counts against labeled predictions. Independent data **NEEDS DEPLOYMENT**. |
+| 2027-01-02 | #9 | `b5c7bac` | 64 Python tests, dashboard build, eight Node tests and Chromium passed. Two replicas consumed one approval. Demo leases survived reopening, renewed, expired and rolled back. Real adapters and traffic coverage **NEEDS DEPLOYMENT**. |
 
 ## Results by department
 
@@ -40,19 +52,19 @@ Phase 1 remains open. The items below distinguish implemented paths from enginee
 
 | # | Available locally | Remaining engineering work |
 |---|---|---|
-|1|The search page uses GET and reads the ClickHouse data envelope. Hybrid mode runs a security event search and a separate LanceDB historical incident search concurrently. A 2.5 s semantic timeout preserves lexical results. Filters and pagination incompatible with the second search return 400. The export includes the active rule digest and model version, supports Parquet and can request S3 Object Lock.|Benchmark selective indexes. Archive the actual model and rule artifacts and support historical re-execution beyond the exported projection.|
-|2|Checkpointed JSONL export ingestion, explicit field projection, bounded schema proposals and a 15-minute control monitor.|Native SaaS API authentication, pagination and provider envelopes. Validate generated projections against each deployment. File input expects one extracted record per line.|
+|1|Exact token mode targets existing per-column indexes. Hybrid mode runs a security event search and a separate LanceDB historical incident search concurrently. A 2.5 s semantic timeout preserves lexical results. Filters and pagination incompatible with the second search return 400. The export includes the active rule digest and model version, supports Parquet and can request S3 Object Lock.|Benchmark production distributions. Archive the actual model and rule artifacts and support historical re-execution beyond the exported projection.|
+|2|Fixed-window AWS and SaaS collectors with acknowledged pagination, checkpointed JSONL export ingestion, explicit field projection, bounded schema proposals and a 15-minute control monitor.|Validate generated projections against each deployment. File input expects one extracted record per line.|
 |3|Local 60-second sensor buffer with separate trusted trigger channel, byte and event caps. Sysmon and Tetragon export projection.|Install sensors and authenticate the host-specific trigger channel. No fleet control plane or guaranteed delivery of the flushed data.|
-|4|19 production and two experimental rules. Hunter batches window aggregates, supports ordered host tactics and reports noise. CI publishes synthetic metrics for three rules.|Curated 200+ rules, independently labeled attack data, full per-rule evaluation, broader sequence syntax and deployment-aware tuning.|
+|4|19 production, two experimental and 200 opt-in community process rules. Hunter batches window aggregates, supports ordered host tactics and reports noise. CI publishes synthetic metrics for three rules.|Independently labeled attack data, full per-rule evaluation, broader sequence syntax and deployment-aware tuning.|
 |5|Zeek and Suricata export projection preserves supplied JA4, JA4S and JA4T fields. No packet payloads collected.|Live sensor configuration, fingerprint extraction and consent-gated session PCAP slicing, hashing and anchoring.|
-|6|HTTP snapshot poller with bounded retries, 8 MiB limit, conditional requests and per-feed SQLite state. Timer templates support separate feeds. Existing IOC expiry remains in effect.|Native TAXII pagination, MISP, OTX and abuse.ch adapters, behavioral correlation and outcome-based feed ranking.|
-|7|Opt-in review adds structured exception reasons, validated ATT&CK technique identifiers and optional bounded host history to the existing citation checks. Chat uses fixed query intents with no LLM calls.|Independent calibration, feedback-to-training pipeline, candidate shadow evaluation and a review of all external model integrations.|
-|8|Chat offers three fixed reports with SQL, elapsed time, result counts and explicit empty results. Playground Markdown includes stage timeline, matched trace and row citations, digest and containment advice.|Investigation-specific feature editing and rescoring, export from the authenticated investigation page, and evidence review beyond the synthetic scenario.|
-|9|Server execution defaults off. Direct routes and playbooks check target classification and reserved targets. Server configuration owns webhook destination. Browser test verifies only an approved fixture reaches the adapter.|Traffic-based risk, two distinct approvers, durable leases, rollback audit and production adapters. Keep live execution off.|
-|10|Existing offline verifier, citation-aware report and scheduled-check CLI for dropped categories and disabled or missing rules.|Unified batched ledger, external timestamps or object lock, automated notification delivery. S3 retention confirmation still needs live testing. A downloaded digest needs an independent trusted copy.|
-|11|Existing signed deployment tenant checks and Redis partitioning. Semantic requests restrict table names, limit counts and disallow arbitrary filters.|Federation, MFA, SCIM, fourth role, audited temporary access, full propagation, row policies, vector namespaces and key lifecycle. Keep separate stores per deployment.|
-|12|Reviewed DLQ repair publishing uses the catalog mapping. The optional cost report uses system.parts and system.query_log for local storage and query attribution.|Broker-side DLQ selection, stage-specific repair validation, distributed cost accounting, retention controller, distributed HA and recovery tests.|
-|13|Existing synthetic replay, media and Go tests. Added dashboard Chromium test and Markdown download assertion.|Validate the unmodified container build, laptop startup budget and continuous recovery. Dashboard browser tests use fixtures and check the investigations page, not an entire live case.|
+|6|TAXII 2.1, MISP, OTX, URLhaus and STIX snapshot poller with bounded retries, 8 MiB limit, conditional requests and per-feed SQLite state. Timer templates support separate feeds. Existing IOC expiry remains in effect.|Behavioral correlation and outcome-based feed ranking.|
+|7|Opt-in review adds structured exception reasons, validated ATT&CK technique identifiers and optional bounded host history to the existing citation checks. Chat uses fixed query intents with no LLM calls. Analyst labels feed a scheduled shadow calibration evaluation.|Independent calibration, full model retraining and a review of all external model integrations.|
+|8|Chat offers three fixed reports with SQL, elapsed time, result counts and explicit empty results. Authenticated Markdown exports identify missing source rows and batch hashes. Playground Markdown includes stage timeline, matched trace and row citations, digest and containment advice.|Investigation-specific feature editing and rescoring, and evidence review beyond synthetic scenarios.|
+|9|Server execution defaults off. Direct routes and playbooks check target classification and reserved targets. Server configuration owns webhook destination. Optional HTTP traffic assessment and Redis dual approvals gate dispatch. SecureBank uses expiring SQLite leases and records release history.|Production adapter integration, distributed lease storage and external audit anchoring. Keep live execution off.|
+|10|Existing offline verifier, citation-aware report and scheduled drift checks with change and recovery notifications for dropped categories and disabled or missing rules.|Unified batched ledger, external timestamps or object lock. S3 retention confirmation still needs live testing. A downloaded digest needs an independent trusted copy.|
+|11|OIDC with MFA and four roles, signed deployment tenant checks and Redis partitioning. Semantic requests restrict table names, limit counts and disallow arbitrary filters.|SAML, SCIM, audited temporary access, full propagation, row policies, vector namespaces and key lifecycle. Keep separate stores per deployment.|
+|12|DLQ offset capture and reviewed repair publishing use the catalog mapping. The optional cost report uses system.parts and system.query_log for local storage and query attribution.|Stage-specific repair validation, distributed cost accounting, retention controller, distributed HA and recovery tests.|
+|13|Existing synthetic replay, media and Go tests. Added dashboard Chromium test and Markdown download assertion.|Validate the unmodified container build, laptop startup budget and continuous recovery. Browser tests cover case downloads using fixtures. A full live case still needs validation.|
 
 ## Operating notes
 
@@ -90,7 +102,7 @@ The cost example supplies illustrative USD per decimal GB-month and USD per deci
 
 ## Verification and reproduction
 
-The latest local CI Python selection ran 50 tests successfully on Python 3.12. The 22 model checksums, 21 Sigma files, DLQ and connector validators and tracked-file secret pattern scan passed. The scan cannot attest to historical credentials. Go tests passed with Go 1.24 and modules verified against go.sum. Dashboard checks used Node 24, local Inter assets through the Next font override, a production build, six passing Node tests with real Redis, and the Chromium tests. The dashboard tests use HTTP fixtures for data and actions. They do not demonstrate live containment or full tenant isolation.
+The latest local CI Python selection ran 64 tests successfully on Python 3.12. The 22 model checksums, 21 Sigma files, DLQ and connector validators and tracked-file secret pattern scan passed. The scan cannot attest to historical credentials. Go tests passed with Go 1.24 and modules verified against go.sum. Dashboard checks used Node 24, local Inter assets through the Next font override, a production build, eight passing Node tests with real Redis and a local TLS issuer, and the Chromium tests. The dashboard tests use HTTP fixtures for data and actions. They do not demonstrate live containment or full tenant isolation.
 
 The unmodified playground image build could not access the Alpine repositories. A workspace-only override used Python 3.12 slim with mounted wheels, the locally compiled static Go binary and Hunter's heuristic path. The local stack ran Redpanda, ClickHouse 25.3, Vector 0.42, the Go consumer, Triage, Hunter, Verifier and the viewer. The override is not part of the supported deployment configuration. The stock build and laptop timing target remain unverified.
 
@@ -109,3 +121,72 @@ docker compose -f docker-compose.playground.yml config -q
 ```
 
 **NEEDS DEPLOYMENT** covers production identity and storage, privileged sensors, real provider credentials and benchmarks, Object Lock retention checks, and multi-node failure and soak testing. The pending code in the department table must also be implemented before those features can be considered shipped.
+
+## January 2 operating notes
+
+### Audit API windows
+
+Run from the repository root. Install boto3 for AWS and confluent-kafka for acknowledged publishing. Configure a unique account label and a fixed, closed time range. For example, set `CUTOS_AUDIT_WINDOW` to the JSON below and run `python -m scripts.ops.collect_audit cloudtrail` with read-only AWS credentials from the SDK chain.
+
+```json
+{"account":"lab","region":"us-east-1","start":"2026-01-01T00:00:00Z","end":"2026-01-01T01:00:00Z"}
+```
+
+For `vpc`, add the CloudWatch Logs `group` containing default 14-field version 2 records. CloudTrail uses regional management event history. Kubernetes audit uses the existing append-only JSONL path. For SaaS, supply `account` and an operator-controlled HTTPS `url` with a bounded query instead of AWS parameters. Keep secrets out of URLs. Set `CUTOS_AUDIT_TOKEN` separately.
+
+| Source | Endpoint | Authentication |
+|---|---|---|
+| github | GitHub organization audit log | Bearer |
+| okta | System Log with explicit since and until | SSWS |
+| entra | Microsoft Graph auditLogs/directoryAudits | Bearer |
+| workspace | Admin Reports activities for one application | Bearer |
+
+Dry runs read up to five pages without checkpoints. Add `--send --state /durable/audit.sqlite` and supply `CUTOS_KAFKA_CONFIG` to publish category projections to raw-logs. Use a private state directory per destination. Repeat the identical configuration until complete, then advance the time window externally. Checkpoints commit per page. A failed page can repeat acknowledged records. Handle expired tokens, late arrivals and window overlaps operationally. The collector neither refreshes access tokens nor schedules windows.
+
+### Process rules
+
+Rebuild the review pack with `python scripts/security/import_process_rules.py /path/to/sigma` at SigmaHQ revision `86223ef5ee00a64404d07253280f726a5ec75d73`. Keep the bundled Detection Rule License and individual credits. Only 326 of 1,193 candidate files passed the importer filters. The first 200 by severity and ID are disabled by default. Run `python scripts/security/backtest_sigma.py --community-id UUID --events labeled.jsonl` on normalized process rows with boolean is_attack before selecting IDs. Set comma-separated `CUTOS_SIGMA_IDS` on both Triage and Hunter. The allowlist is operator-managed. The software does not enforce a minimum precision.
+
+Only escalated CreateProcess tasks reach this path. Restrict access to hunter-tasks because command lines can contain secrets. Each selected string is limited to 8,192 characters. Hunter uses local RE2 over the process projection. ClickHouse historical scans do not include every parent field. Synthetic tests establish parser behavior only.
+
+### Provider snapshots
+
+In the existing per-feed timer environment, set `FEED_PROVIDER` to stix (default), taxii (collection objects), misp (attributes/restSearch), otx (subscribed pulses) or urlhaus (abuse.ch recent URLs). Use `FEED_URL` and optional `STIX_FEED_TOKEN`. The poller sends a bearer token for STIX and TAXII, raw Authorization for MISP, X-OTX-API-KEY for OTX or Auth-Key for URLhaus. Always use HTTPS with credentials.
+
+ETag checkpoints apply to STIX snapshots only. Native adapters refetch bounded snapshots, at most eight pages of 8 MiB each and 50,000 distinct indicators. Oversized feeds fail before insertion. Narrow their scope upstream. Native non-STIX indicators use confidence 70 as a local default. These scores do not measure historical yield.
+
+### Single sign-on
+
+Register the HTTPS redirect URI at `CUTOS_PUBLIC_ORIGIN` plus `/api/auth`. Configure `CUTOS_AUTH_SECRET` with at least 32 random characters, `CUTOS_TENANT_ID`, `CUTOS_OIDC_ISSUER`, `CUTOS_OIDC_CLIENT_ID`, `CUTOS_OIDC_CLIENT_SECRET` and a JSON `CUTOS_OIDC_GROUP_ROLES` map such as `{"operations":"analyst","reports":"read_only"}`. Use a trusted issuer with RS256, authorization code flow and S256 PKCE. The ID token must contain groups mapping to one distinct role and an amr array containing mfa. The tenant claim defaults to tid matching the deployment tenant. Override its name and value with `CUTOS_OIDC_TENANT_CLAIM` and `CUTOS_OIDC_TENANT`.
+
+Test the issuer before setting `CUTOS_OIDC_REQUIRED=true`. Required mode rejects password sign-in and pre-existing local sessions. Group changes apply on next login. Sessions expire within an hour or at ID token expiry, whichever comes first. The read_only role can access metrics, compliance and MITRE coverage. Keep stores separate per deployment. No shared-store isolation is implied.
+
+### Indexed search and incident evidence
+
+Use Message token on the search page for a single case-sensitive alphanumeric token. The API accepts `mode=token` with the existing table parameter. It searches message, description, binary_path or dns_query according to the table. Text retains substring matching across columns.
+
+Run `python scripts/ops/benchmark_search.py` with chDB installed. On one synthetic 500,000-row test, plain and indexed tables each returned five matches. Median warm durations over five reads were 46.042 ms and 17.879 ms respectively. Stored sizes were 5,668,157 and 5,837,256 bytes. The indexed plan used idx_message. This fixed-order local run cannot establish production throughput or insert overhead. No new global index was enabled.
+
+Open an authenticated investigation and choose Download Markdown. Review the finding, source row identifiers, recorded anchor hash, timeline and recommended action. Missing rows and hashes are marked unverified. A report can contain sensitive messages. Keep it in restricted storage. Batch verification uses only recorded batch IDs. Time overlap does not prove that a row belongs to a batch.
+
+### Notification delivery and queue inspection
+
+Install the cutos-drift service and timer under scripts/ops/systemd for five-minute checks. Configure the service-readable /etc/cutos/controls.json from the example. Supply CH_URL, CLICKHOUSE_USER, CLICKHOUSE_PASSWORD, CUTOS_DRIFT_URL and optional CUTOS_DRIFT_TOKEN in root-owned /etc/cutos/drift.env. Use a trusted HTTPS receiver. The first alert and later changes send up to 256 control summaries plus the total. Recovery sends a resolved status. The SQLite state advances only on HTTP success. If delivery or the check fails, monitor the unit failure independently. The local environment denied system-level systemd verification under /run/systemd. Service startup and live delivery remain **NEEDS DEPLOYMENT**.
+
+Set CUTOS_DLQ_READ_CONFIG to a read-only librdkafka configuration. Run `python -m scripts.ops.select_dlq raw-logs-dlq 0 123 /private/review.jsonl --count 5` with a real retained offset. This selects one contiguous range of up to 100 records without committing offsets. A private file holds base64 originals and SHA-256 digests. Treat it as sensitive. A gap, tombstone or oversized record aborts publishing the file. Inspect and repair offline, then create a separate reviewed JSONL input for collect_exports. Captured envelopes are rejected as replay input. This command supports the named catalog queues only. The separate generic dead-letter stream requires its own routing review.
+
+### Analyst feedback and candidate scoring
+
+From an investigation, an analyst or administrator may record a true positive, false positive or unknown. The API uses the authenticated subject, stored alert ID and trigger score. The dashboard database principal needs insert permission on feedback_labels. The most recent review wins, including unknown, which removes that alert from scoring. Labels train only the shadow calibration model.
+
+Run `python -m scripts.ops.shadow_feedback` or install cutos-shadow.service and cutos-shadow.timer with CH_URL, CLICKHOUSE_USER and CLICKHOUSE_PASSWORD in /etc/cutos/shadow.env. The hourly job considers up to 20,000 latest reviewed alerts over 90 days. It fits a monotonic score mapping on the earliest 75% of the sample and evaluates raw and candidate Brier scores on the later holdout. Timestamp ties stay together. It reports insufficient labels below 150 training records, 200 total records or ten examples of each class in either split. Drift metrics compare trigger scores across the split. Review selection bias and mixed model versions limit interpretation. Production decisions are unchanged.
+
+### Containment controls
+
+Leave CUTOS_SOAR_EXECUTE false. Direct actions and playbooks also require an explicit execution request and approval. Configure CUTOS_SOAR_LOW_RISK with exact reviewed action and target pairs such as `block_ip:192.0.2.12` for isolated tests. Hard exclusions and unclassified targets remain blocked. The demo now requires the same private CUTOS_RESPONSE_TOKEN of at least 32 characters on both services. Use an isolated trusted network or TLS. Only the response adapter receives this credential.
+
+CUTOS_SOAR_DUAL lists reviewed pairs requiring a second analyst. CUTOS_SOAR_TRAFFIC=true adds the same requirement when the target accounts for 40% or more of recent successful HTTP events. This uses raw_logs metadata status codes 200–399 over 15 minutes and ip_address or user_id. Validate field coverage and the meaning of the IP before relying on it. This measures observed event share, not downstream service dependencies. Missing aggregate data or query errors stop dispatch.
+
+For a dual approval, submit identical action, target, investigation UUID and reason through two distinct federated analyst or administrator identities within five minutes. The first request stays blocked. The second consumes the shared Redis approval atomically. Repeated approvals by the same subject cannot satisfy it. The gate requires Redis REST and fails closed on unavailable state.
+
+The SecureBank demo stores leases and audit history in a single-host SQLite volume. CUTOS_LEASE_SECONDS defaults to 7200 with a 60–7200 range. An approved repeat renews the deadline. Expiry is enforced on access and recorded on the next lookup or replacement. The history records the effective expiry time even when no worker was running. Manual rollback uses the unblock routes. This is a local audit trail. It needs external retention controls before production use.

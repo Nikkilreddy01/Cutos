@@ -76,3 +76,4 @@ __teammate_repo/
 
 # Disposable containment leases (SQLite)
 containment.sqlite3*
+feeds.sqlite3*

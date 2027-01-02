@@ -91,7 +91,7 @@ export async function GET(req: NextRequest) {
       role: access.role,
       action: "events.export",
       target: table,
-      outcome: "error",
+      outcome: "failed",
       metadata: { format, reason: err instanceof Error ? err.message.slice(0, 120) : "unknown" },
     });
     return NextResponse.json({ error: "Export failed (ClickHouse unavailable)" }, { status: 503 });

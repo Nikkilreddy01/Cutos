@@ -57,9 +57,9 @@ export async function POST(req: NextRequest) {
         errors.push(err instanceof Error ? err.message : "Invalid JSON syntax");
       }
     } else {
-      const lines = raw.split("\n");
+      const lines: string[] = raw.split("\n");
       let inBlock = false;
-      lines.forEach((line, idx) => {
+      lines.forEach((line: string, idx: number) => {
         if (/\t/.test(line) && !/^\s*#/.test(line)) {
           errors.push(`Line ${idx + 1}: tabs are invalid in YAML indentation`);
         }

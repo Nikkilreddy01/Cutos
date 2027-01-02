@@ -157,3 +157,58 @@ class PhaseOne(unittest.TestCase):
         self.assertIsNone(estimate(inputs.get, 1, 1, [])["sources"][0]["estimated_30_day_storage_usd"])
         with self.assertRaises(ValueError):
             estimate(inputs.get, float("nan"), 1, [])
+
+
+class AuditCollectors(unittest.TestCase):
+    def test_http_envelopes(self):
+        from scripts.ops.collect_audit import api_page, validate_link
+        base = "https://provider.test/audit"
+        link = base + "?page=2"
+        with patch.dict("os.environ", CUTOS_AUDIT_TOKEN="fixture"), patch("urllib.request.build_opener") as opener:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            for source, body, nxt in [
+                ("github", [{"action": "repo.create"}], link),
+                ("okta", [{"eventType": "user.login"}], link),
+                ("workspace", {"items": [{"events": [{"name": "login"}]}], "nextPageToken": "a&b"}, "a&b"),
+                ("entra", {"value": [{"activityDisplayName": "Sign in"}], "@odata.nextLink": link}, link),
+            ]:
+                response.headers = {"Link": f'<{link}>; rel="next"'}
+                response.read.return_value = json.dumps(body).encode()
+                rows, token = api_page(source, base, None)
+                self.assertEqual(token, nxt)
+                self.assertTrue(normalize(source, rows[0], "id")["message"])
+                api_page(source, base, token)
+                req = opener.return_value.open.call_args.args[0]
+                self.assertEqual(req.full_url, base + "?pageToken=a%26b" if source == "workspace" else link)
+                self.assertEqual(req.get_header("Authorization"), ("SSWS" if source == "okta" else "Bearer") + " fixture")
+        for url in ["https://other.test/audit", "http://provider.test/audit", base + "/other"]:
+            with self.assertRaises(ValueError):
+                validate_link(base, url)
+
+    def test_aws_pages(self):
+        from scripts.ops.collect_audit import aws_page
+        client = Mock()
+        config = dict(start="2026-01-01T00:00:00Z", end="2026-01-02T00:00:00Z", group="logs")
+        client.lookup_events.return_value = {"Events": [{"EventName": "Example"}], "NextToken": "next"}
+        self.assertEqual(aws_page("cloudtrail", config, "prior", client), ([{"eventName": "Example"}], "next"))
+        self.assertEqual(client.lookup_events.call_args.kwargs["NextToken"], "prior")
+        client.filter_log_events.return_value = {"events": [{"message": "2 " + "- " * 11 + "ACCEPT OK"}]}
+        self.assertEqual(aws_page("vpc", config, None, client), ([{"action": "ACCEPT"}], None))
+
+    def test_resume_only_acknowledged_pages(self):
+        from scripts.ops.collect_audit import collect_pages
+        producer = Mock()
+        fetch = Mock(side_effect=lambda token: ([dict(action="repo.create", private="hidden")],
+                                                 None if token else "page2"))
+        with TemporaryDirectory() as tmp:
+            args = ("github", {"account": "demo"}, Path(tmp)/"db", producer, fetch, 1)
+            producer.flush.return_value = 1
+            with self.assertRaises(RuntimeError):
+                collect_pages(*args)
+            producer.flush.return_value = 0
+            producer.produce.side_effect = lambda *a, **kw: kw["on_delivery"](None, None)
+            self.assertEqual(collect_pages(*args), (1, False))
+            self.assertEqual(collect_pages(*args), (1, True))
+            self.assertEqual(collect_pages(*args), (0, True))
+            self.assertEqual([c.args[0] for c in fetch.call_args_list], [None, None, "page2"])
+            self.assertNotIn(b"hidden", producer.produce.call_args.kwargs["value"])

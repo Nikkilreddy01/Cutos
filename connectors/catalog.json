@@ -3,6 +3,7 @@
   "connectors": [
     {
       "id": "aws-cloudtrail",
+      "collector": "python -m scripts.ops.collect_audit cloudtrail",
       "name": "AWS CloudTrail",
       "category": "cloud",
       "target_topic": "raw-logs",
@@ -12,6 +13,7 @@
     },
     {
       "id": "aws-vpc-flow",
+      "collector": "python -m scripts.ops.collect_audit vpc",
       "name": "AWS VPC Flow Logs",
       "category": "network",
       "target_topic": "raw-logs",
@@ -21,6 +23,7 @@
     },
     {
       "id": "entra-id",
+      "collector": "python -m scripts.ops.collect_audit entra",
       "name": "Microsoft Entra ID (Azure AD)",
       "category": "identity",
       "target_topic": "raw-logs",
@@ -30,6 +33,7 @@
     },
     {
       "id": "google-workspace",
+      "collector": "python -m scripts.ops.collect_audit workspace",
       "name": "Google Workspace Audit Logs",
       "category": "saas",
       "target_topic": "raw-logs",
@@ -39,6 +43,7 @@
     },
     {
       "id": "okta-system-log",
+      "collector": "python -m scripts.ops.collect_audit okta",
       "name": "Okta System Log",
       "category": "identity",
       "target_topic": "raw-logs",
@@ -48,6 +53,7 @@
     },
     {
       "id": "github-audit",
+      "collector": "python -m scripts.ops.collect_audit github",
       "name": "GitHub Enterprise Audit Log",
       "category": "saas",
       "target_topic": "raw-logs",
@@ -75,6 +81,7 @@
     },
     {
       "id": "kubernetes-audit",
+      "collector": "python scripts/ops/collect_exports.py k8s audit.jsonl",
       "name": "Kubernetes Audit Logs",
       "category": "cloud",
       "target_topic": "raw-logs",

@@ -72,6 +72,8 @@ def collect(stream, source, state, client=None, limit=1000):
                     raise ValueError("expected a nonempty JSON object")
                 identity = hashlib.sha256(f"{key}/{pos}".encode() + line).hexdigest()
                 if source in ROUTES:
+                    if {"queue", "offset", "payload_b64", "sha256"}.issubset(row):
+                        raise ValueError("DLQ captures require review and repair before publishing")
                     # Preserve signed body bytes. Repairs must be reviewed and re-signed upstream.
                     payload = line.rstrip(b"\r\n")
                 else:

@@ -234,3 +234,28 @@ class DriftDelivery(unittest.TestCase):
             self.assertTrue(notify([], state))
             self.assertEqual(json.loads(send.call_args.args[0].data)["status"], "resolved")
             self.assertEqual(send.call_count, 3)
+
+
+class QueueCapture(unittest.TestCase):
+    def test_private_capture_and_review_gate(self):
+        from scripts.ops.select_dlq import capture
+        broker = Mock()
+        broker.get_watermark_offsets.return_value = (2, 6)
+        position = Mock(topic="raw-logs-dlq", partition=1, offset=3)
+        msg = broker.poll.return_value
+        msg.error.return_value = None
+        msg.topic.return_value = position.topic
+        msg.partition.return_value = 1
+        msg.offset.side_effect = [3, 5, 3]
+        msg.value.return_value = b"unparsed record"
+        with TemporaryDirectory() as tmp:
+            target = Path(tmp)/"review"
+            with self.assertRaises(RuntimeError):
+                capture(broker, position, 2, target)
+            self.assertFalse(target.exists())
+            self.assertEqual(capture(broker, position, 1, target), 1)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(target.read_text())["offset"], 3)
+            with target.open("rb") as stream, self.assertRaises(ValueError):
+                collect(stream, position.topic, None)
+            broker.commit.assert_not_called()

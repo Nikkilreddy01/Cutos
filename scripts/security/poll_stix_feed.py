@@ -8,6 +8,8 @@ using `FORMAT JSONEachRow`. Reads optional bearer token from `STIX_FEED_TOKEN`.
 from __future__ import annotations
 
 import argparse
+import urllib.parse
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import sys
@@ -32,15 +34,21 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def fetch_bundle(url: str, *, token: str | None = None, timeout: int = 15,
-                 cursor=None) -> dict[str, Any] | None:
+                 cursor=None, provider="stix", data=None) -> dict[str, Any] | None:
     if not url.startswith(("https://", "http://")) or (token and not url.startswith("https://")):
         raise ValueError("Use HTTP(S) and HTTPS for authenticated feeds")
     headers = {"Accept": "application/taxii+json;version=2.1, application/json"}
-    if token:
+    if provider in ("otx", "misp", "urlhaus"):
+        headers = {"Accept": "application/json"}
+        if data:
+            headers["Content-Type"] = "application/json"
+        if token:
+            headers[{"otx": "X-OTX-API-KEY", "misp": "Authorization", "urlhaus": "Auth-Key"}[provider]] = token
+    elif token:
         headers["Authorization"] = f"Bearer {token}"
     if cursor and cursor.get("etag"):
         headers["If-None-Match"] = cursor["etag"]
-    req = urllib.request.Request(url, headers=headers)
+    req = urllib.request.Request(url, headers=headers, data=data)
     opener = urllib.request.build_opener(NoRedirect())
     for attempt in range(3):
         try:
@@ -106,6 +114,91 @@ def push_to_clickhouse(
         return resp.status
 
 
+def page_url(url, **parameters):
+    parts = urllib.parse.urlsplit(url)
+    query = dict(urllib.parse.parse_qsl(parts.query, keep_blank_values=True))
+    query.update(parameters)
+    return parts._replace(query=urllib.parse.urlencode(query)).geturl()
+
+
+KINDS = {"ip-src": "ip", "ip-dst": "ip", "ipv4": "ip", "ipv6": "ip",
+         "domain": "domain", "hostname": "domain", "url": "url",
+         "sha256": "sha256", "sha1": "sha1", "md5": "md5",
+         "filehash-sha256": "sha256", "filehash-sha1": "sha1", "filehash-md5": "md5"}
+
+
+def native_rows(provider, page):
+    if provider == "misp":
+        for row in page["response"]["Attribute"]:
+            if row.get("deleted") in (False, 0, "0") and row.get("to_ids") in (True, 1, "1"):
+                yield row["type"], row["value"], None
+    elif provider == "otx":
+        for pulse in page["results"]:
+            for row in pulse["indicators"]:
+                if row.get("is_active", True) in (True, 1, "1"):
+                    yield row["type"], row["indicator"], row.get("expiration")
+    elif provider == "urlhaus":
+        if page["query_status"] != "ok":
+            raise ValueError("URLhaus request failed")
+        for row in page["urls"]:
+            if row["url_status"] == "online":
+                yield "url", row["url"], None
+
+
+def poll_native(args, token):
+    # Finish the bounded snapshot before writing any records. Never follow
+    # provider-supplied URLs with a credential, even on the same host.
+    provider = args.provider
+    found = {}
+    now = datetime.now(timezone.utc)
+    expiry = now + timedelta(days=max(1, args.ttl_days))
+    seen = set()
+    url = args.feed_url
+    for number in range(1, 9):
+        data = None
+        if provider == "misp":
+            data = json.dumps(dict(returnFormat="json", limit=500, page=number,
+                                   to_ids=True, deleted=False)).encode()
+        elif provider == "otx":
+            url = page_url(args.feed_url, page=number, limit=20)
+        page = fetch_bundle(url, token=token, provider=provider, data=data)
+        if provider == "taxii":
+            if not isinstance(page.get("objects"), list):
+                raise ValueError("Missing TAXII objects")
+            rows = stix_feed.parse_stix_bundle({"type": "bundle", "objects": page["objects"]},
+                source=args.source, min_confidence=args.min_confidence,
+                default_ttl_days=args.ttl_days, now=now)
+            for row in rows:
+                key = row.ioc_type, row.ioc_value
+                if key not in found or found[key].confidence < row.confidence:
+                    found[key] = row
+        else:
+            for kind, raw, until in native_rows(provider, page):
+                typ = KINDS.get(kind.lower())
+                if not typ or not isinstance(raw, str) or args.min_confidence > 70:
+                    continue
+                value = stix_feed._validate_ioc_value(typ, raw)
+                end = stix_feed._parse_iso_timestamp(until) if until else expiry
+                if value and end and end > now:
+                    found[typ, value] = stix_feed.NormalizedIOC(
+                        typ, value, 70, args.source, min(end, expiry).isoformat())
+        if len(found) > 50000:
+            raise ValueError("Feed exceeds indicator budget")
+        if provider == "taxii" and page.get("more"):
+            nxt = page.get("next")
+            if not isinstance(nxt, str) or not nxt or len(nxt) > 2048 or nxt in seen:
+                raise ValueError("Invalid TAXII continuation")
+            seen.add(nxt)
+            url = page_url(args.feed_url, next=nxt)
+        elif provider == "otx" and page.get("next"):
+            continue
+        elif provider == "misp" and len(page["response"]["Attribute"]) >= 500:
+            continue
+        else:
+            return list(found.values())
+    raise ValueError("Feed exceeds eight pages, narrow the configured query")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Poll a STIX 2.1 feed into Cutos ioc_cache.")
     source_group = parser.add_mutually_exclusive_group(required=True)
@@ -118,10 +211,14 @@ def main() -> int:
     parser.add_argument("--database", default=os.getenv("CLICKHOUSE_DB", "clif_logs"))
     parser.add_argument("--dry-run", action="store_true", help="Print JSONEachRow payload instead of inserting")
     parser.add_argument("--state", type=Path, help="SQLite checkpoint for scheduled HTTP snapshots")
+    providers = ("stix", "taxii", "otx", "misp", "urlhaus")
+    parser.add_argument("--provider", choices=providers, default=os.getenv("FEED_PROVIDER", "stix"))
     args = parser.parse_args()
+    if args.provider not in providers or (args.input_file and args.provider != "stix"):
+        parser.error("Use a supported provider and --feed-url for native feeds")
     cursor = {}
     state = None
-    if args.state and args.feed_url and not args.dry_run:
+    if args.provider == "stix" and args.state and args.feed_url and not args.dry_run:
         key = hashlib.sha256(json.dumps([args.feed_url, args.source, args.min_confidence,
                                         args.ttl_days, args.ch_url, args.database]).encode()).hexdigest()
         state = sqlite3.connect(args.state)
@@ -130,19 +227,22 @@ def main() -> int:
         if prior:
             cursor["etag"] = prior[0]
 
-    if args.input_file:
-        bundle = json.loads(args.input_file.read_text(encoding="utf-8"))
+    if args.provider != "stix":
+        iocs = poll_native(args, os.getenv("STIX_FEED_TOKEN"))
     else:
-        bundle = fetch_bundle(args.feed_url, token=os.getenv("STIX_FEED_TOKEN"), cursor=cursor)
-        if bundle is None:
-            return 0
+        if args.input_file:
+            bundle = json.loads(args.input_file.read_text(encoding="utf-8"))
+        else:
+            bundle = fetch_bundle(args.feed_url, token=os.getenv("STIX_FEED_TOKEN"), cursor=cursor)
+            if bundle is None:
+                return 0
 
-    iocs = stix_feed.parse_stix_bundle(
-        bundle,
-        source=args.source,
-        min_confidence=args.min_confidence,
-        default_ttl_days=args.ttl_days,
-    )
+        iocs = stix_feed.parse_stix_bundle(
+            bundle,
+            source=args.source,
+            min_confidence=args.min_confidence,
+            default_ttl_days=args.ttl_days,
+        )
     payload = format_json_each_row(iocs)
 
     if args.dry_run:

@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from replay import SCENARIO, database, replay, measure
+from topics import wait_for_readers
 from verify_chain_of_custody import bundle_root
 
 ROOT = Path(__file__).resolve().parent
@@ -28,13 +29,16 @@ ORDER BY r.timestamp, r.event_id LIMIT 4
 def run():
     global state
     try:
-        for _ in range(90):
+        wait_for_readers()
+        for _ in range(30):
             try:
                 with socket.create_connection((os.getenv("VECTOR_HOST", "127.0.0.1"),
                                                int(os.getenv("VECTOR_PORT", 9514))), timeout=1):
                     break
             except OSError:
                 time.sleep(1)
+        else:
+            raise TimeoutError("Vector did not accept a connection")
         client = database()
         plan = json.loads(Path(os.getenv("PLAN_FILE", ROOT / "plan.json")).read_text())
         identity = replay(0)

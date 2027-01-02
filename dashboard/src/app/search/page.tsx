@@ -28,7 +28,7 @@ import type { EventRow } from "@/lib/types";
 
 export default function SearchPage() {
   const [query, setQuery] = useState("");
-  const [searchType, setSearchType] = useState<"text" | "semantic" | "hybrid">("text");
+  const [searchType, setSearchType] = useState<"text" | "semantic" | "hybrid" | "token">("text");
   const [results, setResults] = useState<EventRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
@@ -42,13 +42,14 @@ export default function SearchPage() {
   ]);
 
   const handleSearch = useCallback(async () => {
-    if (!query.trim()) return;
+    if (!query.trim() || (searchType === "token" && !/^[A-Za-z0-9]{1,128}$/.test(query.trim()))) return;
     setLoading(true);
     setSearched(true);
     try {
       setRelated(null);
       setResults([]);
       const params = new URLSearchParams({ q: query.trim(), limit: "100" });
+      if (searchType === "token") params.set("mode", "token");
       if (searchType === "hybrid") {
         params.set("mode", "hybrid");
         params.set("table", "security_events");
@@ -73,13 +74,13 @@ export default function SearchPage() {
   }, [query, searchType]);
 
   const handleSaveSearch = () => {
-    if (!query.trim()) return;
+    if (!query.trim() || (searchType === "token" && !/^[A-Za-z0-9]{1,128}$/.test(query.trim()))) return;
     setSavedSearches((prev) => [{ query: query.trim(), type: searchType }, ...prev]);
   };
 
   const handleLoadSearch = (q: string, t: string) => {
     setQuery(q);
-    setSearchType(t as "text" | "semantic" | "hybrid");
+    setSearchType(t as "text" | "semantic" | "hybrid" | "token");
   };
 
   const getSevVariant = (sev?: number) => {
@@ -118,9 +119,10 @@ export default function SearchPage() {
       <Card>
         <CardContent className="p-4">
           <div className="flex gap-2">
-            <Tabs value={searchType} onValueChange={(v) => setSearchType(v as "text" | "semantic" | "hybrid")}>
+            <Tabs value={searchType} onValueChange={(v) => setSearchType(v as "text" | "semantic" | "hybrid" | "token")}>
               <TabsList>
                 <TabsTrigger value="hybrid">Hybrid</TabsTrigger>
+                <TabsTrigger value="token">Message token</TabsTrigger>
                 <TabsTrigger value="text">Text</TabsTrigger>
                 <TabsTrigger value="semantic">Semantic</TabsTrigger>
               </TabsList>
@@ -131,7 +133,7 @@ export default function SearchPage() {
                 placeholder={
                   searchType === "semantic"
                     ? "Describe what you're looking for..."
-                    : "Search events by keyword..."
+                    : searchType === "token" ? "One case-sensitive message token" : "Search events by keyword..."
                 }
                 className="pl-9"
                 value={query}
@@ -139,7 +141,7 @@ export default function SearchPage() {
                 onKeyDown={(e) => e.key === "Enter" && handleSearch()}
               />
             </div>
-            <Button onClick={handleSearch} disabled={loading || !query.trim()}>
+            <Button onClick={handleSearch} disabled={loading || !query.trim() || (searchType === "token" && !/^[A-Za-z0-9]{1,128}$/.test(query.trim()))}>
               {loading ? (
                 <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
               ) : (

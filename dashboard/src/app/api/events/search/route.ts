@@ -46,6 +46,10 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Invalid table parameter" }, { status: 400 });
   }
 
+  const token = searchParams.get("mode") === "token";
+  if (token && !/^[A-Za-z0-9]{1,128}$/.test(query)) {
+    return NextResponse.json({ error: "Supply one ASCII alphanumeric token" }, { status: 400 });
+  }
   const hybrid = searchParams.get("mode") === "hybrid";
   if (hybrid && (!query.trim() || query.length > 2000 || table !== "security_events" ||
       severity || timeFrom || timeTo || offset || !Number.isInteger(limit))) {
@@ -58,8 +62,13 @@ export async function GET(req: NextRequest) {
   try {
     const conditions: string[] = [];
     const params: Record<string, string | number> = {};
-    if (query) {
-      // Use ilike for case-insensitive search — compatible with tokenbf_v1 index
+    if (token) {
+      const indexed: Record<string, string> = { raw_logs: "message", security_events: "description",
+        process_events: "binary_path", network_events: "dns_query" };
+      conditions.push(`hasToken(${indexed[safeTable]}, {q:String})`);
+      params.q = query;
+    } else if (query) {
+      // Concatenated substring searches cannot use a single-column token index.
       const searchCols: Record<string, string> = {
         raw_logs: "concat(source, ' ', message, ' ', user_id)",
         security_events: "concat(source, ' ', description, ' ', hostname, ' ', user_id, ' ', category, ' ', mitre_tactic, ' ', mitre_technique)",

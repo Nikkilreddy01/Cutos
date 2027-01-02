@@ -136,6 +136,10 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
   });
 
   await t.test("hybrid fallback, fixed SQL and containment gates", async () => {
+    const token = "/api/events/search?mode=token&q=";
+    assert.equal((await request(a, token + "two%20words", cookie)).status, 400);
+    assert.equal((await request(a, token + "Login", cookie)).status, 200);
+    assert.ok(statements.slice(-2).every(sql => sql.includes("hasToken(message, {q:String})")));
     const path = "/api/events/search?mode=hybrid&table=security_events&q=";
     const result = await (await request(a, path + "login", cookie)).json();
     assert.equal(result.data[0].category, "fixture");

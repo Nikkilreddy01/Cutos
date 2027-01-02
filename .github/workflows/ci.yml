@@ -29,6 +29,8 @@ jobs:
           helm template ci charts/cutos --set "$profile" > "$RUNNER_TEMP/tenant.yaml"
           test "$(grep -c '^kind: ScaledObject' "$RUNNER_TEMP/tenant.yaml")" = 2
           test "$(grep -c '^kind: HorizontalPodAutoscaler' "$RUNNER_TEMP/tenant.yaml")" = 1
+          helm template ci charts/cutos --set "$profile,dashboard.oidc.enabled=true,dashboard.oidc.issuer=https://id.example.test,dashboard.oidc.origin=https://soc.example.test,dashboard.oidc.clientId=test,dashboard.oidc.auditor=readers" > "$RUNNER_TEMP/oidc.yaml"
+          grep -q 'name: CUTOS_OIDC_CLIENT_SECRET' "$RUNNER_TEMP/oidc.yaml"
           for dir in k8s/base k8s/overlays/*; do
             kubectl kustomize "$dir" > /dev/null
           done
@@ -125,7 +127,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y redis-server redis-tools
-          node --test tests/foundation.mjs
+          node --test tests/foundation.mjs tests/oidc.mjs
 
   go-services:
     name: Go build & vet

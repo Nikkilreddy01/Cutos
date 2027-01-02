@@ -10,6 +10,7 @@ export interface SessionPayload {
   sub: string;
   role: UserRole;
   tenant?: string;
+  issuer?: string;
 }
 
 export function isRole(role: unknown): role is UserRole {
@@ -39,6 +40,7 @@ export async function parseSessionToken(token?: string): Promise<SessionPayload 
     if (!await crypto.subtle.verify("HMAC", key, decode(signature), encoder.encode(body))) return null;
     const data = JSON.parse(new TextDecoder().decode(decode(body)));
     const now = Math.floor(Date.now() / 1000);
+    if ((data.issuer || "") !== (process.env.CUTOS_OIDC_ISSUER || "")) return null;
     if ((data.tenant ?? "default") !== (process.env.CUTOS_TENANT_ID || "default")) return null;
     if (!Number.isSafeInteger(data.exp) || data.exp <= now ||
         !Number.isSafeInteger(data.iat) || data.iat > now + 60 ||

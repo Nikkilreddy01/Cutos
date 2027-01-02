@@ -1,3 +1,4 @@
+import { oidcLogin } from "@/lib/oidc";
 import { checkRateLimit, getClientId } from "@/lib/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 import {
@@ -8,7 +9,14 @@ import {
   TOKEN_MAX_AGE,
 } from "@/lib/auth";
 
+export async function GET(req: NextRequest) {
+  return oidcLogin(req);
+}
+
 export async function POST(req: NextRequest) {
+  if (process.env.CUTOS_OIDC_ISSUER) {
+    return NextResponse.json({error:"Use single sign-on"}, {status:403});
+  }
   const limited = await checkRateLimit(getClientId(req), { maxTokens: 10, refillRate: 0.2 }, "/api/auth");
   if (limited) return limited;
   try {

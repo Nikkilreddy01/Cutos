@@ -25,6 +25,8 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
   });
   for (let i = 0; i < 100 && !existsSync(socket); i++) await delay(25);
   assert.ok(existsSync(socket));
+  // Warm up the CLI outside the rate limiter's 500 ms request budget.
+  assert.equal(execFileSync("redis-cli", ["-s", socket, "PING"], {encoding:"utf8"}).trim(), "PONG");
 
   let offline = false, queries = 0;
   const bridge = createServer(async (req, res) => {
@@ -70,7 +72,14 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
       body: method === "POST" ? JSON.stringify(data) : undefined, redirect: "manual" });
   }
   const login = base => request(base, "/api/auth", "", "POST", credentials);
-  const cookie = (await login(a)).headers.get("set-cookie").split(";")[0];
+  async function loginCookie(host) {
+    const response = await login(host);
+    assert.equal(response.status, 200, "login should succeed before reading its cookie");
+    const value = response.headers.get("set-cookie");
+    assert.ok(value, "login succeeded without a session cookie");
+    return value.split(";")[0];
+  }
+  const cookie = await loginCookie(a);
   assert.match(cookie, /^cutos_session=/);
   function signed(role, lifetime = 600) {
     const iat = Math.floor(Date.now() / 1000);
@@ -111,7 +120,7 @@ test("dashboard foundation", { timeout: 60000 }, async t => {
 
   await t.test("cache crosses replicas and separates tenants", async () => {
     assert.equal((await request(other, "/api/ai/xai/freshness", cookie)).status, 401);
-    const second = (await login(other)).headers.get("set-cookie").split(";")[0];
+    const second = await loginCookie(other);
     for (const base of [a, b, other]) {
       const data = await (await request(base, "/api/ai/xai/freshness", base === other ? second : cookie)).json();
       assert.equal(data.modelVersion, "fixture");

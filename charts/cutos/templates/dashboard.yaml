@@ -52,6 +52,25 @@ spec:
             - name: CUTOS_TRUST_PROXY
               value: {{ .Values.dashboard.trustProxy | quote }}
             {{- $keys := list "CUTOS_AUTH_USER" "CUTOS_AUTH_PASS" "CUTOS_AUTH_SECRET" }}
+            {{- $oidc := .Values.dashboard.oidc }}
+            {{- if $oidc.enabled }}
+            {{- if not .Values.existingSecret }}{{ fail "OIDC needs existingSecret with CUTOS_OIDC_CLIENT_SECRET" }}{{ end }}
+            {{- if not (and (hasPrefix "https://" $oidc.issuer) (hasPrefix "https://" $oidc.origin)) }}{{ fail "OIDC issuer and origin must use HTTPS" }}{{ end }}
+            {{- if not (or $oidc.admin $oidc.analyst $oidc.auditor) }}{{ fail "Map at least one OIDC group" }}{{ end }}
+            {{- $keys = list "CUTOS_AUTH_SECRET" "CUTOS_OIDC_CLIENT_SECRET" }}
+            - name: CUTOS_OIDC_CLIENT_ID
+              value: {{ required "Set dashboard.oidc.clientId" $oidc.clientId | quote }}
+            - name: CUTOS_OIDC_ISSUER
+              value: {{ $oidc.issuer | quote }}
+            - name: CUTOS_PUBLIC_ORIGIN
+              value: {{ $oidc.origin | quote }}
+            - name: CUTOS_OIDC_SCOPE
+              value: {{ $oidc.scope | quote }}
+            {{- range $role := list "admin" "analyst" "auditor" }}
+            - name: CUTOS_OIDC_GROUP_{{ upper $role }}
+              value: {{ index $oidc $role | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.dashboard.sharedState }}
             {{- $keys = concat $keys (list "REDIS_REST_URL" "REDIS_REST_TOKEN") }}
             {{- end }}

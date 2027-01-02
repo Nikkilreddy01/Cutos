@@ -34,6 +34,17 @@ config:
   enableLlmChat: "false"
 
 dashboard:
+  # Use an existingSecret containing CUTOS_OIDC_CLIENT_SECRET and CUTOS_AUTH_SECRET.
+  # Register the HTTPS origin followed by /api/auth as the callback.
+  oidc:
+    enabled: false
+    issuer: ""
+    origin: ""
+    clientId: ""
+    scope: openid profile
+    admin: ""
+    analyst: ""
+    auditor: ""
   sharedState: true
   authRole: admin
   secureCookie: true

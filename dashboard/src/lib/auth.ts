@@ -38,11 +38,13 @@ function timingSafeEqualString(a: string, b: string): boolean {
 export function createSessionToken(
   subject: string,
   role: UserRole,
+  lifetime = TOKEN_MAX_AGE,
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const payload: SessionPayload = {
     iat: now,
-    exp: now + TOKEN_MAX_AGE,
+    exp: now + lifetime,
+    issuer: process.env.CUTOS_OIDC_ISSUER,
     sub: subject,
     tenant: process.env.CUTOS_TENANT_ID || "default",
     role,
